@@ -638,12 +638,14 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
     const operation=path.endsWith('/assign')?assignGeneratorNumber:issueGeneratorNumber;
     return send(res,200,await operation(core,scoped,body,req.headers['idempotency-key']));
    }
-   if(path==='/api/crypto/basket/start')return send(res,200,await basket.start(actor));
+   // The bank's own Purchase window names its page (this request's checked origin), so a card payment returns to it.
+   if(path==='/api/crypto/basket/start')return send(res,200,await basket.start(actor,body.window===true&&/^https:\/\//.test(req.headers.origin||'')?new URL(req.headers.origin).origin:null));
    if(path==='/api/crypto/basket/store-confirm')return send(res,200,await storeWallet.confirm(actor,body));
    if(path==='/api/crypto/basket/tender')return send(res,200,await basket.tender.configure(actor,body,req.headers['idempotency-key']));
    if(path==='/api/crypto/basket/procurement')return send(res,200,await basket.procurement(actor,body,req.headers['idempotency-key']));
    if(path==='/api/crypto/basket/price')return send(res,200,await basket.market(null,body,actor));
    if(path==='/api/crypto/basket/confirm')return send(res,200,await basket.confirmAccount(actor,body));
+   if(path==='/api/crypto/basket/card')return send(res,200,await basket.cardForBuyer(actor,body.id));
    if(path==='/api/crypto/basket/policy')return send(res,200,await basket.setPolicy(actor,body,req.headers['idempotency-key']));
    if(path==='/api/crypto/basket/lot')return send(res,200,await basket.registerLot(actor,body,req.headers['idempotency-key']));
    if(path==='/api/crypto/basket/card-terms')return send(res,200,await basket.setCard(actor,body,req.headers['idempotency-key']));
