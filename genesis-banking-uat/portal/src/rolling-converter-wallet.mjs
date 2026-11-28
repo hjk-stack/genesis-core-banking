@@ -2,13 +2,32 @@ import {fault} from './core.mjs';
 import QRCode from 'qrcode';
 import {encryptKey,newWallet,validAddress} from './crypto/networks.mjs';
 
+// Prefer the address bound to this issuance, then the position's registered
+// wallet, then the holder's primary managed Solana address. Oldest resolves ties.
+export async function solanaIssuanceWallet(db,position,addressId=null,lock=false){
+ return (await db.query(`SELECT d.address_id::text AS id,d.address_id,d.user_id,d.network,d.public_address,d.public_address AS address,k.encrypted_key
+   FROM avis_core_v2.user_deposit_addresses d JOIN avis_core_v2.crypto_wallet_keys k USING(address_id)
+   WHERE d.user_id=$1 AND d.network='SOLANA' AND ($2::bigint IS NULL OR d.address_id=$2)
+   ORDER BY EXISTS(SELECT 1 FROM avis_core_v2.crypto_security_cards c WHERE c.position_id=$3 AND c.wallet_address_id=d.address_id
+     AND c.user_id=d.user_id AND c.network='SOLANA') DESC,d.is_primary DESC,d.address_id LIMIT 1`+(lock?' FOR SHARE OF d,k':''),
+   [position.user_id,addressId,position.position_id])).rows[0];
+}
+
+export async function positionSolanaReceiver(core,actor,positionId){
+ if(!actor?.admin||actor.customerUserId)fault('FORBIDDEN',null,403);
+ const position=(await core.pool.query(`SELECT p.position_id,p.user_id,i.address_id FROM avis_core_v2.portfolio_positions p
+  JOIN avis_core_v2.sovereign_users u USING(user_id) LEFT JOIN avis_core_v2.solana_rolling_issuances i
+  ON i.position_id=p.position_id AND i.status IN ('SIGNED','BOOKED','FAILED')
+  WHERE p.position_id=$1 AND NOT p.register_removed AND u.account_role='INSTITUTION'`,[positionId])).rows[0];
+ if(!position)fault('TREASURY_SECURITY_SOURCE','positionId');
+ const recipient=await solanaIssuanceWallet(core.pool,position,position.address_id);
+ return {address:recipient?.address||null,network:'SOLANA'};
+}
 export async function portfolioWallet(core,position){
  const owner=position.user_id;
  const receipt=(await core.pool.query("SELECT record_id,address_id,mint,wallet_address,status FROM avis_core_v2.solana_rolling_issuances WHERE position_id=$1 AND status IN ('SIGNED','BOOKED')",[position.position_id])).rows[0];
- const addresses=(await core.pool.query(`SELECT d.address_id::text AS id,d.public_address AS address,(k.address_id IS NOT NULL) AS managed
-  FROM avis_core_v2.user_deposit_addresses d LEFT JOIN avis_core_v2.crypto_wallet_keys k USING(address_id) WHERE d.user_id=$1 AND d.network='SOLANA'
-   AND ($2::bigint IS NULL OR d.address_id=$2) ORDER BY (k.address_id IS NOT NULL) DESC,d.is_primary DESC,d.address_id`,[owner,receipt?.address_id||null])).rows;
- const wallets=await Promise.all(addresses.filter(w=>validAddress('SOLANA',w.address)).map(async w=>({...w,qr:await QRCode.toDataURL(w.address,{margin:4,width:160})})));
+ const target=await solanaIssuanceWallet(core.pool,position,receipt?.address_id);
+ const wallets=target&&validAddress('SOLANA',target.address)?[{id:target.id,address:target.address,managed:true,qr:await QRCode.toDataURL(target.address,{margin:4,width:160})}]:[];
  const [balance]=receipt?.status==='BOOKED'&&wallets.some(w=>w.address===receipt.wallet_address)
   ?await portfolioWalletBalances(core,[position.position_id]):[];
  return {wallets,userId:String(owner),positionId:position.position_id,bookingId:position.treasury_booking_id||null,recordId:receipt?.record_id||null,...balance};

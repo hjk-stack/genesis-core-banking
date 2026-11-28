@@ -2,6 +2,7 @@ import {Transaction} from '@solana/web3.js';
 import {randomUUID} from 'node:crypto';
 import {decryptKey} from './crypto/networks.mjs';
 import {cryptoLedgerAccount} from './crypto/rolling-ledger.mjs';
+import {solanaIssuanceWallet} from './rolling-converter-wallet.mjs';
 import {portfolioConverterAssets} from './rolling-converter-portfolio-source.mjs';
 import {issueError,mainnet,mintReceipt,signMint} from './crypto/solana-rolling-mint.mjs';
 
@@ -56,9 +57,9 @@ export function solanaBooking(core){
     if(record?.id!==id||record.status!=='PREPARED'||record.solana?.mint||(!bookingId&&!positionId))issueError('Select a prepared Treasury token record.');
     if(method==='GET'){
      const {asset,row}=await source(db,record,bookingId,positionId,metadata);
-     const wallets=(await db.query(`SELECT d.address_id::text AS id,d.public_address AS address FROM avis_core_v2.user_deposit_addresses d
-       JOIN avis_core_v2.crypto_wallet_keys k USING(address_id) WHERE d.user_id=$1 AND d.network='SOLANA' ORDER BY d.is_primary DESC,d.address_id`,[row.user_id])).rows;
-     return {id,status:'PREPARED',name:record.tokenName,volume:record.solana.volume,revision:asset.revision,sourceQuantity:asset.availableQuantity,sourceName:asset.name,wallets:r?wallets.filter(w=>w.id===String(r.address_id)):wallets};
+     const target=await solanaIssuanceWallet(db,row,r?.address_id);
+     const wallets=target?[{id:target.id,address:target.address}]:[];
+     return {id,status:'PREPARED',name:record.tokenName,volume:record.solana.volume,revision:asset.revision,sourceQuantity:asset.availableQuantity,sourceName:asset.name,wallets};
     }
     await mainnet(chain);
     await core.operation(actor,'SIGN_ROLLING_SOLANA',{id,...body},key,async tx=>{
@@ -67,10 +68,8 @@ export function solanaBooking(core){
      if(prior&&prior.status!=='FAILED')return {id};
      const {asset,row}=await source(tx,record,bookingId,positionId,metadata,true);
      if(asset.revision!==body.revision)issueError('Refresh the Treasury holding before signing.',409);
-     const wallet=(await tx.query(`SELECT d.*,k.encrypted_key FROM avis_core_v2.user_deposit_addresses d
-       JOIN avis_core_v2.crypto_wallet_keys k USING(address_id) WHERE d.address_id=$1 AND d.user_id=$2 AND d.network='SOLANA' FOR SHARE OF d,k`,[body.addressId,row.user_id])).rows[0];
-     if(prior&&String(prior.address_id)!==String(body.addressId))issueError('Retry this booking with its original wallet.');
-     if(!wallet)issueError('Select an existing Solana wallet belonging to this Treasury holding.');
+     const wallet=await solanaIssuanceWallet(tx,row,prior?.address_id,true);
+     if(!wallet||String(wallet.id)!==String(body.addressId))issueError('Review the existing Solana wallet registered for this holding.',409);
      const secret=decryptKey(wallet.encrypted_key,'wallet:'+row.user_id+':SOLANA',core.secretEnv);
      const signed=await signMint(chain,record,wallet,secret);
      if(prior)await tx.query('DELETE FROM '+table+" WHERE record_id=$1 AND status='FAILED'",[id]);

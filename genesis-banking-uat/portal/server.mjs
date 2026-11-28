@@ -26,7 +26,7 @@ import {CoinApiIndexResearch,readCoinApiIndexResearch} from './src/trading/coina
 import {scanFinalizedEthereumDeposits} from './src/crypto-deposit-monitor.mjs';
 import {CRYPTO_MESSAGES} from './src/crypto-workspace.mjs';
 import {solanaBooking,recoverSolanaBookings} from './src/rolling-converter-solana.mjs';
-import {portfolioWallet,createPortfolioWallet,portfolioWalletBalances} from './src/rolling-converter-wallet.mjs';
+import {portfolioWallet,createPortfolioWallet,portfolioWalletBalances,positionSolanaReceiver} from './src/rolling-converter-wallet.mjs';
 import {createRollingConverterAdminClient,BANK_CONVERTER_PREFIX,legacyConversionAction} from './src/rolling-converter-admin-client.mjs';
 import {CustomerAccess} from './src/customer-access.mjs';
 import {CryptoWithdrawals} from './src/crypto-withdrawals.mjs';
@@ -495,6 +495,8 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
    const finPerson=actor.admin?await finTerminalAccess(req,deviceAdmission):null;
    const sessionData=()=>({username:actor.username,csrf:sessionCsrf(token),admin:actor.admin,customerUserId:actor.identityUserId,canSwitchWorkspace:session.is_admin,finTerminal:finPerson?.finTerminal===true});
    const invoke=(method,input,key,...extra)=>actor.admin?core[method](actor,input,key,...extra):customerAccess.invoke(actor,method,input,key,...extra);
+   const solanaReceiver=/^\/api\/portfolio\/solana-receiver\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i.exec(path);
+   if(solanaReceiver&&req.method==='GET')return send(res,200,await positionSolanaReceiver(core,actor,solanaReceiver[1]));
    const converterRequest=()=>rollingConverter({method:req.method,path,actor,body,idempotencyKey:req.headers['idempotency-key'],privateDesk});
    if(path.startsWith(BANK_CONVERTER_PREFIX+'/')&&req.method==='GET'){const result=await converterRequest();return send(res,result.status,result.data);}
    const nostroStatement=/^\/api\/nostro\/([^/]+)\/statements(?:\/([^/]+))?$/.exec(path);

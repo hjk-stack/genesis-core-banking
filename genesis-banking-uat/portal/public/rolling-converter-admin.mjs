@@ -25,8 +25,8 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
   if(bookingDialog?.open)return;
   const dialog=doc.createElement('dialog');
   bookingDialog=dialog;dialog.className='abiq-generator';dialog.setAttribute('aria-label','Solana wallet booking');
-  dialog.innerHTML='<header><h2>Solana wallet booking</h2><button type="button" data-close aria-label="Close">×</button></header><p data-terms></p><label hidden>Receiving and signing wallet<select></select></label><p role="status"></p><button type="button" data-action disabled>Loading…</button>';
-  const status=dialog.querySelector('[role=status]'),action=dialog.querySelector('[data-action]'),selector=dialog.querySelector('select');
+  dialog.innerHTML='<header><h2>Solana wallet booking</h2><button type="button" data-close aria-label="Close">×</button></header><p data-terms></p><div data-receiver hidden>Solana receiving wallet<br><code></code></div><p role="status"></p><button type="button" data-action disabled>Loading…</button>';
+  const status=dialog.querySelector('[role=status]'),action=dialog.querySelector('[data-action]'),receiver=dialog.querySelector('[data-receiver]');
   const path='crypto/rolling-converter/solana/'+id;
   let preview,timer;
   function active(){return current()&&dialog.open;}
@@ -35,16 +35,15 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
   doc.body.append(dialog);dialog.showModal();
   async function update(body){
    if(!active())return;
-   clearTimeout(timer);action.disabled=true;selector.disabled=true;
+   clearTimeout(timer);action.disabled=true;
    try{
     const result=await api(path,body);if(!active())return;
     preview=result;
-    dialog.querySelector('label').hidden=result.status!=='PREPARED';
+    receiver.hidden=result.status!=='PREPARED';
     dialog.querySelector('[data-terms]').textContent=result.status==='PREPARED'
      ?id+' · '+result.name+' · '+result.volume+' token on Solana mainnet · Treasury collateral: '+result.sourceQuantity+' '+result.sourceName:id;
     if(result.status==='PREPARED'){
-     selector.replaceChildren(...result.wallets.map(w=>new win.Option(w.address,w.id)));
-     selector.disabled=false;
+     receiver.querySelector('code').textContent=result.wallets[0]?.address||'—';
      status.textContent=result.wallets.length?'The selected wallet pays the network fee and account rent in SOL.':'No signing wallet is registered for this holding on Solana.';
      action.textContent='Sign and issue to wallet';action.disabled=!result.wallets.length;
     }else if(result.status==='BOOKED'){
@@ -60,7 +59,7 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
     }
    }catch(error){if(active()){status.textContent=error.message;preview=null;action.textContent='Refresh booking';action.disabled=false;}}
   }
-  action.onclick=()=>update(preview?.status==='PREPARED'?{action:'issue',addressId:selector.value,revision:preview.revision}:
+  action.onclick=()=>update(preview?.status==='PREPARED'?{action:'issue',addressId:preview.wallets[0].id,revision:preview.revision}:
    preview&&['SIGNED','BOOKED'].includes(preview.status)?{action:'refresh'}:undefined);
   void update();
  }
@@ -100,6 +99,7 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
   finally{pending.delete(message.id);}
  }
  win.addEventListener('message',receive);
- host.append(frame);frame.src=SITE+'/exchange/converter/admin-embed';
+ const source=new URL(win.location.href).searchParams.get('portfolioHolding');
+ host.append(frame);frame.src=SITE+'/exchange/converter/admin-embed'+(/^portfolio:[0-9a-f]{64}$/.test(source||'')?'?holding='+encodeURIComponent(source):'');
  return {close(){closed=true;bookingDialog?.close();win.removeEventListener('message',receive);frame.remove();seen.clear();pending.clear();}};
 }

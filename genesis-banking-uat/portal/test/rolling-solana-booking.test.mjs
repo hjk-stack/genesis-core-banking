@@ -8,7 +8,7 @@ import {PROGRAM_ID as METADATA_PROGRAM} from '@metaplex-foundation/mpl-token-met
 import bs58 from 'bs58';
 import {migrate} from '../src/migrate.mjs';
 import {EvmWalletTransfers} from '../src/crypto-wallet-transfers.mjs';
-import {portfolioWallet,createPortfolioWallet} from '../src/rolling-converter-wallet.mjs';
+import {portfolioWallet,createPortfolioWallet,positionSolanaReceiver} from '../src/rolling-converter-wallet.mjs';
 import {cryptoLedgerAccount} from '../src/crypto/rolling-ledger.mjs';
 import {newWallet,encryptKey} from '../src/crypto/networks.mjs';
 import {portfolioConverterAssets,portfolioSnapshot} from '../src/rolling-converter-portfolio-source.mjs';
@@ -58,8 +58,13 @@ test('prepared Treasury record signs to its existing wallet, retries the same by
   treasurySnapshot:portfolioSnapshot(a),tokenName:'Fixture Treasury',solana:{network:'mainnet-beta',name:'Fixture Treasury',symbol:'AVIS-STOCK',mint:'',volume:'1',baseUnits:'1000000',decimals:6,uri:'https://avis.land/exchange/converter/records/'+id+'/metadata.json'}};
  const handle=solanaBooking(core),receipts=[];
  const invoke=(body)=>handle({id,actor,method:body?'POST':'GET',body,key:randomUUID(),readTerms:async()=>({record,bookingId,metadata}),publish:async r=>receipts.push(r)});
+ const extra=newWallet('SOLANA');
+ const extraId=(await query("INSERT INTO avis_core_v2.user_deposit_addresses(user_id,network,public_address,is_primary) VALUES(1,'SOLANA',$1,false) RETURNING address_id::text AS id",[extra.address])).rows[0].id;
+ await query('INSERT INTO avis_core_v2.crypto_wallet_keys VALUES($1,$2,now())',[extraId,JSON.stringify(encryptKey(extra.key,'wallet:1:SOLANA',env))]);
+ assert.deepEqual(await positionSolanaReceiver(core,actor,positionId),{address:wallet.address,network:'SOLANA'});
  const quote=await invoke();assert.deepEqual(quote.wallets,[wallet]);
  const issue={action:'issue',addressId:wallet.id,revision:quote.revision},refresh={action:'refresh'};
+ await assert.rejects(invoke({...issue,addressId:extraId}),/existing Solana wallet/);
  await assert.rejects(invoke({...issue,addressId:other.id}),/existing Solana wallet/);
  const mainnet=cluster;cluster='devnet';await assert.rejects(invoke(issue),/mainnet/);cluster=mainnet;
  await assert.rejects(invoke(issue),/lost RPC response/);
