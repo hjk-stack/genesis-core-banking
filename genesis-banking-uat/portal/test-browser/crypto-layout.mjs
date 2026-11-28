@@ -25,7 +25,7 @@ const daiWallets=[
  holding('wallet-dai-polygon','DAI','asset-dai','Dai','POLYGON','3','0')
 ];
 let wallets=[];
-const robotId='10000000-0000-4000-8000-000000000001',configurationHash='a'.repeat(64);
+const robotId='10000000-0000-4000-8000-000000000001',configurationHash='a'.repeat(64),purchaseOrder='55555555-5555-4555-8555-555555555555';
 const replayDataset={ticks:[{tsMicros:1000000,bid:99,ask:100,bidSize:5,askSize:5,sellVolume:0},{tsMicros:2000000,bid:100,ask:101,bidSize:5,askSize:5,sellVolume:1}],indices:[]};
 let testRuns=[],testReads=0,reviewedRunId=null;
 const execution=(id,side='BUY')=>({id,orderId:'recorded-'+id,side,quantity:'0.123456789012345678',price:'100',quoteValue:'12.3456789012345678',fees:[{asset:'CHF',amount:'0.000000000000000001'}],executedAt:null,recordedAt:new Date().toISOString(),evidence:'AVIS_LEDGER'});
@@ -88,6 +88,15 @@ before(async()=>{
     for(const w of daiWallets)if(!wallets.some(existing=>existing.account_id===w.account_id))wallets.push({...w});
     return json({userId:'1',assetId:'asset-dai',currency:'DAI',wallets:daiWallets.map(w=>({addressId:w.address_id,accountId:w.account_id,address:w.public_address,network:w.network,assetId:w.asset_id}))});
    }
+   // The Purchase window's own bank purchase (src/crypto-basket.mjs), fictional prices.
+   if(req.url==='/api/crypto/basket/start')return json({token:'c'.repeat(64)});
+   if(req.url==='/api/basket-bridge/state')return json({assets:[{asset:'AG',name:'AVIS Green',network:'ETHEREUM'},{asset:'USDC',name:'USD Coin',network:'ETHEREUM'},{asset:'USDC',name:'USD Coin',network:'SOLANA'}],
+    wallets:[{id:'wallet',asset:'AG',network:'ETHEREUM',available:'100'}],offers:[],cardCurrencies:['EUR'],transferMethods:[],orders:[]});
+   if(req.url==='/api/basket-bridge/price')return json({source:'MetaMask',rate:'0.9234',fiat:body.fiat,asset:body.asset,observedAt:verifiedAt});
+   if(req.url==='/api/basket-bridge/quote')return json({id:purchaseOrder,status:'QUOTED',asset:body.asset,network:body.network,quantity:body.quantity,fiat:body.fiat,method:body.method,requestKey:body.requestKey,
+    principal:'23.09',fee:'0.46',total:'23.55',expiresAt:new Date(Date.now()+60000).toISOString()});
+   if(req.url==='/api/basket-bridge/card')return json({id:body.id,checkoutUrl:'https://checkout.stripe.com/c/pay/cs_test_Layout'});
+   if(req.url==='/api/crypto/basket/confirm')return json({id:body.id,status:'PAID',journalId:'journal-layout'});
    if(req.url==='/api/crypto/deposits/reconcile'){
     const count=(depositChecks.get(body.txHash)||0)+1;depositChecks.set(body.txHash,count);
     return json(count===1?{status:'PENDING',confirmations:12,finalized:false}:{status:'CONFIRMED',accountId:body.accountId,addressId:body.addressId,amount:'0.123456789012345678',currency:'AG',txHash:body.txHash,confirmations:64,finalized:true});
@@ -182,6 +191,41 @@ async function verifyGroupedCurrency(page,width){
  assert.ok(tile.scroll<=tile.width+1,'the currency tile must contain its selector without overflow');
  assert.ok(tile.selectLeft>=tile.left-1&&tile.selectRight<=tile.right+1,'the blockchain dropdown must stay within the tile');
  assert.equal(calls.slice(start).filter(c=>c.url==='/api/crypto/activate').length,0,'switching existing chains must not create another currency activation');
+}
+
+// Buy opens the Purchase window in the crypto section: four steps, the bank's own quote, paid from the AVISPay account, each
+// step inside the screen. The bank owner: "Must be as shown in the pdf example in 4 different horizontal scroller steps".
+async function verifyPurchase(page,width){
+ const mark=calls.length,usdc=page.locator('article[data-wallet-group]').filter({hasText:'USD Coin'});
+ await usdc.getByRole('button',{name:'Buy USDC',exact:true}).click();
+ const box=page.locator('dialog[open]');
+ await box.getByRole('heading',{name:'Purchase crypto',exact:true}).waitFor();
+ assert.deepEqual(await box.locator('[data-purchase-step]').allTextContents(),['1Currency','2Payment method','3Quote','4Pay']);
+ await page.waitForFunction(()=>document.querySelector('dialog[open] [data-purchase-price]')?.textContent.includes(' EUR / USDC · '));
+ assert.equal(await box.getByLabel('Currency and blockchain',{exact:true}).locator('option:checked').textContent(),'USD Coin (USDC) · Ethereum');
+ const fits=async name=>{
+  const r=await box.evaluate(d=>{const b=d.getBoundingClientRect();return {width:d.clientWidth,scroll:d.scrollWidth,page:document.documentElement.scrollWidth,viewport:document.documentElement.clientWidth,left:b.left,right:b.right};});
+  assert.ok(r.scroll<=r.width+1,name+' must not overflow the Purchase window');assert.ok(r.page<=r.viewport,name+' must not widen the banking page');assert.ok(r.left>=0&&r.right<=width+1,name+' must stay inside the screen');
+  // The bank owner: "Remove MetaMask text as this is internally".
+  assert.equal(/MetaMask/i.test(await box.textContent()),false,name+' must not name the internal price provider');
+ };
+ await box.getByLabel('Quantity',{exact:true}).fill('25');
+ await fits('Currency');await mkdir('test-results',{recursive:true});await page.screenshot({path:'test-results/crypto-purchase-currency-'+width+'.png',fullPage:false});
+ await box.getByRole('button',{name:'Next',exact:true}).click();
+ await box.locator('[data-purchase-step="1"].current').waitFor();await fits('Payment method');
+ assert.deepEqual(await box.locator('fieldset label:not([hidden])').allTextContents(),['AVISPay account','Credit or debit card','Crypto wallet']);
+ await page.screenshot({path:'test-results/crypto-purchase-method-'+width+'.png',fullPage:false});
+ await box.getByRole('button',{name:'Next',exact:true}).click();
+ await page.waitForFunction(()=>document.querySelector('dialog[open] [data-purchase-summary]')?.textContent.includes('TotalEUR 23.55'));
+ await fits('Quote');await page.screenshot({path:'test-results/crypto-purchase-quote-'+width+'.png',fullPage:false});
+ await box.getByRole('button',{name:'Pay',exact:true}).click();
+ await box.getByRole('button',{name:'Authorize AVISPay payment',exact:true}).click();
+ await page.waitForFunction(()=>document.querySelector('dialog[open] [data-purchase-status]')?.textContent==='Payment received · 25 USDC credited to your wallet.');
+ await fits('Pay');await page.screenshot({path:'test-results/crypto-purchase-paid-'+width+'.png',fullPage:false});
+ const made=calls.slice(mark);
+ assert.deepEqual(made.find(c=>c.url==='/api/crypto/basket/start').body,{window:true});
+ assert.deepEqual(made.filter(c=>c.url==='/api/crypto/basket/confirm').map(c=>c.body),[{id:purchaseOrder,total:'23.55'}]);
+ await box.getByRole('button',{name:'Close',exact:true}).click();assert.equal(await page.locator('dialog[open]').count(),0);
 }
 
 async function verifyCurrencyActivation(page,width){
@@ -376,6 +420,7 @@ for(const width of [2560,1440,834,390])test('real banking shell fits crypto scro
   await d.getByRole('button',{name:'Close',exact:true}).click();
   assert.equal(await page.locator('dialog[open]').count(),0);
   await verifyGroupedCurrency(page,width);
+  await verifyPurchase(page,width);
   await verifyCurrencyActivation(page,width);
   await verifyTradingTests(page,width);
   await verifyLiveTrading(page,width);
@@ -388,6 +433,30 @@ for(const width of [2560,1440,834,390])test('real banking shell fits crypto scro
    const ordinaryWidth=await page.locator('#main').evaluate(e=>e.getBoundingClientRect().width);
    assert.equal(ordinaryWidth,1700,'other banking pages must keep their existing width constraint');
   }
+  assert.deepEqual(errors,[]);
+ }finally{await page.close();}
+});
+
+// A card purchase leaves the bank only for Stripe's own card page (src/crypto-basket.mjs returns it to this page).
+test('a card purchase from the Purchase window goes to Stripe\'s own card page and nowhere else',async()=>{
+ const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ try{
+  await page.route('**/*',route=>{
+   const url=route.request().url();if(url.startsWith(base+'/')||url.startsWith('data:')||url.startsWith('blob:'))return route.continue();
+   errors.push('Unexpected external request: '+new URL(url).origin);return route.abort();
+  });
+  await page.route('https://checkout.stripe.com/**',route=>route.fulfill({status:200,contentType:'text/html',body:'<!doctype html><title>Stripe Checkout</title>'}));
+  await page.goto(base);
+  const usdc=page.locator('article[data-wallet-group]').filter({hasText:'USD Coin'});await usdc.waitFor();
+  await usdc.getByRole('button',{name:'Buy USDC',exact:true}).click();
+  const box=page.locator('dialog[open]');
+  await page.waitForFunction(()=>document.querySelector('dialog[open] [data-purchase-price]')?.textContent.includes(' EUR / USDC · '));
+  await box.getByLabel('Quantity',{exact:true}).fill('25');await box.getByRole('button',{name:'Next',exact:true}).click();
+  await box.getByText('Credit or debit card',{exact:true}).click();await box.getByRole('button',{name:'Next',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('dialog[open] [data-purchase-summary]')?.textContent.includes('TotalEUR 23.55'));
+  await box.getByRole('button',{name:'Pay',exact:true}).click();
+  await Promise.all([page.waitForURL(/^https:\/\/checkout\.stripe\.com\/c\/pay\/cs_test_Layout$/),box.getByRole('button',{name:'Pay by card',exact:true}).click()]);
   assert.deepEqual(errors,[]);
  }finally{await page.close();}
 });

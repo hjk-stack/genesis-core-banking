@@ -276,3 +276,18 @@ test('crypto goes out through the Withdraw window alone, under the AVIS sign-in'
   assert.equal(refused.status,403);assert.equal(json(refused).code,'CRYPTO_WITHDRAW_SIGN_IN');
  }finally{await bank.close();}
 });
+
+test('the Purchase window names its bank page for a card payment to return to; the AVIS.Land checkout names none',async()=>{
+ const bank=await startWorkstationAdmissionFixture();
+ try{
+  const admission=await bank.admit(),login=await bank.request('/api/login',loginRequest(admission.cookie));assert.equal(login.status,200);
+  const cookie=admission.cookie+'; '+cookiePair(login.headers['set-cookie'][0]);
+  const start=body=>bank.request('/api/crypto/basket/start',{method:'POST',headers:{cookie,origin:WORKSTATION_BANK_ORIGIN,'content-type':'application/json','sec-fetch-site':'same-origin','x-csrf-token':json(login).csrf},body:JSON.stringify(body)});
+  const returnOf=async response=>(await bank.pool.query('SELECT return_origin FROM avis_core_v2.crypto_basket_sessions WHERE token_hash=$1',[createHash('sha256').update(json(response).token).digest('hex')])).rows[0].return_origin;
+  const window=await start({window:true}),checkout=await start({});
+  assert.equal(window.status,200);assert.equal(checkout.status,200);
+  assert.equal(await returnOf(window),WORKSTATION_BANK_ORIGIN);assert.equal(await returnOf(checkout),null);
+  const reopen=await bank.request('/api/crypto/basket/card',{method:'POST',headers:{cookie,origin:WORKSTATION_BANK_ORIGIN,'content-type':'application/json','sec-fetch-site':'same-origin','x-csrf-token':json(login).csrf},body:JSON.stringify({id:'00000000-0000-4000-8000-000000000099'})});
+  assert.deepEqual([reopen.status,json(reopen).code],[404,'BASKET_ORDER'],'Stripe\'s page opens again only for the buyer\'s own open card order');
+ }finally{await bank.close();}
+});
