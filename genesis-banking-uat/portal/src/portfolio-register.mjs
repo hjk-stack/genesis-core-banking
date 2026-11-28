@@ -23,7 +23,7 @@ export async function ratifyPortfolioRegister(core,actor,input,key){
  const {bookingId,positionId,securityId}=input;
  for(const [field,value] of Object.entries({bookingId,positionId,securityId}))if(value&&!uuid.test(value))fault('INVALID_FIELD',field);
  if(!['save','remove'].includes(input.action))fault('INVALID_FIELD','action');
- const reference=text(input.reference,'reference',128);
+ const reference=input.reference?text(input.reference,'reference',128):'Register '+input.action+' '+(positionId||bookingId||key);
  return core.operation(actor,'RATIFY_PORTFOLIO_REGISTER',input,key,async db=>{
   const one=async(sql,args)=>(await db.query(sql,args)).rows[0];
   const source=bookingId&&await one('SELECT * FROM avis_core_v2.treasury_opening_positions WHERE booking_id=$1 FOR UPDATE',[bookingId]);

@@ -90,7 +90,11 @@ export class SecuritiesPortfolio extends AccountManagement {
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",['catalogue:'+s.symbol]);
     const old=(await db.query('SELECT * FROM avis_core_v2.portfolio_securities WHERE upper(exchange_symbol)=$1 OR (isin IS NOT NULL AND isin=$2) FOR UPDATE',[s.symbol,s.isin])).rows[0];
     if(old){
-     if(old.manually_ratified)return this.security(db,old.security_id);
+     if(old.manually_ratified){
+      if(old.currency_code===s.currency&&money(old.denomination)===money(s.denomination)&&old.quote_basis===s.quoteBasis)
+       await db.query('UPDATE avis_core_v2.portfolio_securities SET reference_price=$2,source_updated_at=now() WHERE security_id=$1',[old.security_id,s.referencePrice]);
+      return this.security(db,old.security_id);
+     }
      if(old.currency_code!==s.currency||money(old.denomination)!==money(s.denomination)||old.quote_basis!==s.quoteBasis||old.quantity_decimals!==s.quantityDecimals||(old.isin&&s.isin&&old.isin!==s.isin))fault('SECURITY_TERMS_CHANGED','securityId',409);
      await db.query(`UPDATE avis_core_v2.portfolio_securities SET name=$2,short_name=$3,cusip=COALESCE($4,cusip),exchange_symbol=$5,source='GREEN_BOND',reference_price=$6,source_updated_at=now() WHERE security_id=$1`,[old.security_id,s.name,s.shortName,s.cusip,s.symbol,s.referencePrice]);
     }else await db.query(`INSERT INTO avis_core_v2.portfolio_securities(name,short_name,currency_code,isin,cusip,denomination,quote_basis,kind,source,exchange_symbol,reference_price,source_updated_at,created_by,quantity_decimals) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'GREEN_BOND',$9,$10,now(),$11,$12)`,[s.name,s.shortName,s.currency,s.isin,s.cusip,s.denomination,s.quoteBasis,s.kind,s.symbol,s.referencePrice,actorId,s.quantityDecimals]);

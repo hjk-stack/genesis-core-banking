@@ -42,7 +42,7 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
  ${numberField('issuingPrice','Issuing price')}${numberField('marketPrice','Market price')}
  ${numberField('portfolioValue','Portfolio value')}${field('availableValue','Available holding value','inputmode="decimal"')}
  ${field('haircut','Haircut (%)','inputmode="decimal"')}${field('sourceReference','Custody / source reference','maxlength="128"')}
- </div>${field('reference','Revision reference','required maxlength="128"')}</fieldset></div>
+ </div>${field('reference','Revision reference','maxlength="128"')}</fieldset></div>
  <p class="payment-error" role="alert"></p><div class="payment-footer"><button type="button" data-remove>Delete register entry</button><button type="submit" class="primary">Save holding</button></div></form>`);
  const form=dialog.querySelector('form'),e=form.elements,remove=form.querySelector('[data-remove]'),error=form.querySelector('[role=alert]');
  let busy=false,removeConfirm=false,previous='',key='',source=null,position=null;
