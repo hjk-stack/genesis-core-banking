@@ -12,9 +12,13 @@ const brandIcons=Object.freeze({AG:'/crypto-icons/ag.png',AGI:'/crypto-icons/agi
 const icon=a=>{const symbol=String(a.currency_code||a.symbol||'').toUpperCase(),src=brandIcons[symbol]||(a.icon_url&&/^https:\/\/(assets|coin-images)\.coingecko\.com\//.test(a.icon_url)?a.icon_url:'');return src?`<img class="coin-icon" src="${esc(src)}" alt="${esc(a.name||a.currency_code||a.symbol)}" loading="lazy">`:`<span class="coin-icon coin-monogram">${esc(a.currency_code||a.symbol||'AVIS')}</span>`;};
 const details=rows=>`<dl class="crypto-details">${rows.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v??'—')}</dd>`).join('')}</dl>`;
 import {basketPolicyFields,mountBasketPolicy} from './crypto-basket.mjs';
-export function createCryptoWorkspace({api,identity,purchase,registerOffer,sell,notice}){
+// The Purchase window's ways to pay (the bank's purchase methods, src/crypto-basket.mjs) and the action each one ends in.
+const purchaseMethods=[['ACCOUNT','AVISPay account'],['CARD','Credit or debit card'],['CRYPTO','Crypto wallet'],['WIRE','Wire transfer'],['INTERBANK','Interbank direct payment']];
+const purchasePay={ACCOUNT:'Authorize AVISPay payment',CRYPTO:'Authorize wallet payment',CARD:'Pay by card',WIRE:'Get transfer instructions',INTERBANK:'Get transfer instructions'};
+export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
  let allowanceScroller=null,rollingConverter=null;
  const legacyInactive=()=>isRollingConverterHost(root?.ownerDocument);
+ let purchaseAsked=false;
  let root,epoch=0,data={},selected=null,dialog=null,delegation=null,advancedExpanded=false,receiveState=null,lifecycle=0,actorKey=null,walletRead=0,walletApplied=0,catalogueRead=0,catalogueApplied=0;
  let walletListFailed=false,assetOptionError=null;
  const selectedNetworks=new Map(),activationJobs=new Map(),walletIssues=new Map(),selectionVersions=new Map();
@@ -158,7 +162,7 @@ export function createCryptoWorkspace({api,identity,purchase,registerOffer,sell,
   host.innerHTML=walletGroups().map(group=>{const w=group.holding,busy=receivingBusy(group),issue=walletIssues.get(group.key),delegated=(data.walletdelegations||[]).filter(d=>d.account_id===w?.account_id&&d.state==='ACTIVE').reduce((sum,d)=>sum+(allocationUnits(d.quantity)||0n),0n),spendable=allocationUnits(w?.available_balance)!==null&&allocationUnits(w?.locked_balance)!==null?allocationUnits(w.available_balance)-allocationUnits(w.locked_balance):0n;return `<article class="crypto-wallet" data-wallet-group="${esc(group.key)}" data-wallet="${esc(w?.account_id||'')}" data-holder="${esc(group.userId)}" data-wallet-scope="${esc(group.scope)}"><div class="crypto-wallet-title">${icon(group.icon)}<div><strong>${esc(group.name)}</strong><span>${esc(group.currency)} · ${group.scope==='CUSTODY'?'Security':'Funding'}</span></div></div>${isAdmin()?`<p class="crypto-holder">${esc(group.holder)}</p>`:''}<label class="crypto-wallet-network">Blockchain<select data-wallet-network aria-label="Blockchain for ${esc(group.name)}">${networkOptions(group)}</select></label><dl><dt>Available</dt><dd>${w?.available_balance==null?'—':fmt(unitsText(spendable))}</dd><dt>Reserved</dt><dd>${w?.locked_balance==null?'—':fmt(w.locked_balance)}</dd></dl><p class="wallet-robot-frozen">Trade allowance: ${w?.locked_balance==null?'—':fmt(unitsText(delegated))} ${esc(group.currency)}</p><div class="crypto-wallet-actions"><button type="button" data-delegate aria-label="Allocate ${esc(group.currency)} for robot trading" title="Allocate to trading robot">◈</button><button data-buy="${esc(w?.account_id||'')}" aria-label="Buy ${esc(group.currency)}">⇄</button><button data-receive="${esc(w?.account_id||'')}" aria-label="Receive ${esc(group.currency)}">▦</button>${isAdmin()&&w?.account_id?`<button type="button" data-archive-wallet="${esc(w.account_id)}" aria-label="Remove ${esc(group.currency)} from wallet scroller" title="Remove wallet card">×</button>`:'' }${w&&canSend(w)?`<button data-send="${esc(w.account_id)}" aria-label="Send ${esc(group.currency)}" ${busy?'disabled':''}>↗</button>`:''}</div><p class="form-error" role="alert" data-wallet-error>${issue?.network===group.network?esc(issue.message):''}</p></article>`;}).join('')||(walletListFailed?'':'<button class="crypto-add-card" data-add-asset>＋ Select your first accepted currency</button>');
   host.querySelectorAll('[data-wallet-group]').forEach(card=>{
    const group=walletGroup(card.dataset.walletGroup),chooser=card.querySelector('[data-wallet-network]');chooser.value=group.network;chooser.onchange=()=>chooseNetwork(group.key,chooser.value);
-   card.oncontextmenu=e=>{if(e.target.closest('select,input,button'))return;e.preventDefault();openTradingDelegation(card,group.key);};card.querySelector('[data-delegate]').onclick=()=>openTradingDelegation(card,group.key);card.querySelector('[data-buy]').onclick=()=>{const w=walletGroup(group.key);purchase(w.currency,w.network);};card.querySelector('[data-receive]').onclick=()=>receive(group.key);
+   card.oncontextmenu=e=>{if(e.target.closest('select,input,button'))return;e.preventDefault();openTradingDelegation(card,group.key);};card.querySelector('[data-delegate]').onclick=()=>openTradingDelegation(card,group.key);card.querySelector('[data-buy]').onclick=()=>{const w=walletGroup(group.key);if(w)buy({currency_code:w.currency,network:w.network});};card.querySelector('[data-receive]').onclick=()=>receive(group.key);
    const button=card.querySelector('[data-send]');if(button)button.onclick=()=>{const active=walletGroup(group.key);if(!button.disabled&&active?.holding?.account_id===button.dataset.send&&!receivingBusy(active))send(active.holding);};
   });
   host.querySelectorAll('[data-archive-wallet]').forEach(b=>b.onclick=()=>changeWalletVisibility(b.dataset.archiveWallet,false,b));
@@ -217,8 +221,12 @@ export function createCryptoWorkspace({api,identity,purchase,registerOffer,sell,
     <p class="form-error" role="alert" data-securities-read-error>${firstError('cryptosecurities','securitypositions','treasurypositions')}</p><div class="crypto-scroller" role="list" aria-label="Security wallets" data-security-wallets></div><div data-security-detail></div>${legacyInactive()?'</details>':'</section>'}
    <section class="crypto-section" id="crypto-market-desk"><div class="crypto-section-heading"><div><span class="crypto-section-number">IV</span><h2>Market performance</h2></div><select aria-label="Market selection" data-market-filter><option value="top">Top 100 currencies</option><option value="performance">Top 10 performers</option></select></div><p class="form-error" role="alert" data-market-read-error></p><div class="crypto-scroller" data-markets></div><p class="crypto-source">Market data: CoinGecko · observation time shown per currency</p></section>
    ${isAdmin()?`<section class="crypto-section"><div class="crypto-section-heading"><div><span class="crypto-section-number">V</span><h2>Accepted currencies & blockchains</h2></div><button data-market-refresh>Refresh market prices</button></div><p class="form-error" role="alert" data-catalogue-error>${firstError('cryptocatalogue','cryptonetworks')}</p><div class="crypto-admin-filter"><input type="search" data-catalogue-search aria-label="Search accepted currencies" placeholder="Search ${data.cryptocatalogue.length} currencies"><span>Green switches enable customer selection on that blockchain.</span></div><div class="crypto-catalogue" data-catalogue></div><details class="crypto-connectors"><summary>Blockchain API connections</summary><div>${data.cryptonetworks.map(n=>`<p><strong>${esc(n.name)}</strong> · ${esc(n.kind)} <button data-probe="${esc(n.code)}">Check API</button><span data-probe-result="${esc(n.code)}"></span></p>`).join('')}</div></details></section>`:''}`;
-  q('[data-refresh]').onclick=()=>mount(target);target.querySelectorAll('[data-add-asset]').forEach(b=>b.onclick=addAsset);q('[data-purchase]').onclick=()=>purchase();if(isAdmin())void mountBasketPolicy(target,api,registerOffer);q('[data-sell]').onclick=sell;
+  q('[data-refresh]').onclick=()=>mount(target);target.querySelectorAll('[data-add-asset]').forEach(b=>b.onclick=addAsset);q('[data-purchase]').onclick=()=>buy(null);if(isAdmin())void mountBasketPolicy(target,api,registerOffer);q('[data-sell]').onclick=sell;
   renderWallets();syncReceiveOptions();renderSecurityWallets();
+  // Back from Stripe's card page (src/crypto-basket.mjs returns here), or a purchase asked for from another page: its window.
+  const page=target.ownerDocument.defaultView,returned=new URLSearchParams(page.location.search).get('crypto_purchase');
+  if(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(returned||'')){page.history.replaceState(null,'',page.location.pathname+page.location.hash);purchaseAsked=false;buy(null,returned);}
+  else if(purchaseAsked){purchaseAsked=false;buy(null);}
   if(legacyInactive()&&isAdmin())rollingConverter=mountRollingConverterAdmin({host:q('[data-rolling-converter]'),api,isCurrent:()=>isAdmin()&&serial===epoch&&currentContext(context,who)});
   q('[data-market-filter]').onchange=markets;markets();if(isAdmin()){q('[data-channel]').onclick=channel;q('[data-catalogue-search]').oninput=catalogue;catalogue();q('[data-market-refresh]').onclick=async e=>{
    const button=e.currentTarget,issue=q('[data-market-read-error]');
@@ -322,6 +330,145 @@ export function createCryptoWorkspace({api,identity,purchase,registerOffer,sell,
    }catch(err){if(el.isConnected)error(err,slot);}finally{busy=false;next.disabled=false;}
   };
   paint();
+ }
+ // The Purchase window (the bank owner's CRYPTO_PLATFORM_Section.pdf: a wallet card's icon to "Purchase a Crypto with Fiat or
+ // exchange with other Crypto") in four steps, as the Withdraw window - not the AVIS.Land checkout page. The bank owner: "This is
+ // showing up the checkout in a full web page that is a totally bug. Must be as shown in the pdf example in 4 different horizontal
+ // scroller steps". It runs the bank's own purchase (src/crypto-basket.mjs): its price and treasury quote, then payment from an
+ // AVISPay account or a crypto wallet, on Stripe's own card page (which returns here, migration 068), or by transfer.
+ // returned: the order a card payment came back for (?crypto_purchase=), shown at Pay until its payment is confirmed.
+ function buy(holding,returned){
+  const steps=['Currency','Payment method','Quote','Pay'];
+  let step=returned?3:0,busy=false,token=null,state=null,order=null,requestKey=crypto.randomUUID(),priceRead=0,priceTimer=null,pollTimer=null;
+  const el=modal('Purchase crypto',`<form class="crypto-withdraw crypto-purchase" data-purchase-window novalidate><ol class="crypto-withdraw-steps">${steps.map((s,i)=>`<li data-purchase-step="${i}"><span>${i+1}</span>${esc(s)}</li>`).join('')}</ol>
+   <section data-purchase-panel><label>Currency and blockchain<select data-purchase-asset aria-label="Currency and blockchain"></select></label>
+    <div class="crypto-purchase-amount"><label>Quantity<input data-purchase-quantity inputmode="decimal" autocomplete="off" maxlength="37" aria-label="Quantity"></label><label>Pay in<select data-purchase-fiat aria-label="Pay in">${['EUR','USD','GBP','CHF'].map(f=>`<option>${f}</option>`).join('')}</select></label></div>
+    <p class="crypto-purchase-price" data-purchase-price></p></section>
+   <section data-purchase-panel hidden><fieldset class="crypto-purchase-methods"><legend>Payment method</legend>${purchaseMethods.map(([value,label],i)=>`<label><input type="radio" name="purchase-method" value="${value}"${i?'':' checked'}>${esc(label)}</label>`).join('')}</fieldset>
+    <label data-purchase-wallet-field hidden>Pay from wallet<select data-purchase-wallet aria-label="Pay from wallet"></select></label></section>
+   <section data-purchase-panel hidden><dl class="crypto-withdraw-summary" data-purchase-summary></dl><p role="status" data-purchase-quote></p></section>
+   <section data-purchase-panel hidden><dl class="crypto-withdraw-summary" data-purchase-pay></dl><p role="status" data-purchase-status></p></section>
+   <p class="form-error" role="alert" data-purchase-error></p>
+   <div class="crypto-inline-actions crypto-withdraw-actions"><button type="button" data-purchase-back>Back</button><button type="button" data-purchase-refresh hidden>Refresh quote</button><button type="submit" class="primary" data-purchase-next>Next</button></div></form>`);
+  const at=s=>el.querySelector(s),panels=[...el.querySelectorAll('[data-purchase-panel]')],slot=at('[data-purchase-error]'),next=at('[data-purchase-next]');
+  const asset=at('[data-purchase-asset]'),quantity=at('[data-purchase-quantity]'),fiat=at('[data-purchase-fiat]'),wallet=at('[data-purchase-wallet]');
+  const method=()=>el.querySelector('input[name=purchase-method]:checked')?.value||'ACCOUNT',selected=()=>state?.assets?.[Number(asset.value)];
+  const amount=n=>String(n??'').replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,''),valid=v=>/^\d{1,18}(\.\d{1,18})?$/.test(v)&&/[1-9]/.test(v);
+  const option=(value,text)=>{const o=document.createElement('option');o.value=value;o.textContent=text;return o;};
+  const holdings=()=>{const a=selected();return (state?.wallets||[]).filter(w=>w.asset!==a?.asset||w.network!==a?.network);};
+  const rows=(target,list)=>{target.innerHTML=list.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');};
+  const status=r=>r.status==='PAID'?'Payment received · '+amount(r.quantity)+' '+r.asset+' credited to your wallet.':r.status==='AWAITING_TRANSFER'?'Send the exact amount with this reference by '+new Date(r.expiresAt).toLocaleString()+'.'
+   :['CARD_OPEN','RESERVED','PROCESSING'].includes(r.status)?'Awaiting card payment confirmation.':r.status==='REVIEW'?'This payment is in review.':r.status==='SOURCING'?'Treasury quote requested.'
+   :['EXPIRED','FAILED'].includes(r.status)?'Request a fresh quote.':r.status==='QUOTED'?'Quote valid until '+new Date(r.expiresAt).toLocaleTimeString()+'.':'';
+  // The purchase session's own calls, as the AVIS.Land checkout makes them (/api/basket-bridge); its token stays in this window.
+  async function bridge(action,body={}){
+   let response,answer;
+   try{response=await fetch('/api/basket-bridge/'+action,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token},body:JSON.stringify(body)});}
+   catch{throw new Error('Could not reach the banking service.');}
+   try{answer=await response.json();}catch{throw new Error('Could not read the banking response.');}
+   if(!response.ok)throw Object.assign(new Error(answer?.message||'Please try this action again.'),answer);
+   return answer;
+  }
+  function summary(target){
+   const r=order;rows(target,[['Purchase',amount(r.quantity)+' '+r.asset+' · '+networkName(r.network)],['Asset amount',r.principal?r.fiat+' '+r.principal:'—'],
+    ['Fees (gas and commission)',r.fee?r.fiat+' '+r.fee:'—'],...(r.pay?[['From your wallet',amount(r.pay.quantity)+' '+r.pay.asset+' · '+networkName(r.pay.network)]]:[]),['Total',r.total?r.fiat+' '+r.total:'—']]);
+  }
+  function showPay(){
+   const r=order;if(!r)return;
+   if(r.status==='AWAITING_TRANSFER'&&r.transfer)rows(at('[data-purchase-pay]'),[['Beneficiary',r.transfer.beneficiary],['IBAN',r.transfer.account],['BIC',r.transfer.bic],['Reference',r.id.replaceAll('-','').toUpperCase()],['Amount',r.fiat+' '+r.total]]);
+   else summary(at('[data-purchase-pay]'));
+   at('[data-purchase-status]').textContent=status(r);
+  }
+  function paint(){
+   const s=order?.status;
+   panels.forEach((p,i)=>p.hidden=i!==step);
+   el.querySelectorAll('[data-purchase-step]').forEach((li,i)=>{li.classList.toggle('current',i===step);li.classList.toggle('done',i<step||s==='PAID');if(i===step)li.setAttribute('aria-current','step');else li.removeAttribute('aria-current');});
+   at('[data-purchase-back]').hidden=step===0||Boolean(returned)||step===3&&s!=='QUOTED';at('[data-purchase-refresh]').hidden=step!==2;
+   next.hidden=step===3&&s!=='QUOTED';next.disabled=busy||step===2&&s!=='QUOTED';
+   next.textContent=step===2?'Pay':step===3?purchasePay[order?.method]||'Pay':'Next';
+  }
+  function fields(){
+   if(!state)return;
+   for(const input of el.querySelectorAll('input[name=purchase-method]')){
+    const m=input.value,open=m==='CARD'?(state.cardCurrencies||[]).includes(fiat.value):m==='CRYPTO'?holdings().length>0
+     :m==='WIRE'||m==='INTERBANK'?(state.transferMethods||[]).some(r=>r.method===m&&r.fiat===fiat.value):true;
+    input.disabled=!open;input.closest('label').hidden=!open;if(!open&&input.checked)el.querySelector('input[value=ACCOUNT]').checked=true;
+   }
+   const list=holdings(),previous=wallet.value;
+   wallet.replaceChildren(...list.map(w=>option(w.id,w.asset+' · '+networkName(w.network)+' · '+amount(w.available))));
+   if(list.some(w=>w.id===previous))wallet.value=previous;
+   at('[data-purchase-wallet-field]').hidden=method()!=='CRYPTO';
+  }
+  async function price(){
+   const a=selected(),serial=++priceRead,input=quantity.value.trim();if(!a)return;
+   try{
+    const p=await bridge('price',{asset:a.asset,network:a.network,fiat:fiat.value,method:method(),...(valid(input)?{quantity:input}:{})});
+    if(serial!==priceRead||!el.isConnected)return;
+    // The price's source stays inside the bank. The bank owner: "Remove MetaMask text as this is internally".
+    at('[data-purchase-price]').textContent=Number(p.rate).toLocaleString(undefined,{maximumSignificantDigits:12})+' '+p.fiat+' / '+p.asset+' · '+new Date(p.observedAt).toLocaleTimeString()+(p.preview?' · Estimate '+p.fiat+' '+p.preview.total:'');
+   }catch(err){if(serial===priceRead&&el.isConnected)at('[data-purchase-price]').textContent=err.code==='METAMASK_PRICE'?'Live price refresh pending.':'';}
+  }
+  // A treasury request (SOURCING) is asked again under its own key until it is priced; a quote is renewed under a new one.
+  async function quote(fresh){
+   const a=selected();if(!a)return;if(fresh&&order?.status!=='SOURCING')requestKey=crypto.randomUUID();
+   busy=true;paint();
+   try{
+    const r=await bridge('quote',{asset:a.asset,network:a.network,quantity:quantity.value.trim(),fiat:fiat.value,method:method(),requestKey,...(method()==='CRYPTO'?{walletId:wallet.value}:{})});
+    if(!el.isConnected)return;order=r;summary(at('[data-purchase-summary]'));at('[data-purchase-quote]').textContent=status(r);
+   }catch(err){if(el.isConnected)error(err,slot);}finally{busy=false;if(el.isConnected)paint();}
+  }
+  const refreshWallets=async()=>{try{const fresh=await api('views/cryptowallets');data.cryptowallets=fresh.rows||[];renderWallets();}catch{}};
+  async function pay(){
+   busy=true;paint();
+   try{
+    if(order.method==='ACCOUNT'||order.method==='CRYPTO'){
+     const r=await api('crypto/basket/confirm',{id:order.id,total:order.total,...(order.pay?{quantity:order.pay.quantity,walletId:order.pay.walletId}:{})});
+     if(!el.isConnected)return;order={...order,status:r.status};showPay();if(r.status==='PAID'){notice?.('Purchase completed');await refreshWallets();}
+     return;
+    }
+    if(order.method==='CARD'){
+     const r=await bridge('card',{id:order.id});if(!el.isConnected)return;
+     if(r.checkoutUrl){const target=new URL(r.checkoutUrl);if(target.origin!=='https://checkout.stripe.com')throw new Error('The card payment could not be opened.');el.ownerDocument.defaultView.location.assign(target.href);return;}
+     if(!r.status)throw new Error('The card payment could not be opened.');
+     order={...order,status:r.status};showPay();return;
+    }
+    const r=await bridge('transfer',{id:order.id});if(!el.isConnected)return;order=r;showPay();
+   }catch(err){if(el.isConnected)error(err,slot);}finally{busy=false;if(el.isConnected)paint();}
+  }
+  // Back from Stripe's card page: the bank books the payment on Stripe's notice; the window shows it once it is booked.
+  async function track(id,tries=0){
+   try{
+    const r=await api('crypto/basket/orders/'+encodeURIComponent(id));if(!el.isConnected)return;order=r;showPay();paint();
+    if(['CARD_OPEN','RESERVED','PROCESSING'].includes(r.status)&&tries<20)pollTimer=setTimeout(()=>void track(id,tries+1),3000);
+    else if(r.status==='PAID')await refreshWallets();
+   }catch(err){if(el.isConnected)error(err,slot);}
+  }
+  async function load(){
+   busy=true;paint();
+   try{
+    token=(await api('crypto/basket/start',{window:true})).token;state=await bridge('state');if(!el.isConnected)return;
+    if(!state.assets?.length){slot.textContent='No currencies are enabled for purchase.';return;}
+    asset.replaceChildren(...state.assets.map((a,i)=>option(String(i),a.name+' ('+a.asset+') · '+networkName(a.network))));
+    const index=holding?state.assets.findIndex(a=>a.asset===holding.currency_code&&a.network===holding.network):-1;if(index>=0)asset.value=String(index);
+    fields();void price();
+   }catch(err){if(el.isConnected)error(err,slot);}finally{busy=false;if(el.isConnected)paint();}
+  }
+  const changed=()=>{order=null;requestKey=crypto.randomUUID();fields();void price();};
+  asset.onchange=changed;fiat.onchange=changed;el.querySelectorAll('input[name=purchase-method]').forEach(input=>input.onchange=changed);
+  wallet.onchange=()=>{order=null;requestKey=crypto.randomUUID();};
+  quantity.oninput=()=>{order=null;requestKey=crypto.randomUUID();clearTimeout(priceTimer);priceTimer=setTimeout(()=>void price(),350);};
+  el.addEventListener('close',()=>{clearTimeout(priceTimer);clearTimeout(pollTimer);});
+  at('[data-purchase-back]').onclick=()=>{if(busy)return;slot.textContent='';step=Math.max(0,step-1);fields();paint();};
+  at('[data-purchase-refresh]').onclick=()=>{if(busy)return;slot.textContent='';void quote(true);};
+  at('[data-purchase-window]').onsubmit=async e=>{
+   e.preventDefault();if(busy)return;slot.textContent='';
+   if(step===0){if(!state)return;if(!valid(quantity.value.trim())){slot.textContent='Enter the quantity to purchase.';return;}step=1;fields();paint();return;}
+   if(step===1){if(method()==='CRYPTO'&&!wallet.value){slot.textContent='Choose the wallet to pay from.';return;}step=2;paint();await quote(false);return;}
+   if(step===2){if(order?.status!=='QUOTED')return;step=3;showPay();paint();return;}
+   if(order?.status==='QUOTED')await pay();
+  };
+  paint();
+  if(returned)void track(returned);else void load();
  }
  function receive(key,mode='receive'){
   const group=walletGroup(key);if(!group)return;
@@ -443,5 +590,7 @@ export function createCryptoWorkspace({api,identity,purchase,registerOffer,sell,
    renderWallets();syncReceiveOptions();el.textContent='';
   }catch(e){if(currentContext(context,who))error(e,el);}finally{b.disabled=false;}
  });}
- return {mount,close};
+ // A purchase asked for from another page opens its window once the wallets are shown (app.mjs takes the page there).
+ function purchase(){if(root?.isConnected&&q('[data-wallets]'))buy(null);else purchaseAsked=true;}
+ return {mount,close,purchase};
 }

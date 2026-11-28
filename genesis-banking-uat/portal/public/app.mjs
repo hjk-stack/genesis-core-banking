@@ -461,7 +461,8 @@ async function openForm(id){
  if(id==='accountcleanup'){try{const {openAccountCleanup}=await import('./account-cleanup.mjs');await openAccountCleanup(api,render);}catch(e){pageError(e);}return;}
  if(id==='abiqgenerator'){abiqGenerator.open();return;}
  if(id==='checkoutmanagement'){if(identity.admin)await openCheckoutManagement(api);return;}
- if(id==='buycrypto'){try{await openCryptoBasket(api);}catch(e){pageError(e);}return;}
+ // Purchase opens the crypto section's own Purchase window (crypto-workspace.mjs), not the AVIS.Land checkout page.
+ if(id==='buycrypto'){cryptoManager.purchase();if(location.hash!=='#wallets')location.hash='#wallets';return;}
  const epoch=sessionEpoch,hash=location.hash,generation=++formGeneration;
  const current=()=>epoch===sessionEpoch&&hash===location.hash&&generation===formGeneration;
  try{if(['treasurybook','recordsecurity','buysecurity','sellsecurity','syncsecurities'].includes(id)){await portfolioManager.open(id);return;}if(id==='opencardmessage'){openCardMessage();return;}if(id==='newpayment'){paymentWizard.open({loadRows:readPaymentRows});return;}const dependencies={issuecard:['accounts'],loadcard:['accounts','transfercards'],externalcard:['accounts'],loadexternal:['accounts','externalcards'],suspense:['accounts'],bindlogin:['customers'],sellcrypto:['accounts','cryptooffers','cryptoholdings'],settletransfer:['ledger'],redeemcode:['accounts'],cancelcode:['codedcards'],cryptooffer:['accounts','cryptoholdings'],buycrypto:['accounts','cryptooffers'],customerprofile:['customers'],fxquote:['accounts'],fxexecute:['fxquotes'],fxcancel:['fxquotes'],fxrefresh:[],offlinekeys:[],allowance:[],offlinesync:[],offlineclose:['offlinegrants'],cashaccount:[],editcashaccount:['nostroclearing'],nostromirror:['nostroclearing'],nostrogateway:['nostroclearing','nostrogateways'],bankprofile:['correspondents'],bankroute:['accounts','bankprofiles'],bankpayment:['accounts','bankprofiles'],dispatch:['bankpayments'],statement:['bankprofiles'],customer:['customers'],currency:['customers'],transfer:['accounts'],shop:['customers'],checkout:['accounts','shops'],release:['checkouts'],refund:['checkouts'],card:['accounts'],terminal:['shops'],stripecard:['terminals'],authorize:['terminals'],capture:['authorizations'],reverse:['authorizations']}[id];await Promise.all(dependencies.map(getRows));if(!current())return false;activeForm=forms[id];requestKey=crypto.randomUUID();$('#dialog-title').textContent=activeForm.title;$('#form-fields').innerHTML=activeForm.fields();$('#submit-action').textContent=activeForm.button;$('#submit-action').disabled=false;$('#action-form .form-error').textContent='';if(id==='customer'){
@@ -522,7 +523,7 @@ $('#action-form').addEventListener('submit',async e=>{
  }else error.textContent=err.message;
  }finally{if(generation===formGeneration)button.disabled=false;}
 });
-const cryptoManager=createCryptoWorkspace({api,identity:()=>identity,purchase:(asset,network)=>openCryptoBasket(api,asset,network).catch(pageError),registerOffer:()=>openForm('cryptooffer'),sell:()=>openForm('sellcrypto'),notice});
+const cryptoManager=createCryptoWorkspace({api,identity:()=>identity,registerOffer:()=>openForm('cryptooffer'),sell:()=>openForm('sellcrypto'),notice});
 const paymentWizard=createPaymentWizard({api,accounts:()=>cache.accounts||[],refresh:render,notice,data:view=>cache[view]||[],isAdmin:()=>identity.admin,userId:()=>identity.customerUserId,settle:async r=>{if(!await openForm('settletransfer'))return;$('#action-form').elements.requestId.value=r.request_id;$('#action-form').elements.requestId.readOnly=true;}});
 const cardManager=createCardManager({api,refresh:render,notice});
 const abiqGenerator=createAbiqGenerator({api});

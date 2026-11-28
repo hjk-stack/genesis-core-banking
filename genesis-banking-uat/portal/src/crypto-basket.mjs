@@ -18,8 +18,9 @@ const admin=a=>{if(!a?.admin||!a.id||a.customerUserId)fault('FORBIDDEN',null,403
 const integer=(v,max,field)=>{if(!Number.isInteger(v)||v<0||v>max)fault('INVALID_FIELD',field);return v;};
 const sameQty=(a,b)=>money(a)===money(b);
 const lines=(order,from,to)=>[entry(from,'DEBIT',order.quantity),entry(to,'CREDIT',order.quantity)];
+// Buyers never see the price provider's name. The bank owner: "Remove MetaMask text as this is internally".
 export const BASKET_MESSAGES={
- METAMASK_PRICE:'The live MetaMask price could not be refreshed. Request a new quote.',BASKET_PRICE:'A treasury price is required for this asset and currency.',BASKET_WALLET:'Select an accepted wallet with sufficient available funds.',BASKET_METHOD:'Select a payment method offered for this order.',BASKET_SESSION:'Open Purchase crypto from your AVISPay wallet.',BASKET_ORDER:'Open the order from its AVISPay checkout.',
+ METAMASK_PRICE:'The live price could not be refreshed. Request a new quote.',BASKET_PRICE:'A treasury price is required for this asset and currency.',BASKET_WALLET:'Select an accepted wallet with sufficient available funds.',BASKET_METHOD:'Select a payment method offered for this order.',BASKET_SESSION:'Open Purchase crypto from your AVISPay wallet.',BASKET_ORDER:'Open the order from its AVISPay checkout.',
  BASKET_STOCK:'This quantity needs a new treasury quote.',BASKET_COST:'Select a confirmed treasury deposit and its MetaMask provider purchase receipt.',
  BASKET_CARD:'Select a payment method available for this currency.',BASKET_REVIEW:'Review a new quote for this purchase.',
  BASKET_SELF:'Select the purchasing customer workspace to complete this order.',BASKET_LIMIT:'Complete an existing checkout before opening another.',
@@ -53,9 +54,10 @@ export class CryptoBasket {
   if(actor.customerUserId)return String(actor.identityUserId||actor.customerUserId);
   admin(actor);const row=(await db.query("SELECT user_id FROM avis_core_v2.sovereign_users WHERE account_role='INSTITUTION' AND merged_into_user_id IS NULL AND full_name='AVISPay PLC'")).rows[0];
   if(!row)reject('BASKET_SESSION');return String(row.user_id);}
- async start(actor){
+ // returnOrigin: the bank page of the Purchase window it is opened for (migration 068), where a card payment returns.
+ async start(actor,returnOrigin=null){
   const token=randomBytes(32).toString('hex'),buyer=await this.buyer(this.pool,actor);
-  await this.pool.query('INSERT INTO '+S+'crypto_basket_sessions(session_id,token_hash,buyer_id,opened_by,expires_at) VALUES($1,$2,$3,$4,now()+interval \'4 hours\')',[randomUUID(),digest(token),buyer,actor.id]);
+  await this.pool.query('INSERT INTO '+S+'crypto_basket_sessions(session_id,token_hash,buyer_id,opened_by,expires_at,return_origin) VALUES($1,$2,$3,$4,now()+interval \'4 hours\',$5)',[randomUUID(),digest(token),buyer,actor.id,returnOrigin]);
   return {token};
  }
  async session(db,token){if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))reject('BASKET_SESSION',null,401);
@@ -282,13 +284,16 @@ export class CryptoBasket {
     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['basket-buyer:'+order.buyer_id]);
     const active=await db.query("SELECT order_id FROM avis_core_v2.crypto_basket_orders WHERE buyer_id=$1 AND status IN ('RESERVED','CARD_OPEN') AND order_id<>$2",[order.buyer_id,id]);
     if(active.rows.length>=3)reject('BASKET_LIMIT');await this.reserve(db,order);
-    await db.query('UPDATE '+S+'crypto_basket_orders SET stripe_mode=$2 WHERE order_id=$1',[id,config.pk?'embedded':'hosted']);
+    // The bank page runs no outside script (its Content-Security-Policy), so its Purchase window pays on Stripe's own page.
+    await db.query('UPDATE '+S+'crypto_basket_orders SET stripe_mode=$2 WHERE order_id=$1',[id,config.pk&&!s.return_origin?'embedded':'hosted']);
    }else if(!['RESERVED','CARD_OPEN'].includes(order.status))reject('BASKET_REVIEW');
    return (await db.query('SELECT * FROM '+S+'crypto_basket_orders WHERE order_id=$1',[id])).rows[0];
   });if(r.status==='PAID')return this.publicOrder(r);return this.providerSession(r);
  }
  async providerSession(r,config=this.stripeMode(r.terms?.publishableKey)){
-  const base='https://api.stripe.com/v1/checkout/sessions',returnUrl='https://avis.land/avispay/checkout?source=crypto&own=1&order='+r.order_id;
+  // Back to the bank page whose Purchase window opened the payment, otherwise to the AVIS.Land checkout as before.
+  const back=(await this.pool.query('SELECT return_origin FROM '+S+'crypto_basket_sessions WHERE session_id=$1',[r.session_id])).rows[0]?.return_origin;
+  const base='https://api.stripe.com/v1/checkout/sessions',returnUrl=back?back+'/?crypto_purchase='+r.order_id+'#wallets':'https://avis.land/avispay/checkout?source=crypto&own=1&order='+r.order_id;
   const embedded=r.stripe_mode==='embedded',form=new URLSearchParams({mode:'payment',client_reference_id:r.order_id,
    'metadata[source]':'AVISPAY_CRYPTO_BASKET','metadata[order_id]':r.order_id,'payment_intent_data[metadata][source]':'AVISPAY_CRYPTO_BASKET','payment_intent_data[metadata][order_id]':r.order_id,
    'line_items[0][price_data][currency]':r.fiat.toLowerCase(),'line_items[0][price_data][unit_amount]':r.terms.totalMinor,

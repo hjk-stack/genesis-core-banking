@@ -1,6 +1,6 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {PGlite} from '@electric-sql/pglite';
 import {migrate} from '../src/migrate.mjs';
 import {TransferMethods} from '../src/transfer-methods.mjs';
@@ -144,4 +144,47 @@ test('a storefront invoice is priced by the issuing store and cannot be marked p
  await assert.rejects(store.confirm(other,request),/BASKET_ORDER/);await assert.rejects(store.confirm(buyer,{...request,quantity:'0.01'}),/BASKET_REVIEW/);
  await store.confirm(buyer,request);const paid=await store.receipt({id:invoice.id,lookup});assert.equal(paid.paid,true);assert.equal(paid.amountMinor,'125');
  await store.confirm(buyer,request);assert.equal((await store.receipt({id:invoice.id,lookup})).journal,paid.journal);
+});
+
+// The bank's own Purchase window (public/crypto-workspace.mjs): its card payment pays on Stripe's own page - the bank page runs no
+// outside script - and comes back to that bank page; a session opened for the AVIS.Land checkout keeps its return there.
+test('a card payment from the bank Purchase window pays on Stripe\'s page and returns to that bank page',async()=>{
+ const previous=stripe.env.STRIPE_PUBLISHABLE_KEY,sessionOf=async token=>(await db.query('SELECT return_origin FROM avis_core_v2.crypto_basket_sessions WHERE token_hash=$1',[createHash('sha256').update(token).digest('hex')])).rows[0];
+ const original=stripe.fetcher;let sessions=0;stripe.fetcher=async(url,options)=>{const response=await original(url,options);session.id='cs_test_Window'+(++sessions);return response;};
+ stripe.env.STRIPE_PUBLISHABLE_KEY='pk_test_ExampleOnly';
+ try{
+  const customer=await core.openCustomer(admin,{fullName:'Window buyer',accountType:'PERSONAL',currencies:['EUR']},key()),windowBuyer={id:'customer-window',customerUserId:customer.userId};
+  const {token}=await engine.start(windowBuyer,'https://bank.example.test');assert.equal((await sessionOf(token)).return_origin,'https://bank.example.test');
+  const r=await order(token,'CARD','0.01');assert.equal(r.status,'QUOTED');
+  assert.match((await engine.card(token,r.id)).checkoutUrl,/^https:\/\/checkout\.stripe\.com\//,'Stripe\'s own page, though an embedded form is configured');
+  assert.equal(form.get('success_url'),'https://bank.example.test/?crypto_purchase='+r.id+'#wallets');assert.equal(form.get('cancel_url'),form.get('success_url'));assert.equal(form.get('ui_mode'),null);
+  stripe.env.STRIPE_PUBLISHABLE_KEY=previous;
+  const own=await engine.start(windowBuyer),other=await order(own.token,'CARD','0.01');assert.equal((await sessionOf(own.token)).return_origin,null);
+  await engine.card(own.token,other.id);assert.equal(form.get('success_url'),'https://avis.land/avispay/checkout?source=crypto&own=1&order='+other.id);
+  await assert.rejects(db.query("UPDATE avis_core_v2.crypto_basket_sessions SET return_origin='javascript:alert(1)' WHERE token_hash=$1",[createHash('sha256').update(token).digest('hex')]),/check constraint/i,'only an https page is kept');
+ }finally{stripe.fetcher=original;if(previous===undefined)delete stripe.env.STRIPE_PUBLISHABLE_KEY;else stripe.env.STRIPE_PUBLISHABLE_KEY=previous;}
+});
+// The bank owner: "And user must purchase as well AG and AGi" and "The price we are making as we own the assets": the Purchase
+// window sells them from the AVIS treasury's own stock at the treasury's own offer price, booked like any other purchase.
+test('AG and AGi are purchased from the AVIS treasury at its own offer price and credited to the buyer\'s wallet',async()=>{
+ const customer=await core.openCustomer(admin,{fullName:'AG buyer',accountType:'PERSONAL',currencies:['EUR']},key()),agBuyer={id:'customer-ag',customerUserId:customer.userId};
+ await core.post(db,admin,key(),'FIXTURE_CASH','test',[entry(await core.system(db,'CORRESPONDENT_NOSTRO','EUR','TEST','ASSET'),'DEBIT','50'),entry(customer.accounts[0].accountId,'CREDIT','50')]);
+ await db.query("UPDATE avis_core_v2.crypto_asset_networks SET approved=true,verified_at=now(),decimals=18 WHERE network='ETHEREUM' AND asset_id IN (SELECT asset_id FROM avis_core_v2.crypto_assets WHERE currency_code IN ('AG','AGi'))");
+ const balance=async account=>Number((await db.query('SELECT available_balance FROM avis_core_v2.ledger_accounts WHERE account_id=$1',[account])).rows[0].available_balance);
+ for(const [asset,price] of [['AG','1'],['AGi','2.5']]){
+  const treasury=await core.networkAccount(db,'USER',asset,'ETHEREUM','CRYPTO','1');
+  await core.post(db,admin,key(),'FIXTURE_'+asset,'test',[entry(await core.networkAccount(db,'HOT_WALLET',asset,'ETHEREUM','TEST_'+asset),'DEBIT','10'),entry(treasury,'CREDIT','10')]);
+  await db.query('INSERT INTO avis_core_v2.crypto_sale_offers(offer_id,stock_account_id,proceeds_account_id,unit_price) VALUES($1,$2,$3,$4)',[key(),treasury,proceeds,price]);
+ }
+ const {token}=await engine.start(agBuyer,'https://bank.example.test'),state=await engine.state(token);
+ assert.ok(['AG','AGi'].every(a=>state.assets.some(x=>x.asset===a&&x.network==='ETHEREUM')),'both are in the Purchase window\'s list');
+ for(const [asset,price,quantity,total] of [['AG',1,'5','5.00'],['AGi',2.5,'4','10.00']]){
+  const wallet=await core.networkAccount(db,'USER',asset,'ETHEREUM','CRYPTO',customer.userId),before=await balance(wallet);
+  assert.equal(Number((await engine.market(token,{asset,network:'ETHEREUM',fiat:'EUR'})).rate),price,'the treasury\'s own price');
+  const quote=await engine.quote(token,{requestKey:key(),asset,network:'ETHEREUM',quantity,fiat:'EUR',method:'ACCOUNT'});
+  assert.deepEqual([quote.status,quote.principal,quote.fee,quote.total],['QUOTED',total,'0.00',total],asset+' at the offer price, no outside price or margin');
+  assert.equal((await engine.confirmAccount(agBuyer,{id:quote.id,total})).status,'PAID');
+  assert.equal(await balance(wallet)-before,Number(quantity),asset+' credited to the buyer\'s own wallet');
+ }
+ assert.equal(await balance(customer.accounts[0].accountId),35,'paid from the buyer\'s AVISPay account');
 });

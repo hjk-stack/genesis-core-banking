@@ -1,10 +1,10 @@
-import {test,afterEach} from 'node:test';
+import {test,afterEach,mock} from 'node:test';
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
 import {createCryptoWorkspace} from '../public/crypto-workspace.mjs';
 
 let dom,workspace;
-const globals=new Map(['document','FormData','navigator'].map(name=>[name,Object.getOwnPropertyDescriptor(globalThis,name)]));
+const globals=new Map(['document','FormData','navigator','fetch'].map(name=>[name,Object.getOwnPropertyDescriptor(globalThis,name)]));
 afterEach(()=>{workspace?.close();dom?.window.close();for(const [name,descriptor] of globals)if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];});
 async function mount(views={},send=()=>{},action=()=>{throw new Error('Unexpected action');},identity=()=>({admin:false,customerUserId:'1'}),origin='https://bank.invalid'){
  dom=new JSDOM('<!doctype html><body><main id="main"><div id="view"></div></main></body>',{url:origin});
@@ -443,4 +443,134 @@ test('a reviewed withdrawal left without its code is closed again, by Back or ×
  assert.deepEqual(calls.filter(c=>c.path==='payments/cancel').map(c=>c.input),[{requestId:'request-1'}]);
  box=await open();document.querySelector('dialog .close').click();
  assert.deepEqual(calls.filter(c=>c.path==='payments/cancel').map(c=>c.input),[{requestId:'request-1'},{requestId:'request-4'}]);
+});
+
+// The Purchase window (Buy on a wallet card): the bank's own purchase (src/crypto-basket.mjs) in four steps, inside the crypto
+// section - never the AVIS.Land checkout page. Fictional coins, prices and payment details.
+const purchaseState={assets:[{asset:'BTC',name:'Bitcoin',network:'BITCOIN'},{asset:'USDC',name:'USD Coin',network:'ETHEREUM'},{asset:'USDC',name:'USD Coin',network:'SOLANA'}],
+ wallets:[{id:'usdc-ETHEREUM',asset:'USDC',network:'ETHEREUM',available:'121.45'},{id:'eth-funding',asset:'ETH',network:'ETHEREUM',available:'2.5'}],
+ offers:[],cardCurrencies:['EUR'],transferMethods:[{method:'WIRE',fiat:'EUR'}],orders:[]};
+const settle=async()=>{for(let i=0;i<8;i++)await flush();};
+const steps=box=>[...box.querySelectorAll('[data-purchase-step]')].findIndex(li=>li.classList.contains('current'));
+// The purchase session's own calls (/api/basket-bridge), each answered as [status, body].
+function purchaseBridge(answer){
+ const calls=[];
+ globalThis.fetch=async(url,options)=>{
+  const body=JSON.parse(options.body),action=String(url).split('/').at(-1);calls.push({url:String(url),action,body,authorization:options.headers.authorization});
+  const [status,reply]=await answer(action,body);return new Response(JSON.stringify(reply),{status,headers:{'content-type':'application/json'}});
+ };
+ return calls;
+}
+const priced=(action,body)=>action==='state'?[200,purchaseState]:action==='price'?[200,{source:'MetaMask',rate:'0.92',fiat:body.fiat,asset:body.asset,observedAt:'2026-11-28T22:30:17.000Z'}]:null;
+
+test('Buy opens the Purchase window: four steps in the crypto section, the bank\'s own quote, paid from the AVISPay account',async()=>{
+ const token='a'.repeat(64),id='11111111-1111-4111-8111-111111111111',calls=[];
+ const bridge=purchaseBridge((action,body)=>priced(action,body)||(action==='quote'?[200,{id,status:'QUOTED',asset:body.asset,network:body.network,quantity:body.quantity,fiat:body.fiat,method:body.method,
+  requestKey:body.requestKey,principal:'92.00',fee:'1.50',total:'93.50',expiresAt:'2026-11-28T22:31:17.000Z'}]:[404,{message:'Unexpected '+action}]));
+ await mount({cryptowallets:[usdcHolding('ETHEREUM')],cryptocatalogue:[usdcAsset()],cryptonetworks:networkRows},()=>{},async(path,input)=>{
+  calls.push({path,input});
+  if(path==='crypto/basket/start')return {token};
+  if(path==='crypto/basket/confirm')return {id:input.id,status:'PAID',journalId:'journal-1'};
+  throw new Error('Unexpected '+path);
+ });
+ document.querySelector('[data-buy]').click();await settle();
+ const box=document.querySelector('dialog [data-purchase-window]'),submit=()=>box.onsubmit({preventDefault(){}}),error=()=>box.querySelector('[data-purchase-error]').textContent;
+ assert.equal(document.querySelector('dialog h2').textContent,'Purchase crypto');
+ assert.deepEqual([...box.querySelectorAll('[data-purchase-step]')].map(li=>li.textContent),['1Currency','2Payment method','3Quote','4Pay']);
+ assert.deepEqual(calls[0],{path:'crypto/basket/start',input:{window:true}});
+ assert.ok(bridge.every(c=>c.authorization==='Bearer '+token&&c.url.startsWith('/api/basket-bridge/')),'the bank\'s own purchase, never the AVIS.Land page');
+ const asset=box.querySelector('[data-purchase-asset]');assert.equal(asset.options[asset.selectedIndex].textContent,'USD Coin (USDC) · Ethereum','the wallet\'s coin and blockchain');
+ assert.match(box.querySelector('[data-purchase-price]').textContent,/^0\.92 EUR \/ USDC · /,'the price, never its internal source');
+ await submit();assert.equal(steps(box),0);assert.equal(error(),'Enter the quantity to purchase.');
+ box.querySelector('[data-purchase-quantity]').value='100';await submit();assert.equal(steps(box),1);
+ assert.deepEqual([...box.querySelectorAll('input[name=purchase-method]')].filter(i=>!i.closest('label').hidden).map(i=>i.value),['ACCOUNT','CARD','CRYPTO','WIRE'],'only the ways the bank offers in EUR');
+ await submit();assert.equal(steps(box),2);
+ const quote=bridge.filter(c=>c.action==='quote').at(-1).body;
+ assert.match(quote.requestKey,/^[0-9a-f-]{36}$/);assert.deepEqual({...quote,requestKey:'key'},{asset:'USDC',network:'ETHEREUM',quantity:'100',fiat:'EUR',method:'ACCOUNT',requestKey:'key'});
+ assert.equal(box.querySelector('[data-purchase-summary]').textContent,'Purchase100 USDC · EthereumAsset amountEUR 92.00Fees (gas and commission)EUR 1.50TotalEUR 93.50');
+ assert.equal(box.querySelector('[data-purchase-next]').textContent,'Pay');
+ await submit();assert.equal(steps(box),3);assert.equal(box.querySelector('[data-purchase-next]').textContent,'Authorize AVISPay payment');
+ await submit();
+ assert.deepEqual(calls.filter(c=>c.path==='crypto/basket/confirm').map(c=>c.input),[{id,total:'93.50'}]);
+ assert.equal(box.querySelector('[data-purchase-status]').textContent,'Payment received · 100 USDC credited to your wallet.');
+ assert.equal(box.querySelector('[data-purchase-next]').hidden,true);assert.equal(box.querySelector('[data-purchase-back]').hidden,true);
+});
+
+// The bank owner: "And user must purchase as well AG and AGi" - sold from the AVIS treasury's own stock and price.
+test('AG and AGi are purchased in the same window: Buy on the AG card presets AG, the treasury price shows without its source',async()=>{
+ const id='66666666-6666-4666-8666-666666666666',calls=[];
+ const state={...purchaseState,assets:[...purchaseState.assets,{asset:'AG',name:'AVIS Green',network:'ETHEREUM'},{asset:'AGi',name:'AVIS Green Investment',network:'ETHEREUM'}]};
+ const bridge=purchaseBridge((action,body)=>action==='state'?[200,state]
+  :action==='price'?[200,{source:'AVIS treasury',rate:body.asset==='AG'?'0.95':'1.25',fiat:body.fiat,asset:body.asset,observedAt:'2026-11-28T22:30:17.000Z'}]
+  :action==='quote'?[200,{id,status:'QUOTED',asset:body.asset,network:body.network,quantity:body.quantity,fiat:body.fiat,method:body.method,requestKey:body.requestKey,principal:'237.50',fee:'0.00',total:'237.50',expiresAt:'2026-11-28T22:31:17.000Z'}]
+  :[404,{message:'Unexpected '+action}]);
+ await mount({cryptowallets:[holding('AG',{asset_id:'avis-green',name:'AVIS Green',available_balance:'10',locked_balance:'0'})],cryptocatalogue:[{asset_id:'avis-green',currency_code:'AG',name:'AVIS Green',networks:[approved('ETHEREUM')]}],cryptonetworks:networkRows},()=>{},async(path,input)=>{
+  calls.push({path,input});if(path==='crypto/basket/start')return {token:'c'.repeat(64)};if(path==='crypto/basket/confirm')return {id:input.id,status:'PAID',journalId:'journal-3'};throw new Error('Unexpected '+path);
+ });
+ document.querySelector('[data-wallet="AG"] [data-buy]').click();await settle();
+ const box=document.querySelector('dialog [data-purchase-window]'),submit=()=>box.onsubmit({preventDefault(){}}),asset=box.querySelector('[data-purchase-asset]'),price=()=>box.querySelector('[data-purchase-price]').textContent;
+ assert.deepEqual([...asset.options].slice(-2).map(o=>o.textContent),['AVIS Green (AG) · Ethereum','AVIS Green Investment (AGi) · Ethereum']);
+ assert.equal(asset.options[asset.selectedIndex].textContent,'AVIS Green (AG) · Ethereum','the AG card\'s own coin');
+ assert.match(price(),/^0\.95 EUR \/ AG · /);assert.equal(price().includes('treasury'),false,'no internal source');
+ asset.value=String(state.assets.findIndex(a=>a.asset==='AGi'));asset.onchange();await settle();
+ assert.deepEqual(bridge.filter(c=>c.action==='price').at(-1).body,{asset:'AGi',network:'ETHEREUM',fiat:'EUR',method:'ACCOUNT'});assert.match(price(),/^1\.25 EUR \/ AGi · /);
+ asset.value=String(state.assets.findIndex(a=>a.asset==='AG'));asset.onchange();await settle();
+ box.querySelector('[data-purchase-quantity]').value='250';await submit();await submit();
+ assert.deepEqual({...bridge.filter(c=>c.action==='quote').at(-1).body,requestKey:'key'},{asset:'AG',network:'ETHEREUM',quantity:'250',fiat:'EUR',method:'ACCOUNT',requestKey:'key'});
+ assert.equal(box.querySelector('[data-purchase-summary]').textContent,'Purchase250 AG · EthereumAsset amountEUR 237.50Fees (gas and commission)EUR 0.00TotalEUR 237.50');
+ await submit();await submit();
+ assert.deepEqual(calls.filter(c=>c.path==='crypto/basket/confirm').map(c=>c.input),[{id,total:'237.50'}]);
+ assert.equal(box.querySelector('[data-purchase-status]').textContent,'Payment received · 250 AG credited to your wallet.');
+});
+
+test('a wire purchase shows its transfer details; a crypto wallet pays exactly the quantity its quote names',async()=>{
+ const calls=[],wire='22222222-2222-4222-8222-222222222222',swap='44444444-4444-4444-8444-444444444444';
+ const bridge=purchaseBridge((action,body)=>priced(action,body)
+  ||(action==='quote'?[200,{id:body.method==='WIRE'?wire:swap,status:'QUOTED',asset:body.asset,network:body.network,quantity:body.quantity,fiat:body.fiat,method:body.method,requestKey:body.requestKey,
+   principal:'9.20',fee:'0.30',total:'9.50',expiresAt:'2026-11-28T22:31:17.000Z',...(body.method==='CRYPTO'?{pay:{asset:'ETH',network:'ETHEREUM',quantity:'0.004000000000000000',walletId:body.walletId}}:{})}]
+  :action==='transfer'?[200,{id:body.id,status:'AWAITING_TRANSFER',asset:'USDC',network:'ETHEREUM',quantity:'10',fiat:'EUR',method:'WIRE',total:'9.50',expiresAt:'2026-11-30T12:00:00.000Z',
+   transfer:{beneficiary:'Example Treasury',account:'EXAMPLE-IBAN-0001',bic:'EXAMPLEXXX'}}]:[404,{message:'Unexpected '+action}]));
+ await mount({cryptowallets:[usdcHolding('ETHEREUM')],cryptocatalogue:[usdcAsset()],cryptonetworks:networkRows},()=>{},async(path,input)=>{
+  calls.push({path,input});if(path==='crypto/basket/start')return {token:'b'.repeat(64)};if(path==='crypto/basket/confirm')return {id:input.id,status:'PAID',journalId:'journal-2'};throw new Error('Unexpected '+path);
+ });
+ const open=async way=>{
+  document.querySelector('[data-buy]').click();await settle();const box=document.querySelector('dialog [data-purchase-window]'),submit=()=>box.onsubmit({preventDefault(){}});
+  box.querySelector('[data-purchase-quantity]').value='10';await submit();const input=box.querySelector('input[value='+way+']');input.checked=true;input.onchange();await settle();
+  return {box,submit};
+ };
+ let {box,submit}=await open('WIRE');
+ await submit();await submit();assert.equal(box.querySelector('[data-purchase-next]').textContent,'Get transfer instructions');
+ await submit();
+ assert.deepEqual(bridge.filter(c=>c.action==='transfer').map(c=>c.body),[{id:wire}]);
+ assert.equal(box.querySelector('[data-purchase-pay]').textContent,'BeneficiaryExample TreasuryIBANEXAMPLE-IBAN-0001BICEXAMPLEXXXReference'+wire.replaceAll('-','').toUpperCase()+'AmountEUR 9.50');
+ assert.match(box.querySelector('[data-purchase-status]').textContent,/^Send the exact amount with this reference by /);assert.equal(box.querySelector('[data-purchase-next]').hidden,true);
+ document.querySelector('dialog .close').click();
+ ({box,submit}=await open('CRYPTO'));
+ assert.equal(box.querySelector('[data-purchase-wallet-field]').hidden,false);
+ assert.deepEqual(options(box.querySelector('[data-purchase-wallet]')),['eth-funding'],'not the wallet of the coin bought');
+ await submit();assert.equal(bridge.filter(c=>c.action==='quote').at(-1).body.walletId,'eth-funding');
+ assert.match(box.querySelector('[data-purchase-summary]').textContent,/From your wallet0\.004 ETH · EthereumTotalEUR 9\.50$/);
+ await submit();assert.equal(box.querySelector('[data-purchase-next]').textContent,'Authorize wallet payment');await submit();
+ assert.deepEqual(calls.filter(c=>c.path==='crypto/basket/confirm').map(c=>c.input),[{id:swap,total:'9.50',quantity:'0.004000000000000000',walletId:'eth-funding'}]);
+ assert.equal(box.querySelector('[data-purchase-status]').textContent,'Payment received · 10 USDC credited to your wallet.');
+});
+
+test('back from Stripe\'s card page, the window shows the order at Pay until the bank has booked its payment',async()=>{
+ const id='33333333-3333-4333-8333-333333333333',calls=[];let status='CARD_OPEN';
+ mock.timers.enable({apis:['setTimeout']});
+ try{
+  await mount({cryptowallets:[usdcHolding('ETHEREUM')],cryptocatalogue:[usdcAsset()],cryptonetworks:networkRows},()=>{},async(path,input)=>{
+   calls.push({path,input});
+   if(path==='crypto/basket/orders/'+id)return {id,status,asset:'USDC',network:'ETHEREUM',quantity:'10',fiat:'EUR',method:'CARD',principal:'9.20',fee:'0.30',total:'9.50',expiresAt:'2026-11-28T23:30:00.000Z'};
+   throw new Error('Unexpected '+path);
+  },undefined,'https://bank.invalid/?crypto_purchase='+id+'#wallets');
+  await settle();
+  const box=document.querySelector('dialog [data-purchase-window]');
+  assert.equal(dom.window.location.search,'','the return address is not kept');assert.equal(dom.window.location.hash,'#wallets');
+  assert.equal(steps(box),3);assert.equal(box.querySelector('[data-purchase-status]').textContent,'Awaiting card payment confirmation.');
+  assert.equal(box.querySelector('[data-purchase-next]').hidden,true);assert.equal(box.querySelector('[data-purchase-back]').hidden,true);
+  status='PAID';mock.timers.tick(3000);await settle();
+  assert.equal(box.querySelector('[data-purchase-status]').textContent,'Payment received · 10 USDC credited to your wallet.');
+  assert.equal(calls.some(c=>c.path==='crypto/basket/start'),false,'no new purchase is started');
+ }finally{mock.timers.reset();}
 });

@@ -90,6 +90,14 @@
 .crypto-withdraw-balances dd,.crypto-withdraw-summary dd{margin:0;text-align:right;overflow-wrap:anywhere}.crypto-withdraw-summary code{font-size:13px}
 .crypto-withdraw-unit{display:flex;align-items:center;gap:8px;min-width:0}.crypto-withdraw-unit input{flex:1}
 .crypto-withdraw [role=status]{margin:0;overflow-wrap:anywhere}.crypto-withdraw-actions{justify-content:flex-end}
+/* The Purchase window: the Withdraw window's four steps, with its quantity and currency side by side and one row per way to pay. */
+.crypto-purchase-amount{display:grid;grid-template-columns:minmax(0,1fr) minmax(5.5rem,8rem);gap:12px;min-width:0}
+.crypto-purchase-price{margin:0;color:var(--muted);overflow-wrap:anywhere}
+.crypto-purchase-methods{display:flex;flex-direction:column;gap:8px;min-width:0;margin:0;padding:0;border:0}
+.crypto-purchase-methods legend{margin-bottom:6px;padding:0;font-weight:600}
+.crypto-purchase .crypto-purchase-methods label{flex-direction:row;align-items:center;gap:10px;margin:0;padding:12px;border:1px solid var(--line);border-radius:8px;font-weight:500;cursor:pointer}
+.crypto-purchase .crypto-purchase-methods label:has(input:checked){border-color:var(--red)}
+.crypto-purchase .crypto-purchase-methods input{width:auto;min-height:0;flex:none;margin:0;padding:0;accent-color:var(--red)}
 .crypto-qr{width:240px;height:240px;max-width:100%;object-fit:contain}
 .crypto-included-networks{grid-column:1/-1;min-width:0;font-size:12px;color:#586579}
 .crypto-included-networks p{margin:7px 0 0;overflow-wrap:anywhere;color:#17243a}
