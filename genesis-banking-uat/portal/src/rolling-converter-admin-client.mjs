@@ -1,10 +1,10 @@
 import {CONVERTER_WEB_ORIGIN,CONVERTER_ADMIN_PREFIX,converterAdminRoute,converterBody,signConverterRequest} from './rolling-converter-service-auth.mjs';
-import {portfolioConverterAssets,portfolioSnapshot,portfolioKey} from './rolling-converter-portfolio-source.mjs';
+import {portfolioConverterAssets,portfolioSnapshot,portfolioSources} from './rolling-converter-portfolio-source.mjs';
 export const BANK_CONVERTER_PREFIX='/api/crypto/rolling-converter';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const invalid=(status,message)=>({status,data:{code:'ROLLING_CONVERTER_REQUEST',message}});
 export function legacyConversionAction(action){return ['HUB','DEPLOY','CAP','MINT'].includes(action);}
-export function createRollingConverterAdminClient({env=process.env,fetcher=fetch,booking,readPositions=async()=>{throw Error('Portfolio source is not configured');},readTreasury=async()=>{throw Error('Treasury source is not configured');}}={}){
+export function createRollingConverterAdminClient({env=process.env,fetcher=fetch,booking,readWallet,createWallet,readBalances,readPositions=async()=>{throw Error('Portfolio source is not configured');},readTreasury=async()=>{throw Error('Treasury source is not configured');}}={}){
  async function upstreamRequest({method,upstream,actor,body,idempotencyKey,timeoutMs=20000}){
   try{
    const raw=converterBody(method,body);
@@ -28,6 +28,14 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
   const upstream=CONVERTER_ADMIN_PREFIX+path.slice(BANK_CONVERTER_PREFIX.length);
 
   if(method==='POST'&&!UUID.test(idempotencyKey||''))return invalid(400,'Converter request identity is required.');
+  const wallet=/^\/wallet\/(portfolio:[0-9a-f]{64})$/.exec(path.slice(BANK_CONVERTER_PREFIX.length));
+  if(wallet&&((method==='GET'&&readWallet)||(method==='POST'&&createWallet))){
+   if(method==='POST'&&(body?.action!=='create'||Object.keys(body).length!==1))return invalid(422,'Choose a wallet action.');
+   const [positions,treasury]=await Promise.all([readPositions(actor),readTreasury(actor)]);
+   const source=portfolioSources(positions,treasury).find(s=>s.key===wallet[1]);
+   if(!source?.p)return invalid(404,'Select a current Portfolio Management holding.');
+   return {status:200,data:method==='POST'?await createWallet(actor,source.p,idempotencyKey):{...await readWallet(source.p),asset:source.key}};
+  }
   const issue=/^\/solana\/(AVRT-\d{8}-[0-9A-F]{6})$/.exec(path.slice(BANK_CONVERTER_PREFIX.length));
   if(issue&&booking&&['GET','POST'].includes(method)){
    const id=issue[1],recordPath=CONVERTER_ADMIN_PREFIX+'/records/'+id;
@@ -39,10 +47,10 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
    try{
     const data=await booking({id,method,actor,body,key:idempotencyKey,
      readTerms:async()=>{
-      const [exported,treasury]=await Promise.all([fromExchange('GET',recordPath+'/nautilus.json'),readTreasury(actor)]);
-      const record=exported.token,source=treasury.find(t=>!t.register_removed&&portfolioKey(t.booking_id)===record?.assetKey);
-      const metadata=source?.manually_ratified?[]:(await fromExchange('GET',CONVERTER_ADMIN_PREFIX+'/assets')).metadata;
-      return {record,metadata,bookingId:source?.booking_id};
+      const [exported,positions,treasury]=await Promise.all([fromExchange('GET',recordPath+'/nautilus.json'),readPositions(actor),readTreasury(actor)]);
+      const record=exported.token,source=portfolioSources(positions,treasury).find(s=>s.key===record?.assetKey);
+      const metadata=Object.hasOwn(source?.p?.register_terms||{},'issuerName')?[]:(await fromExchange('GET',CONVERTER_ADMIN_PREFIX+'/assets')).metadata;
+      return {record,metadata,bookingId:source?.t.booking_id,positionId:source?.p?.position_id};
      },
      publish:receipt=>fromExchange('POST',recordPath+'/receipt',receipt)});
     return {status:200,data};
@@ -58,15 +66,29 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
    if(writing&&(!body||Object.keys(body).some(k=>!['asset','revision'].includes(k))||!/^portfolio:[0-9a-f]{64}$/.test(body.asset||'')||!/^[0-9a-f]{64}$/.test(body.revision||'')))return invalid(400,'Select a current Treasury security.');
    try{
     const [positions,treasury]=await Promise.all([readPositions(actor),readTreasury(actor)]);
-    const selected=treasury.filter(t=>!t.register_removed&&t.asset_class==='SECURITY'&&(!writing||portfolioKey(t.booking_id)===body.asset));
-    const needsCatalogue=selected.some(t=>!t.manually_ratified);
+    const selected=portfolioSources(positions,treasury).filter(s=>!writing||s.key===body.asset);
+    const needsCatalogue=selected.some(({p,t})=>!t.manually_ratified&&!Object.hasOwn(p?.register_terms||{},'issuerName'));
     let metadata=[];
     if(needsCatalogue){
      const registry=await upstreamRequest({method:'GET',upstream:CONVERTER_ADMIN_PREFIX+'/assets',actor,timeoutMs:writing?20000:2000});
      metadata=registry.status===200&&Array.isArray(registry.data?.metadata)?registry.data.metadata:null;
     }
     const assets=portfolioConverterAssets(positions,metadata??[],treasury);
-    if(!writing)return {status:200,data:{assets}};
+    if(!writing){
+     if(readBalances){
+      const sources=new Map(selected.filter(s=>s.p).map(s=>[s.key,s.p]));
+      const balances=await readBalances([...sources.values()].map(p=>p.position_id));
+      const byPosition=new Map(balances.map(b=>[b.position_id,b]));
+      for(const asset of assets){
+       const p=sources.get(asset.key);if(!p)continue;
+       const balance=byPosition.get(p.position_id);
+       asset.wallet=balance?{currency:balance.currency,allowance:balance.allowance,spendable:balance.spendable}:null;
+       asset.deliveryTerms=p.register_terms?.deliveryTerms||'';
+       asset.sellingTerms=p.register_terms?.sellingTerms||'';
+      }
+     }
+     return {status:200,data:{assets}};
+    }
     const asset=assets.find(a=>a.key===body.asset);
     if(!asset)return invalid(404,'Select a registered Treasury security.');
     if(!metadata)return invalid(502,'The instrument metadata could not be read.');

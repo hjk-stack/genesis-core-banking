@@ -26,6 +26,7 @@ import {CoinApiIndexResearch,readCoinApiIndexResearch} from './src/trading/coina
 import {scanFinalizedEthereumDeposits} from './src/crypto-deposit-monitor.mjs';
 import {CRYPTO_MESSAGES} from './src/crypto-workspace.mjs';
 import {solanaBooking,recoverSolanaBookings} from './src/rolling-converter-solana.mjs';
+import {portfolioWallet,createPortfolioWallet,portfolioWalletBalances} from './src/rolling-converter-wallet.mjs';
 import {createRollingConverterAdminClient,BANK_CONVERTER_PREFIX,legacyConversionAction} from './src/rolling-converter-admin-client.mjs';
 import {CustomerAccess} from './src/customer-access.mjs';
 import {CryptoWithdrawals} from './src/crypto-withdrawals.mjs';
@@ -205,7 +206,7 @@ FIN_DRAFT_REGISTERED:'This incoming transfer is registered and is not changed an
 // the owner gave them FinTerminal access; tests give their own.
 export function createBankServer({pool,authenticate,release='local',secureCookies=true,transferOptions={},finTerminalAccess=(_req,admission)=>admission?.person??null}) {
  const core=new TradingRobotCore(pool,transferOptions),customerAccess=new CustomerAccess(core),attempts=new Map(),indexService=new IndexServiceAuthenticator(pool,{env:core.secretEnv,fetcher:transferOptions.indexServiceFetcher||core.cryptoFetch});
- const rollingConverter=createRollingConverterAdminClient({booking:solanaBooking(core),env:core.secretEnv,fetcher:transferOptions.rollingConverterFetcher||fetch,readPositions:actor=>core.list(actor,'securitypositions'),readTreasury:actor=>core.list(actor,'treasurypositions')});
+ const rollingConverter=createRollingConverterAdminClient({booking:solanaBooking(core),readBalances:ids=>portfolioWalletBalances(core,ids),readWallet:position=>portfolioWallet(core,position),createWallet:(actor,p,key)=>createPortfolioWallet(core,actor,p,key),env:core.secretEnv,fetcher:transferOptions.rollingConverterFetcher||fetch,readPositions:actor=>core.list(actor,'securitypositions'),readTreasury:actor=>core.list(actor,'treasurypositions')});
  const stripePos=transferOptions.stripePos||new StripeWebPos(pool,{env:transferOptions.secretEnv||process.env,fetcher:transferOptions.stripeFetch||fetch});
  const basket=new CryptoBasket(core,stripePos),storeWallet=new StoreWallet(basket);
  const posControl=new CheckoutPosControl(pool),ipControl=new CheckoutIpControl(pool),posAuth=new CheckoutPosAuthenticator(pool,{fetcher:transferOptions.posServiceFetcher||fetch});

@@ -7,20 +7,20 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function isRollingConverterHost(doc){return doc?.defaultView?.location.origin===BANK;}
 export function allowedConverterMessage(path,body){
  if(typeof path!=='string')return false;
- if(body===undefined)return path==='/assets'||new RegExp('^/records/'+RECORD+'/nautilus\\.json$').test(path);
+ if(body===undefined)return path==='/assets'||/^\/wallet\/portfolio:[0-9a-f]{64}$/.test(path)||new RegExp('^/records/'+RECORD+'/nautilus\\.json$').test(path);
  if(!body||typeof body!=='object'||Array.isArray(body))return false;
  const keys=path==='/records'?['asset','revision']:new RegExp('^/records/'+RECORD+'/loop$').test(path)?['legs','channels','legValue']:null;
  return !!keys&&Object.keys(body).every(k=>keys.includes(k)&&['string','number'].includes(typeof body[k])&&String(body[k]).length<=256)&&
  (path!=='/records'||typeof body.asset==='string'&&/^portfolio:[0-9a-f]{64}$/.test(body.asset)&&typeof body.revision==='string'&&/^[0-9a-f]{64}$/.test(body.revision));
 }
-export function mountRollingConverterAdmin({host,api,isCurrent}){
+export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
  if(!host||!isRollingConverterHost(host.ownerDocument)||!isCurrent())return {close(){}};
  const doc=host.ownerDocument,win=doc.defaultView,frame=doc.createElement('iframe');
  frame.title='Rolling-token converter';
  frame.className='crypto-rolling-frame';frame.height='850';
  frame.setAttribute('sandbox','allow-scripts allow-same-origin allow-downloads');
  frame.setAttribute('referrerpolicy','origin');
- let closed=false,bookingDialog=null;
+ let closed=false,bookingDialog=null,selectedAsset=null;
  function openBooking(id){
   if(bookingDialog?.open)return;
   const dialog=doc.createElement('dialog');
@@ -70,15 +70,29 @@ export function mountRollingConverterAdmin({host,api,isCurrent}){
   if(!current()||event.origin!==SITE||event.source!==frame.contentWindow)return;
   const message=event.data;
   if(!message||typeof message!=='object')return;
+  if(message.type==='avis-portfolio-selection'){
+   selectedAsset=/^portfolio:[0-9a-f]{64}$/.test(message.asset)?message.asset:null;return;
+  }
+  if(message.type==='avis-portfolio-wallet-action'&&onWalletAction&&/^portfolio:[0-9a-f]{64}$/.test(message.asset)&&['edit','allowance','send','create'].includes(message.action)){
+   if(pending.has('wallet-action'))return;
+   pending.add('wallet-action');
+   try{
+    const wallet=await api('crypto/rolling-converter/wallet/'+message.asset);
+    if(current()&&(!selectedAsset||selectedAsset===message.asset))await onWalletAction(message.action,wallet,()=>{if(current())frame.contentWindow.postMessage({type:'avis-portfolio-wallet-updated'},SITE);});
+   }catch(e){if(current())frame.contentWindow.postMessage({type:'avis-portfolio-wallet-error',asset:message.asset,error:String(e.message).slice(0,300)},SITE);}
+   finally{pending.delete('wallet-action');}
+   return;
+  }
   if(message.type==='avis-rolling-wallet-booking'&&new RegExp('^'+RECORD+'$').test(message.record)){openBooking(message.record);return;}
   if(message.type==='avis-rolling-converter-resize'){
    if(Number.isFinite(message.height))frame.height=String(Math.min(18000,Math.max(300,Math.ceil(message.height))));
    return;
   }
-  if(message.type!=='avis-rolling-converter-request'||!UUID.test(message.id)||!allowedConverterMessage(message.path,message.body)||seen.has(message.id)||pending.size>=4)return;
-  if(seen.size>=2000)return;
-  seen.add(message.id);pending.add(message.id);
+  if(message.type!=='avis-rolling-converter-request'||!UUID.test(message.id)||!allowedConverterMessage(message.path,message.body)||seen.has(message.id) )return;
   const reply=payload=>{if(current())frame.contentWindow.postMessage({type:'avis-rolling-converter-response',id:message.id,...payload},SITE);};
+  if(pending.size>=8){reply({error:'Wallet requests are still loading. Refresh this selection.'});return;}
+  if(seen.size>=2000)seen.delete(seen.values().next().value);
+  seen.add(message.id);pending.add(message.id);
   try{
    const data=await api('crypto/rolling-converter'+message.path,message.body,message.id);
    reply({data});

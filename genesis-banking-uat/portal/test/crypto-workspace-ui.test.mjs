@@ -418,7 +418,7 @@ test('the Withdraw window walks its four steps and sends only with the code AVIS
  box.querySelector('[data-withdraw-code]').value='123456';await submit();
  const confirms=calls.filter(c=>c.path==='crypto/withdraw/confirm');
  assert.deepEqual(confirms.at(-1).input,{requestId:'request-1',code:'123456'});assert.equal(confirms[0].key,confirms[1].key,'one withdrawal, one transfer key');
- assert.equal(box.querySelector('[data-withdraw-status]').textContent,'Withdrawal sent · 0x'+'c'.repeat(64));
+ assert.equal(box.querySelector('[data-withdraw-status]').textContent,'Awaiting confirmation · 0x'+'c'.repeat(64));
  assert.equal(box.querySelector('[data-withdraw-next]').hidden,true);assert.equal(box.querySelector('[data-withdraw-back]').hidden,true);assert.equal(box.querySelector('[data-withdraw-code-field]').hidden,true);
  document.querySelector('dialog .close').click();assert.equal(calls.some(c=>c.path==='payments/cancel'),false,'a sent withdrawal is never cancelled');
 });
