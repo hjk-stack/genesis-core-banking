@@ -11,10 +11,10 @@ const clean=v=>String(v??'').trim();
 const text=(v,max=200)=>clean(v).slice(0,max);
 const quantity=v=>numeric.test(clean(v))?clean(v).replace(/(\.\d*?[1-9])0+$|\.0+$/,'$1'):'';
 export const portfolioKey=id=>'portfolio:'+hash('AVISPay Treasury booking v1:'+String(id).toLowerCase());
-function amountOf(p){
- if(!positive(p.available_quantity)||!positive(p.market_price)||!positive(p.denomination)||!['UNIT','PERCENT'].includes(p.quote_basis))return '';
+function amountOf(p,heldQuantity=p.available_quantity){
+ if(!positive(heldQuantity)||!positive(p.market_price)||!positive(p.denomination)||!['UNIT','PERCENT'].includes(p.quote_basis))return '';
  try{
-  const result=securityValue(p.available_quantity,p.denomination,p.market_price,p.quote_basis,p.currency_code);
+  const result=securityValue(heldQuantity,p.denomination,p.market_price,p.quote_basis,p.currency_code);
   const match=/^(\d{1,15})(?:\.(\d{1,18}))?$/.exec(String(result));
   if(!match)return '';
   const amount=match[1]+'.'+(match[2]||'').padEnd(2,'0').slice(0,2);
@@ -37,7 +37,10 @@ export function portfolioConverterAssets(rows,metadata=[],treasury=[]){
   const assetClass=classes[p?.kind]||'',m=p?matchMetadata(p,metadata,assetClass):null;
   const asset={key:portfolioKey(t.booking_id),name:text(p?.name||t.asset_name),symbol:text(p?.short_name||t.asset_code,80),assetClass,
    issuerName:text(m?.issuerName),issuerId:text(m?.issuerId,40),isinOrWkn:text(p?.isin||t.isin,12),
-   currency:text(p?.currency_code,3),amount:p?amountOf(p):'',dateOfIssue:text(m?.dateOfIssue,10),amountOpen:false,
+   currency:text(p?.currency_code,3),amount:p?amountOf(p):'',totalValue:p?amountOf(p,p.quantity):'',
+   unitValue:p&&positive(p.market_price)&&p.quote_basis==='UNIT'?quantity(p.market_price):p?amountOf(p,'1'):'',
+   cusip:text(p?.cusip,9),issuingPrice:quantity(p?.issuing_price),sourceReference:text(t.source_reference),
+   dateOfIssue:text(m?.dateOfIssue,10),amountOpen:false,
    quantity:quantity(p?.quantity??t.quantity),availableQuantity:quantity(p?.available_quantity),marketPrice:quantity(p?.market_price),
    denomination:quantity(p?.denomination),quoteBasis:text(p?.quote_basis,10),source:'Treasury / Portfolio Management',linked:Boolean(p)};
   const revision=hash(JSON.stringify([String(p?.version??''),asset]));
@@ -45,6 +48,7 @@ export function portfolioConverterAssets(rows,metadata=[],treasury=[]){
  });
 }
 export function portfolioSnapshot(asset){
- const {key,assetClass,issuerName,issuerId,isinOrWkn,currency,amount,dateOfIssue,revision}=asset;
- return {key,assetClass,issuerName,issuerId,isinOrWkn,currency,amount,dateOfIssue,revision};
+ const fields=["key","assetClass","issuerName","issuerId","isinOrWkn","currency","amount","dateOfIssue","revision",
+  "unitValue","totalValue","cusip","issuingPrice","sourceReference","quantity","availableQuantity","marketPrice","denomination","quoteBasis"];
+ return Object.fromEntries(fields.map(field=>[field,asset[field]]));
 }

@@ -20,13 +20,57 @@ export function mountRollingConverterAdmin({host,api,isCurrent}){
  frame.className='crypto-rolling-frame';frame.height='850';
  frame.setAttribute('sandbox','allow-scripts allow-same-origin allow-downloads');
  frame.setAttribute('referrerpolicy','origin');
- let closed=false;
+ let closed=false,bookingDialog=null;
+ function openBooking(id){
+  if(bookingDialog?.open)return;
+  const dialog=doc.createElement('dialog');
+  bookingDialog=dialog;dialog.className='abiq-generator';dialog.setAttribute('aria-label','Solana wallet booking');
+  dialog.innerHTML='<header><h2>Solana wallet booking</h2><button type="button" data-close aria-label="Close">×</button></header><p data-terms></p><label hidden>Receiving and signing wallet<select></select></label><p role="status"></p><button type="button" data-action disabled>Loading…</button>';
+  const status=dialog.querySelector('[role=status]'),action=dialog.querySelector('[data-action]'),selector=dialog.querySelector('select');
+  const path='crypto/rolling-converter/solana/'+id;
+  let preview,timer;
+  function active(){return current()&&dialog.open;}
+  dialog.querySelector('[data-close]').onclick=()=>dialog.close();
+  dialog.onclose=()=>{clearTimeout(timer);dialog.remove();if(bookingDialog===dialog)bookingDialog=null;};
+  doc.body.append(dialog);dialog.showModal();
+  async function update(body){
+   if(!active())return;
+   clearTimeout(timer);action.disabled=true;selector.disabled=true;
+   try{
+    const result=await api(path,body);if(!active())return;
+    preview=result;
+    dialog.querySelector('label').hidden=result.status!=='PREPARED';
+    dialog.querySelector('[data-terms]').textContent=result.status==='PREPARED'
+     ?id+' · '+result.name+' · '+result.volume+' token on Solana mainnet · Treasury collateral: '+result.sourceQuantity+' '+result.sourceName:id;
+    if(result.status==='PREPARED'){
+     selector.replaceChildren(...result.wallets.map(w=>new win.Option(w.address,w.id)));
+     selector.disabled=false;
+     status.textContent=result.wallets.length?'The selected wallet pays the network fee and account rent in SOL.':'No signing wallet is registered for this holding on Solana.';
+     action.textContent='Sign and issue to wallet';action.disabled=!result.wallets.length;
+    }else if(result.status==='BOOKED'){
+     status.textContent='Booked to '+result.wallet+' · Mint '+result.mint+' · Signature '+result.signature+' · Journal '+result.journalId;
+     action.textContent='Refresh receipt';action.disabled=false;
+     frame.contentWindow.postMessage({type:'avis-rolling-wallet-booked'},SITE);
+    }else if(result.status==='SIGNED'){
+     status.textContent='Awaiting finalization · '+result.signature;action.textContent='Check transaction';action.disabled=false;
+     timer=win.setTimeout(()=>update({action:'refresh'}),5000);
+    }else{
+     status.textContent='The issuance did not settle. The Treasury reservation was released.';
+     action.textContent='Review booking';action.disabled=false;
+    }
+   }catch(error){if(active()){status.textContent=error.message;preview=null;action.textContent='Refresh booking';action.disabled=false;}}
+  }
+  action.onclick=()=>update(preview?.status==='PREPARED'?{action:'issue',addressId:selector.value,revision:preview.revision}:
+   preview&&['SIGNED','BOOKED'].includes(preview.status)?{action:'refresh'}:undefined);
+  void update();
+ }
  const seen=new Set(),pending=new Set();
  const current=()=>!closed&&frame.isConnected&&isCurrent();
  async function receive(event){
   if(!current()||event.origin!==SITE||event.source!==frame.contentWindow)return;
   const message=event.data;
   if(!message||typeof message!=='object')return;
+  if(message.type==='avis-rolling-wallet-booking'&&new RegExp('^'+RECORD+'$').test(message.record)){openBooking(message.record);return;}
   if(message.type==='avis-rolling-converter-resize'){
    if(Number.isFinite(message.height))frame.height=String(Math.min(18000,Math.max(300,Math.ceil(message.height))));
    return;
@@ -43,5 +87,5 @@ export function mountRollingConverterAdmin({host,api,isCurrent}){
  }
  win.addEventListener('message',receive);
  host.append(frame);frame.src=SITE+'/exchange/converter/admin-embed';
- return {close(){closed=true;win.removeEventListener('message',receive);frame.remove();seen.clear();pending.clear();}};
+ return {close(){closed=true;bookingDialog?.close();win.removeEventListener('message',receive);frame.remove();seen.clear();pending.clear();}};
 }
