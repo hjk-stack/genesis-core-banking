@@ -64,7 +64,12 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
     const asset=assets.find(a=>a.key===body.asset);
     if(!asset)return invalid(404,'Select a registered Treasury security.');
     if(!asset.linked)return invalid(422,'Complete the selected Treasury holding details.');
-    if(asset.revision!==body.revision)return invalid(409,'The Treasury portfolio holding changed. Refresh the asset selection.');
+    if(asset.revision!==body.revision){
+     // A selector read can precede catalogue recovery. Only the same current
+     // bank holding as it appeared without issuer metadata is also valid.
+     const bankOnly=portfolioConverterAssets(positions,[],treasury).find(row=>row.key===asset.key);
+     if(bankOnly?.revision!==body.revision)return invalid(409,'The Treasury portfolio holding changed. Refresh the asset selection.');
+    }
     return upstreamRequest({method,upstream,actor,body:{portfolio:portfolioSnapshot(asset)},idempotencyKey});
    }catch{return invalid(502,'The Treasury securities register could not be read.');}
   }

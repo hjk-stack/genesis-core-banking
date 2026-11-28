@@ -132,3 +132,26 @@ test('the selector reads booked holdings and valuations even when Exchange ident
  const request=createRollingConverterAdminClient({env,readPositions:async()=>{throw Error('register unavailable');},readTreasury:async()=>treasury,fetcher:async()=>Response.json({metadata})});
  assert.equal((await request({...context,method:'GET',path:BANK_CONVERTER_PREFIX+'/assets'})).status,502);
 });
+
+test('catalogue recovery enriches an unchanged selection while stale valuations and changed displayed terms still require reselection',async()=>{
+ let catalogue=null,rows=[position],writes=[];
+ const request=createRollingConverterAdminClient({env,readPositions:async()=>rows,readTreasury:async()=>[treasury[0]],fetcher:async(url,options)=>{
+  if(options.method==='GET')return catalogue?Response.json({metadata:catalogue}):Response.json({},{status:503});
+  writes.push(JSON.parse(options.body).portfolio);return Response.json({status:'PREPARED'},{status:201});
+ }});
+ const context={privateDesk:true,actor};
+ const select=async()=>(await request({...context,method:'GET',path:BANK_CONVERTER_PREFIX+'/assets'})).data.assets[0];
+ const prepare=asset=>request({...context,method:'POST',path:BANK_CONVERTER_PREFIX+'/records',body:{asset:asset.key,revision:asset.revision},idempotencyKey:randomUUID()});
+ const bankOnly=await select();
+ catalogue=metadata;
+ assert.equal((await prepare(bankOnly)).status,201);
+ assert.equal(writes[0].issuerId,metadata[0].issuerId);
+ assert.equal(writes[0].amount,bankOnly.amount);
+ const enriched=await select();
+ assert.equal(writes[0].revision,enriched.revision);
+ catalogue=[{...metadata[0],dateOfIssue:'2026-06-04'}];
+ assert.equal((await prepare(enriched)).status,409);
+ rows=[{...position,available_quantity:'200000'}];
+ assert.equal((await prepare(bankOnly)).status,409);
+ assert.equal(writes.length,1);
+});
