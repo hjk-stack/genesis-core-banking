@@ -496,13 +496,14 @@ test('Buy opens the Purchase window: four steps in the crypto section, the bank\
  assert.equal(box.querySelector('[data-purchase-next]').hidden,true);assert.equal(box.querySelector('[data-purchase-back]').hidden,true);
 });
 
-// The bank owner: "And user must purchase as well AG and AGi" - sold from the AVIS treasury's own stock and price.
+// The bank owner: "And user must purchase as well AG and AGi" - sold from the AVIS treasury's own stock at 1 Swiss franc each
+// ("Then we asking 1 Swiss franc for each coin"), in euros at the day's ECB rate.
 test('AG and AGi are purchased in the same window: Buy on the AG card presets AG, the treasury price shows without its source',async()=>{
  const id='66666666-6666-4666-8666-666666666666',calls=[];
  const state={...purchaseState,assets:[...purchaseState.assets,{asset:'AG',name:'AVIS Green',network:'ETHEREUM'},{asset:'AGi',name:'AVIS Green Investment',network:'ETHEREUM'}]};
  const bridge=purchaseBridge((action,body)=>action==='state'?[200,state]
-  :action==='price'?[200,{source:'AVIS treasury',rate:body.asset==='AG'?'0.95':'1.25',fiat:body.fiat,asset:body.asset,observedAt:'2026-11-28T22:30:17.000Z'}]
-  :action==='quote'?[200,{id,status:'QUOTED',asset:body.asset,network:body.network,quantity:body.quantity,fiat:body.fiat,method:body.method,requestKey:body.requestKey,principal:'237.50',fee:'0.00',total:'237.50',expiresAt:'2026-11-28T22:31:17.000Z'}]
+  :action==='price'?[200,{source:'AVIS treasury',rate:body.fiat==='CHF'?'1':'1.063829787234042553',fiat:body.fiat,asset:body.asset,observedAt:'2026-11-28T22:30:17.000Z'}]
+  :action==='quote'?[200,{id,status:'QUOTED',asset:body.asset,network:body.network,quantity:body.quantity,fiat:body.fiat,method:body.method,requestKey:body.requestKey,principal:'250.00',fee:'0.00',total:'250.00',expiresAt:'2026-11-28T22:31:17.000Z'}]
   :[404,{message:'Unexpected '+action}]);
  await mount({cryptowallets:[holding('AG',{asset_id:'avis-green',name:'AVIS Green',available_balance:'10',locked_balance:'0'})],cryptocatalogue:[{asset_id:'avis-green',currency_code:'AG',name:'AVIS Green',networks:[approved('ETHEREUM')]}],cryptonetworks:networkRows},()=>{},async(path,input)=>{
   calls.push({path,input});if(path==='crypto/basket/start')return {token:'c'.repeat(64)};if(path==='crypto/basket/confirm')return {id:input.id,status:'PAID',journalId:'journal-3'};throw new Error('Unexpected '+path);
@@ -511,15 +512,16 @@ test('AG and AGi are purchased in the same window: Buy on the AG card presets AG
  const box=document.querySelector('dialog [data-purchase-window]'),submit=()=>box.onsubmit({preventDefault(){}}),asset=box.querySelector('[data-purchase-asset]'),price=()=>box.querySelector('[data-purchase-price]').textContent;
  assert.deepEqual([...asset.options].slice(-2).map(o=>o.textContent),['AVIS Green (AG) · Ethereum','AVIS Green Investment (AGi) · Ethereum']);
  assert.equal(asset.options[asset.selectedIndex].textContent,'AVIS Green (AG) · Ethereum','the AG card\'s own coin');
- assert.match(price(),/^0\.95 EUR \/ AG · /);assert.equal(price().includes('treasury'),false,'no internal source');
+ assert.match(price(),/^1\.06383 EUR \/ AG · /,'the day\'s rate, shortened');assert.equal(price().includes('treasury'),false,'no internal source');
  asset.value=String(state.assets.findIndex(a=>a.asset==='AGi'));asset.onchange();await settle();
- assert.deepEqual(bridge.filter(c=>c.action==='price').at(-1).body,{asset:'AGi',network:'ETHEREUM',fiat:'EUR',method:'ACCOUNT'});assert.match(price(),/^1\.25 EUR \/ AGi · /);
+ assert.deepEqual(bridge.filter(c=>c.action==='price').at(-1).body,{asset:'AGi',network:'ETHEREUM',fiat:'EUR',method:'ACCOUNT'});assert.match(price(),/^1\.06383 EUR \/ AGi · /);
  asset.value=String(state.assets.findIndex(a=>a.asset==='AG'));asset.onchange();await settle();
+ const fiat=box.querySelector('[data-purchase-fiat]');fiat.value='CHF';fiat.onchange();await settle();assert.match(price(),/^1 CHF \/ AG · /,'1 Swiss franc per coin');
  box.querySelector('[data-purchase-quantity]').value='250';await submit();await submit();
- assert.deepEqual({...bridge.filter(c=>c.action==='quote').at(-1).body,requestKey:'key'},{asset:'AG',network:'ETHEREUM',quantity:'250',fiat:'EUR',method:'ACCOUNT',requestKey:'key'});
- assert.equal(box.querySelector('[data-purchase-summary]').textContent,'Purchase250 AG · EthereumAsset amountEUR 237.50Fees (gas and commission)EUR 0.00TotalEUR 237.50');
+ assert.deepEqual({...bridge.filter(c=>c.action==='quote').at(-1).body,requestKey:'key'},{asset:'AG',network:'ETHEREUM',quantity:'250',fiat:'CHF',method:'ACCOUNT',requestKey:'key'});
+ assert.equal(box.querySelector('[data-purchase-summary]').textContent,'Purchase250 AG · EthereumAsset amountCHF 250.00Fees (gas and commission)CHF 0.00TotalCHF 250.00');
  await submit();await submit();
- assert.deepEqual(calls.filter(c=>c.path==='crypto/basket/confirm').map(c=>c.input),[{id,total:'237.50'}]);
+ assert.deepEqual(calls.filter(c=>c.path==='crypto/basket/confirm').map(c=>c.input),[{id,total:'250.00'}]);
  assert.equal(box.querySelector('[data-purchase-status]').textContent,'Payment received · 250 AG credited to your wallet.');
 });
 

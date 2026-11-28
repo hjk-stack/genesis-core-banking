@@ -404,8 +404,9 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
    try{
     const p=await bridge('price',{asset:a.asset,network:a.network,fiat:fiat.value,method:method(),...(valid(input)?{quantity:input}:{})});
     if(serial!==priceRead||!el.isConnected)return;
-    // The price's source stays inside the bank. The bank owner: "Remove MetaMask text as this is internally".
-    at('[data-purchase-price]').textContent=Number(p.rate).toLocaleString(undefined,{maximumSignificantDigits:12})+' '+p.fiat+' / '+p.asset+' · '+new Date(p.observedAt).toLocaleTimeString()+(p.preview?' · Estimate '+p.fiat+' '+p.preview.total:'');
+    // The price's source stays inside the bank. The bank owner: "Remove MetaMask text as this is internally". Six significant
+    // digits: 1 Swiss franc in euros reads 1.06383, not 1.06382978723; the quote names the exact amount.
+    at('[data-purchase-price]').textContent=Number(p.rate).toLocaleString(undefined,{maximumSignificantDigits:6})+' '+p.fiat+' / '+p.asset+' · '+new Date(p.observedAt).toLocaleTimeString()+(p.preview?' · Estimate '+p.fiat+' '+p.preview.total:'');
    }catch(err){if(serial===priceRead&&el.isConnected)at('[data-purchase-price]').textContent=err.code==='METAMASK_PRICE'?'Live price refresh pending.':'';}
   }
   // A treasury request (SOURCING) is asked again under its own key until it is priced; a quote is renewed under a new one.

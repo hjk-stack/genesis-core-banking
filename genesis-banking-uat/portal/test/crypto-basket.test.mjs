@@ -25,6 +25,8 @@ before(async()=>{
  const asset=(await db.query("SELECT asset_id FROM avis_core_v2.crypto_assets WHERE currency_code='ETH'")).rows[0].asset_id;
  await db.query("INSERT INTO avis_core_v2.crypto_asset_networks(asset_id,network,decimals,approved,verified_at) VALUES($1,'ETHEREUM',18,true,now()) ON CONFLICT(asset_id,network) DO UPDATE SET approved=true,verified_at=now(),decimals=18",[asset]);
  await core.post(db,admin,key(),'FIXTURE_CASH','test',[entry(await core.system(db,'CORRESPONDENT_NOSTRO','EUR','TEST','ASSET'),'DEBIT','500'),entry(customer.accounts[0].accountId,'CREDIT','500')]);
+ // Fictional ECB reference rates (units per euro): AG and AGi are priced in EUR, USD and GBP from 1 Swiss franc.
+ await db.query("INSERT INTO avis_core_v2.fx_reference_rates(currency_code,units_per_eur,source,source_date) VALUES('CHF',0.94,'TEST',current_date),('USD',1.05,'TEST',current_date) ON CONFLICT(currency_code) DO UPDATE SET units_per_eur=EXCLUDED.units_per_eur,source=EXCLUDED.source,source_date=EXCLUDED.source_date");
  const backing=await core.networkAccount(db,'HOT_WALLET','ETH','ETHEREUM','TEST');
  deposit=await core.post(db,admin,key(),'WALLET_DEPOSIT','confirmed test receipt',[entry(backing,'DEBIT','1'),entry(stock,'CREDIT','1')]);
  await db.query("INSERT INTO avis_core_v2.crypto_sale_offers(offer_id,stock_account_id,proceeds_account_id,unit_price) VALUES($1,$2,$3,100)",[key(),stock,proceeds]);
@@ -164,27 +166,32 @@ test('a card payment from the bank Purchase window pays on Stripe\'s page and re
   await assert.rejects(db.query("UPDATE avis_core_v2.crypto_basket_sessions SET return_origin='javascript:alert(1)' WHERE token_hash=$1",[createHash('sha256').update(token).digest('hex')]),/check constraint/i,'only an https page is kept');
  }finally{stripe.fetcher=original;if(previous===undefined)delete stripe.env.STRIPE_PUBLISHABLE_KEY;else stripe.env.STRIPE_PUBLISHABLE_KEY=previous;}
 });
-// The bank owner: "And user must purchase as well AG and AGi" and "The price we are making as we own the assets": the Purchase
-// window sells them from the AVIS treasury's own stock at the treasury's own offer price, booked like any other purchase.
-test('AG and AGi are purchased from the AVIS treasury at its own offer price and credited to the buyer\'s wallet',async()=>{
- const customer=await core.openCustomer(admin,{fullName:'AG buyer',accountType:'PERSONAL',currencies:['EUR']},key()),agBuyer={id:'customer-ag',customerUserId:customer.userId};
- await core.post(db,admin,key(),'FIXTURE_CASH','test',[entry(await core.system(db,'CORRESPONDENT_NOSTRO','EUR','TEST','ASSET'),'DEBIT','50'),entry(customer.accounts[0].accountId,'CREDIT','50')]);
+// The bank owner: "And user must purchase as well AG and AGi" and "can we change the trading for AG and AGi in Swiss ... Then we
+// asking 1 Swiss franc for each coin": the Purchase window sells them from the AVIS treasury's own stock at 1 Swiss franc each,
+// in EUR, USD or GBP at that day's ECB rate - whatever unit price their sale offer names - booked like any other purchase.
+test('AG and AGi are purchased from the AVIS treasury at 1 Swiss franc each, in other currencies at the ECB rate',async()=>{
+ const customer=await core.openCustomer(admin,{fullName:'AG buyer',accountType:'PERSONAL',currencies:['EUR','CHF']},key()),agBuyer={id:'customer-ag',customerUserId:customer.userId},cash={};
+ for(const fiat of ['EUR','CHF']){cash[fiat]=await core.userFunding(db,customer.userId,fiat);
+  await core.post(db,admin,key(),'FIXTURE_CASH','test',[entry(await core.system(db,'CORRESPONDENT_NOSTRO',fiat,'TEST','ASSET'),'DEBIT','50'),entry(cash[fiat],'CREDIT','50')]);}
  await db.query("UPDATE avis_core_v2.crypto_asset_networks SET approved=true,verified_at=now(),decimals=18 WHERE network='ETHEREUM' AND asset_id IN (SELECT asset_id FROM avis_core_v2.crypto_assets WHERE currency_code IN ('AG','AGi'))");
  const balance=async account=>Number((await db.query('SELECT available_balance FROM avis_core_v2.ledger_accounts WHERE account_id=$1',[account])).rows[0].available_balance);
- for(const [asset,price] of [['AG','1'],['AGi','2.5']]){
+ await core.addCurrencies(admin,{userId:'1',currencies:['CHF']},key());
+ for(const asset of ['AG','AGi']){
   const treasury=await core.networkAccount(db,'USER',asset,'ETHEREUM','CRYPTO','1');
-  await core.post(db,admin,key(),'FIXTURE_'+asset,'test',[entry(await core.networkAccount(db,'HOT_WALLET',asset,'ETHEREUM','TEST_'+asset),'DEBIT','10'),entry(treasury,'CREDIT','10')]);
-  await db.query('INSERT INTO avis_core_v2.crypto_sale_offers(offer_id,stock_account_id,proceeds_account_id,unit_price) VALUES($1,$2,$3,$4)',[key(),treasury,proceeds,price]);
+  await core.post(db,admin,key(),'FIXTURE_'+asset,'test',[entry(await core.networkAccount(db,'HOT_WALLET',asset,'ETHEREUM','TEST_'+asset),'DEBIT','20'),entry(treasury,'CREDIT','20')]);
+  for(const fiat of ['EUR','CHF'])await db.query('INSERT INTO avis_core_v2.crypto_sale_offers(offer_id,stock_account_id,proceeds_account_id,unit_price) VALUES($1,$2,$3,7)',[key(),treasury,await core.userFunding(db,'1',fiat)]);
  }
  const {token}=await engine.start(agBuyer,'https://bank.example.test'),state=await engine.state(token);
  assert.ok(['AG','AGi'].every(a=>state.assets.some(x=>x.asset===a&&x.network==='ETHEREUM')),'both are in the Purchase window\'s list');
- for(const [asset,price,quantity,total] of [['AG',1,'5','5.00'],['AGi',2.5,'4','10.00']]){
+ const price=async(asset,fiat)=>Number((await engine.market(token,{asset,network:'ETHEREUM',fiat})).rate).toFixed(6);
+ assert.deepEqual([await price('AG','CHF'),await price('AGi','CHF')],['1.000000','1.000000'],'1 Swiss franc each');
+ assert.deepEqual([await price('AG','EUR'),await price('AGi','USD')],['1.063830','1.117021'],'1 Swiss franc at the day\'s ECB rate (0.94 CHF and 1.05 USD per euro)');
+ for(const [asset,fiat,quantity,total] of [['AG','CHF','5','5.00'],['AGi','CHF','4','4.00'],['AG','EUR','5','5.32']]){
   const wallet=await core.networkAccount(db,'USER',asset,'ETHEREUM','CRYPTO',customer.userId),before=await balance(wallet);
-  assert.equal(Number((await engine.market(token,{asset,network:'ETHEREUM',fiat:'EUR'})).rate),price,'the treasury\'s own price');
-  const quote=await engine.quote(token,{requestKey:key(),asset,network:'ETHEREUM',quantity,fiat:'EUR',method:'ACCOUNT'});
-  assert.deepEqual([quote.status,quote.principal,quote.fee,quote.total],['QUOTED',total,'0.00',total],asset+' at the offer price, no outside price or margin');
+  const quote=await engine.quote(token,{requestKey:key(),asset,network:'ETHEREUM',quantity,fiat,method:'ACCOUNT'});
+  assert.deepEqual([quote.status,quote.principal,quote.fee,quote.total],['QUOTED',total,'0.00',total],asset+' in '+fiat+', not at the offer\'s own unit price');
   assert.equal((await engine.confirmAccount(agBuyer,{id:quote.id,total})).status,'PAID');
   assert.equal(await balance(wallet)-before,Number(quantity),asset+' credited to the buyer\'s own wallet');
  }
- assert.equal(await balance(customer.accounts[0].accountId),35,'paid from the buyer\'s AVISPay account');
+ assert.deepEqual([await balance(cash.CHF),await balance(cash.EUR)],[41,44.68],'paid from the buyer\'s AVISPay accounts');
 });

@@ -181,12 +181,15 @@ export class CryptoBasket {
    if(prior&&!available)return this.publicOrder(prior);
    const recent=await db.query("SELECT count(*)::int AS n FROM avis_core_v2.crypto_basket_orders WHERE buyer_id=$1 AND created_at>now()-interval '1 hour'",[s.buyer_id]);if(!prior&&recent.rows[0].n>=60)reject('BASKET_LIMIT');
    let terms=null;
-   if(available){const external=!own(asset);terms={...priceBasket({quantity:input.quantity,lotQuantity:offer.lot_quantity,lotCost:offer.cost_minor,unitPrice:offer.unit_price,markup:external?policy.markup_bps:0,cardBps:card?.fee_bps||0,fixedMinor:card?.fixed_minor||0}),
+   // AG and AGi at their fixed price, 1 Swiss franc each (checkout-crypto-tender.mjs); their sale offer names the treasury
+   // stock and the account paid.
+   if(available){const external=!own(asset),fixed=external?null:await this.tender.rate(db,{asset,network},input.fiat);
+    terms={...priceBasket({quantity:input.quantity,lotQuantity:offer.lot_quantity,lotCost:offer.cost_minor,unitPrice:fixed?fixed.rate:offer.unit_price,markup:external?policy.markup_bps:0,cardBps:card?.fee_bps||0,fixedMinor:card?.fixed_minor||0}),
     markupBps:external?policy.markup_bps:0,participationBps:external?policy.participation_bps:0,
     bankRoute,publishableKey:card?.publishable_key||null,stock:offer.stock_account_id,proceeds:offer.proceeds_account_id,seller:String(offer.seller),source:external?'METAMASK':'TREASURY'};
     if(external){
      const price=await this.pricing.spot(offer,input.fiat);Object.assign(terms,breakdown(input.quantity,offer.lot_quantity,offer.cost_minor,offer.gas_minor,price.rate,policy.markup_bps,card?.fee_bps||0,card?.fixed_minor||0),{marketRate:price.rate,marketTime:price.observedAt});
-    }else{terms.principal=decimal(BigInt(terms.costMinor),2);terms.fee=decimal(BigInt(terms.totalMinor)-BigInt(terms.costMinor),2);}
+    }else Object.assign(terms,{principal:decimal(BigInt(terms.costMinor),2),fee:decimal(BigInt(terms.totalMinor)-BigInt(terms.costMinor),2),marketRate:fixed.rate,marketTime:fixed.observedAt});
     if(input.method==='CRYPTO'){terms.pay=await this.tender.quote(db,s.buyer_id,input.walletId,terms.totalMinor,input.fiat);if(terms.pay.asset===asset&&terms.pay.network===network)reject('BASKET_WALLET','wallet');}
     if(input.method==='CARD'&&BigInt(terms.totalMinor)>99999999n)reject('BASKET_METHOD','method');}
    if(prior){const renewed=(await db.query("UPDATE avis_core_v2.crypto_basket_orders SET status='QUOTED',offer_id=$2,terms=$3,expires_at=now()+interval '60 seconds' WHERE order_id=$1 RETURNING *",[prior.order_id,offer.offer_id,JSON.stringify(terms)])).rows[0];return this.publicOrder(renewed);}
