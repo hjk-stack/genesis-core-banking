@@ -10,7 +10,7 @@ const scale=10n**18n;
 const fixed=v=>{if(!/^\d{1,18}(?:\.\d{1,18})?$/.test(v))throw Error();const [w,d='']=v.split('.');return BigInt(w)*scale+BigInt(d.padEnd(18,'0'));};
 const display=n=>trim(String(n/scale)+'.'+String(n%scale).padStart(18,'0'));
 const classes=[['corporate-stock','Corporate stock'],['bond','Bond'],['cds','Certificate of deposit'],['cash','Cash'],['real-world-assets','Real-world assets'],['real-estate','Real estate'],['airplanes','Airplanes'],['ships','Ships'],['industry','Industry'],['commodity','Commodity'],['future','Future'],['jewelry','Jewelry'],['patents','Patents'],['technology','Technology'],['distressed-assets','Distressed assets']];
-const kinds=[['share','Share'],['bond','Bond'],['note','Note'],['cd','Certificate of deposit'],['fund','Fund'],['other','Other'],['token','Token']];
+const kinds=[['share','Share'],['bond','Bond'],['note','Note'],['cd','Certificate of deposit'],['fund','Fund'],['other','Other'],['token','Token'],['crypto','Crypto']];
 const defaultClass={share:'corporate-stock',bond:'bond',note:'bond',cd:'cds'};
 export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positionId='',bookingId=''}){
  const reads=await Promise.all(['treasurypositions','securitypositions','securities','customers'].map(v=>api('views/'+v)));

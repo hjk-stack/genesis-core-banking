@@ -303,3 +303,11 @@ test('manual booking, custody assignment, deletion and re-registration use the s
  assert.equal((await position(first.positionId)).register_removed,true);
  assert.equal(String((await position(moved.positionId)).user_id),String(nextOwner));
 });
+
+test('legacy crypto portfolio corrections keep the stored crypto category and have no Treasury security source',async()=>{
+ const s=await security({kind:'crypto'});
+ const row=await core.recordPosition(admin,{userId:'2',securityId:s.id,quantity:'2',issuingPrice:'1',marketPrice:'1',reference:key()},key());
+ await core.ratifyPortfolioRegister(admin,{action:'save',positionId:row.id,securityId:s.id,userId:'2',version:1,name:'Crypto position',shortName:'CRY',kind:'crypto',denomination:'1',quoteBasis:'UNIT',currency:'CHF',quantity:'2',marketPrice:'3',issuingPrice:'1'},key());
+ const saved=(await core.list(admin,'securitypositions')).find(p=>p.position_id===row.id);
+ assert.equal(saved.kind,'crypto');assert.equal(saved.treasury_booking_id,null);assert.equal(saved.portfolio_abiq_iban,null);
+});

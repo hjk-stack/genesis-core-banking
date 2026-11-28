@@ -25,7 +25,7 @@ export function securityMetadata(input){
  const isin=identifier(input.isin,'isin',/^[A-Z]{2}[A-Z0-9]{9}[0-9]$/),cusip=identifier(input.cusip,'cusip',/^[A-Z0-9*@#]{8}[0-9]$/);
  if(isin){const digits=[...isin].map(c=>/[A-Z]/.test(c)?String(c.charCodeAt(0)-55):c).join('');let sum=0;[...digits].reverse().forEach((v,i)=>{let n=Number(v)*(i%2?2:1);sum+=n>9?n-9:n;});if(sum%10)fault('INVALID_FIELD','isin');}
  if(cusip){let sum=0;[...cusip.slice(0,8)].forEach((c,i)=>{let n=(/[A-Z]/.test(c)?c.charCodeAt(0)-55:/[0-9]/.test(c)?Number(c):{'*':36,'@':37,'#':38}[c])*(i%2?2:1);sum+=Math.floor(n/10)+n%10;});if((10-sum%10)%10!==Number(cusip[8]))fault('INVALID_FIELD','cusip');}
- const kind=['bond','note','cd','share','fund','token','other'].includes(input.kind)?input.kind:'other';
+ const kind=['bond','note','cd','share','fund','token','crypto','other'].includes(input.kind)?input.kind:'other';
  const quantityDecimals=Number(input.quantityDecimals??0);if(!Number.isInteger(quantityDecimals)||quantityDecimals<0||quantityDecimals>18)fault('INVALID_FIELD','quantityDecimals');
  return {name,shortName,currency,denomination,quoteBasis:input.quoteBasis,quantityDecimals,isin,cusip,kind};
 }
