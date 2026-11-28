@@ -119,3 +119,34 @@ test('preparing a configured receiving wallet preserves its exact institution, b
  assert.match(form.elements.addressId.selectedOptions[0].textContent,/POLYGON/);assert.match(form.elements.addressId.selectedOptions[0].textContent,new RegExp(otherAddress));
  assert.equal(ui.calls.some(c=>c.path==='crypto/securities/prepare'),false);
 });
+
+test('selected security shows a trading optic and its exact Solana code separately from the contract fingerprint',async()=>{
+ const wallet={id:'41',userId:'1',address:'So11111111111111111111111111111111111111112',qr:'data:image/png;base64,YWJj'};
+ const rows=cards();rows[0].solanaWallets=[wallet];rows[0].conversion_code='0x'+'6'.repeat(64);
+ const ui=await setup({cardRows:rows}),detail=document.querySelector('.security-conversion');
+ assert.ok(detail.children[1].querySelector('canvas[aria-label="Rolling trade loop"]'));
+ const right=detail.children[2].querySelector('[data-solana-address]');
+ assert.equal(right.querySelector('code').textContent,wallet.address);assert.equal(right.querySelector('img').src,wallet.qr);
+ await right.querySelector('button').onclick();assert.deepEqual(ui.copied,[wallet.address]);
+ await ui.card(rows[1].card_id).querySelector('[data-security-details]').onclick();
+ assert.equal(document.querySelector('[data-solana-address]').textContent,'—');
+ assert.equal(document.querySelector('[data-solana-address] img'),null);
+ assert.ok(!ui.calls.some(call=>call.key));
+});
+
+test('wallet card displays the registered delivery and selling terms and authorizes the same custody account as the principal wallet',async()=>{
+ const item=booked(),w=custody({asset_source:'SECURITY'});
+ item.sourceHolding={userId:'1',deliveryTerms:'Delivery to the named custodian',sellingTerms:'Limit order in CHF'};
+ const ui=await setup({cardRows:[item],wallets:[w],action:async path=>path==='views/walletdelegations'?{rows:[
+  {account_id:w.account_id,state:'ACTIVE',quantity:'0.09',delegation_id:'a'},
+  {account_id:'different',state:'ACTIVE',quantity:'22'}
+ ]}:path==='crypto/trading/delegate-wallet'?{}:undefined});
+ const card=ui.card(item.card_id);
+ assert.equal(card.querySelector('.wallet-robot-frozen').textContent,document.querySelector('[data-wallet-group] .wallet-robot-frozen').textContent);
+ assert.match(card.textContent,/0\.09 aAVISP/);assert.match(card.textContent,/Delivery to the named custodian/);assert.match(card.textContent,/Limit order in CHF/);
+ card.querySelector('[data-security-delegate]').click();const popup=document.querySelector('.wallet-trading-popup');
+ const amount=popup.querySelector('input[data-allocate-quantity]');amount.value='2';amount.dispatchEvent(new ui.dom.window.Event('input'));
+ const consent=popup.querySelector('[data-consent]');consent.checked=true;consent.onchange();
+ await popup.querySelector('[data-confirm]').onclick();
+ assert.deepEqual(ui.calls.find(c=>c.path==='crypto/trading/delegate-wallet').input,{accountId:w.account_id,amount:'2',consent:true});
+});

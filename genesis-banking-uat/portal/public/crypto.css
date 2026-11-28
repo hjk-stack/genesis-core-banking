@@ -52,10 +52,17 @@
 .security-wallet [data-security-wallet-error]{font-size:11px;color:#ffbfc4;overflow-wrap:anywhere;margin:0}
 .security-detail{background:#fff;border:1px solid #dbe2eb;border-radius:14px;padding:22px;margin-top:7px;min-width:0}
 .security-conversion{display:grid;grid-template-columns:minmax(0,1fr) minmax(150px,.55fr) minmax(0,1fr);gap:20px;align-items:start}
-.conversion-arrow{font-size:42px;color:#53667a;align-self:center;text-align:center}
+.security-trade-optic{display:block;width:100%;max-width:360px;height:auto}
+.security-solana-wallet{margin-top:12px;padding-top:10px;border-top:1px solid #e0e7e3}
+.security-solana-wallet strong{font-size:12px}
+.security-solana-wallet [data-wallet-code]{display:grid;justify-items:start;align-items:center;gap:6px}
+.security-solana-wallet img{width:100px;height:100px}
+.security-solana-wallet code{overflow-wrap:anywhere;user-select:all;font-size:12px}
+.security-solana-wallet select{max-width:100%}
 .conversion-code-column{display:flex;flex-direction:column;align-items:center;gap:12px;justify-content:center;min-width:0;align-self:stretch;padding:18px 10px;border-inline:1px solid #e0e7e3}
 .conversion-code-column strong{font-size:11px;letter-spacing:.1em;color:#326953}
-.conversion-code-column code{font:11px/1.5 ui-monospace,SFMono-Regular,monospace;overflow-wrap:anywhere;text-align:center;max-width:100%}
+.crypto-wallet .crypto-details{grid-template-columns:minmax(70px,.8fr) minmax(0,1.2fr)}
+.crypto-wallet .crypto-details dt{color:#b9c4d9}
 .crypto-details{display:grid;grid-template-columns:minmax(100px,.8fr) minmax(0,1.2fr);gap:9px 15px;font-size:12px;margin:14px 0}
 .crypto-details dt{color:#65738a}
 .crypto-details dd{margin:0;font-weight:500;overflow-wrap:anywhere}
@@ -220,7 +227,7 @@
 @container trading-view (max-width:780px){.trading-live-workspace{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:'robot price' 'trades book'}.trading-live [data-live-quote] dd{font-size:14px}.terminal-scroll-tape{min-height:180px;max-height:320px}.terminal-live-metrics .trading-live-details{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @container trading-view (max-width:460px){.trading-live-workspace{grid-template-columns:minmax(0,1fr);grid-template-areas:'robot' 'trades' 'book' 'price'}.trading-robot-focus{max-width:145px}.trading-live-heading{align-items:flex-start;flex-wrap:wrap}.trading-live-heading h3{font-size:17px}.terminal-scroll-tape{max-height:260px}.terminal-trading-actions{justify-content:stretch;gap:7px}.terminal-trading-actions>button{flex:1;min-width:100px;font-size:12px}.terminal-live-metrics .trading-live-details>div{padding:10px 8px}}
 @media(max-width:1000px){.crypto-robot{grid-template-columns:1fr}.crypto-robot-intro{display:flex;align-items:center;gap:15px}.crypto-robot-intro p{max-width:250px}.crypto-currency-row{grid-template-columns:180px 1fr}.trading-instructions-grid{grid-template-columns:1fr}.trading-book-levels{grid-template-columns:1fr}.trading-live-liquidity{padding:12px}}
-@media(max-width:720px){.security-conversion{grid-template-columns:1fr;gap:6px}.conversion-code-column{border-inline:0;border-block:1px solid #e0e7e3}.currency-icon-picker{grid-column:1/-1}.conversion-arrow{font-size:30px}.trading-market-heading{gap:9px}.trading-market-heading>span{max-width:60%}.trading-instructions-grid .index-advice,.robot-instructions{padding:14px}.trading-live-details{gap:13px}.trading-execution-heading{flex-wrap:wrap;gap:7px}.trading-live-table{font-size:10px}}
+@media(max-width:720px){.security-conversion{grid-template-columns:1fr;gap:6px}.conversion-code-column{border-inline:0;border-block:1px solid #e0e7e3}.currency-icon-picker{grid-column:1/-1}.trading-market-heading{gap:9px}.trading-market-heading>span{max-width:60%}.trading-instructions-grid .index-advice,.robot-instructions{padding:14px}.trading-live-details{gap:13px}.trading-execution-heading{flex-wrap:wrap;gap:7px}.trading-live-table{font-size:10px}}
 @media(max-width:600px){.crypto-section-heading{align-items:flex-start;flex-wrap:wrap}.crypto-section-heading h2{font-size:16px}.crypto-section-heading>span{display:none}.crypto-wallet,.security-wallet{flex-basis:220px;min-width:220px;max-width:220px;padding:14px}.crypto-wallet-actions{gap:5px}.crypto-wallet-actions button{flex-basis:33px;width:33px}.security-detail{padding:16px}.crypto-form-grid{grid-template-columns:1fr}.crypto-admin-filter{align-items:flex-start;flex-direction:column;gap:8px}.crypto-admin-filter input{width:100%}.crypto-currency-row{grid-template-columns:1fr}.crypto-details{font-size:11px;gap:8px}.crypto-dialog{padding:18px}.crypto-robot{padding:16px}.crypto-market{flex-basis:170px}.crypto-robot-intro{flex-wrap:wrap}.crypto-robot-intro p{margin-top:0}.crypto-robot-channels>article{min-width:270px}.crypto-trading-desk{padding:8px}.terminal-identity{padding:13px}.terminal-identity h3{font-size:19px}.trading-testing{padding:14px}.trading-test-report{padding:12px}.trading-testing>.crypto-section-heading{gap:10px}.trading-testing .crypto-section-heading>span{display:block}}
 @media(prefers-reduced-motion:reduce){.trading-live-robot [data-robot-arm]{animation:none!important}}
 
