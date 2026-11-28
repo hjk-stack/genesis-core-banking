@@ -38,7 +38,8 @@ export async function existingFundingAccount(core,db,userId,asset){
 export async function cryptoWalletRows(db,actor){
  return (await db.query(`SELECT l.account_id,l.user_id,u.full_name,u.account_role,l.currency_code,
   l.network,l.wallet_scope,l.wallet_visible,l.available_balance::text,l.locked_balance::text,
-  a.asset_id,a.name,a.icon_url,n.contract_address,n.decimals,d.address_id,d.public_address,d.destination_tag,
+  a.asset_id,a.name,a.icon_url,a.source AS asset_source,
+  pos.register_terms->>'deliveryTerms' AS delivery_terms,pos.register_terms->>'sellingTerms' AS selling_terms,n.contract_address,n.decimals,d.address_id,d.public_address,d.destination_tag,
   p.historical_wallet_address,p.source_url AS historical_source_url,p.transaction_hash AS historical_transaction_hash
   FROM avis_core_v2.ledger_accounts l JOIN avis_core_v2.sovereign_users u USING(user_id)
   LEFT JOIN avis_core_v2.crypto_assets a ON a.currency_code=l.currency_code
@@ -46,6 +47,9 @@ export async function cryptoWalletRows(db,actor){
   LEFT JOIN avis_core_v2.crypto_asset_wallet_routes r ON r.user_id=l.user_id AND r.asset_id=a.asset_id AND r.network=l.network
   LEFT JOIN avis_core_v2.user_deposit_addresses d ON d.user_id=l.user_id AND d.network=l.network
    AND (d.address_id=r.address_id OR (r.address_id IS NULL AND d.is_primary))
+  LEFT JOIN avis_core_v2.crypto_security_cards card ON l.wallet_scope='CUSTODY' AND a.asset_id='security:'||card.card_id::text AND card.state='BOOKED'
+  LEFT JOIN avis_core_v2.solana_rolling_issuances issuance ON l.wallet_scope='CUSTODY' AND a.asset_id='rolling:'||issuance.record_id AND issuance.status='BOOKED'
+  LEFT JOIN avis_core_v2.portfolio_positions pos ON pos.position_id=COALESCE(card.position_id,issuance.position_id) AND pos.user_id=l.user_id AND NOT pos.register_removed
   LEFT JOIN avis_core_v2.crypto_asset_provenance p ON p.user_id=l.user_id AND p.asset_id=a.asset_id AND p.network=l.network
   WHERE l.owner_type='USER' AND l.network IS NOT NULL AND l.wallet_scope IN ('FUNDING','CUSTODY')
    AND l.account_category='LIABILITY' AND ($1::bigint IS NULL OR l.user_id=$1)

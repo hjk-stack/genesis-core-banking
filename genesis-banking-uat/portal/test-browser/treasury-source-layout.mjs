@@ -173,7 +173,9 @@ for(const width of [1440,834,390])test('recorded Treasury source registers throu
   assert.equal(state.positions.length,1);assert.equal(state.positions[0].quantity,source.quantity);
   assert.equal(state.positions[0].treasury_booking_id,BOOKING);
   const visible=await page.locator('.security-conversion > div').first().evaluate(el=>Object.fromEntries([...el.querySelectorAll('dt')].map(dt=>[dt.textContent,dt.nextElementSibling.textContent])));
-  assert.equal(visible['Issued volume'],'100,000,000');assert.equal(visible['Value per token'],'2.75 CHF');
+  const optic=page.getByRole('img',{name:'Rolling trade loop'});await optic.scrollIntoViewIfNeeded();
+  assert.ok(await optic.evaluate(c=>c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(v=>v>0)));
+  assert.equal(visible['Issued volume'],'100,000,000');assert.equal(visible['Value per share'],'2.75 CHF');
   assert.equal(visible['Custody reference'],source.source_reference);assert.equal(visible.ISIN,'US0378331005');
   await page.getByRole('button',{name:'Convert Portfolio security',exact:true}).click();
   await dialog().locator('[name=positionId]').waitFor();

@@ -88,9 +88,13 @@ export class CryptoWorkspace extends SecuritiesPortfolio {
   return this.operation(actor,'CRYPTO_ROBOT_DELEGATE',{accountId:input.accountId,amount,consent:true},key,async db=>{
    const wallet=(await db.query(`SELECT account_id,user_id,currency_code,network,wallet_scope,account_category,owner_type,available_balance::text,locked_balance::text
     FROM avis_core_v2.ledger_accounts WHERE account_id=$1 FOR UPDATE`,[input.accountId])).rows[0];
-   if(!wallet||wallet.owner_type!=='USER'||wallet.wallet_scope!=='FUNDING'||wallet.account_category!=='LIABILITY'||!wallet.network)
+   if(!wallet||wallet.owner_type!=='USER'||!['FUNDING','CUSTODY'].includes(wallet.wallet_scope)||wallet.account_category!=='LIABILITY'||!wallet.network)
     fault('CRYPTO_WALLET_REQUIRED','accountId');
    access(actor,wallet.user_id);
+   if(wallet.wallet_scope==='CUSTODY'&&!(await db.query(`SELECT 1 FROM avis_core_v2.crypto_assets a
+    JOIN avis_core_v2.crypto_asset_networks n USING(asset_id) WHERE a.source='SECURITY' AND a.currency_code=$1
+     AND n.network=$2 AND n.verified_at IS NOT NULL AND n.approved`,[wallet.currency_code,wallet.network])).rows.length)
+    fault('CRYPTO_APPROVAL_REQUIRED','accountId');
    if(units(wallet.available_balance)-units(wallet.locked_balance)<units(amount))fault('INSUFFICIENT_FUNDS','amount');
    const updated=await db.query('UPDATE avis_core_v2.ledger_accounts SET locked_balance=locked_balance+$2::numeric,updated_at=now() WHERE account_id=$1 AND available_balance-locked_balance>=$2::numeric RETURNING available_balance::text,locked_balance::text',[wallet.account_id,amount]);
    if(updated.rows.length!==1)fault('INSUFFICIENT_FUNDS','amount');
@@ -147,11 +151,13 @@ export class CryptoWorkspace extends SecuritiesPortfolio {
    const sources=!actor.customerUserId&&r.symbol==='aAVISP'?(await this.pool.query(`SELECT t.* FROM avis_core_v2.treasury_opening_positions t
     JOIN avis_core_v2.sovereign_users u ON u.user_id=t.owner_user_id
     WHERE t.asset_code='AVISPAY-PLC-SHARES' AND t.asset_class='SECURITY' AND u.account_role='INSTITUTION'
+      AND NOT EXISTS(SELECT 1 FROM avis_core_v2.treasury_register_retirements retired WHERE retired.booking_id=t.booking_id)
       AND ($1::bigint IS NULL OR t.owner_user_id=$1)`,[r.user_id||null])).rows:[];
    const candidates=positions.filter(p=>r.position_id?p.position_id===r.position_id:
     r.symbol==='aAVISP'&&(sources.length===1?p.treasury_booking_id===sources[0].booking_id&&String(p.user_id)===String(sources[0].owner_user_id)&&p.account_role==='INSTITUTION':
      sources.length===0&&p.account_role==='INSTITUTION'&&['AVISPay PLC','AVISPay PLC shares'].includes(p.name)));
    if(candidates.length===1){const p=candidates[0];sourceHolding={positionId:p.position_id,securityId:p.security_id,bookingId:p.treasury_booking_id||null,userId:p.user_id,name:p.name,
+    deliveryTerms:p.register_terms?.deliveryTerms,sellingTerms:p.register_terms?.sellingTerms,
     quantity:p.quantity,currency:p.currency_code,isin:p.isin,cusip:p.cusip,assetType:p.kind==='share'?'STOCK':p.kind.toUpperCase(),
     assetValue:p.portfolio_value,price:p.market_price,reference:p.treasury_source_reference||p.reference||p.position_id,source:'Portfolio Management'};}
    else if(!r.position_id&&sources.length===1){
@@ -160,7 +166,21 @@ export class CryptoWorkspace extends SecuritiesPortfolio {
      reference:p.source_reference,source:'Portfolio Management / Treasury register'};
    }
   }
-  return {...r,sourceHolding,actions,contract:'AVISGreenRollingSecurityToken',
+  let solanaWallets=[];
+  const owner=sourceHolding?.userId??r.user_id;
+  if(owner&&(!actor.customerUserId||String(actor.customerUserId)===String(owner))&&(!r.user_id||String(r.user_id)===String(owner))){
+   const {rows}=await this.pool.query(`SELECT d.address_id::text AS id,d.public_address AS address,d.is_primary,
+     i.status,i.record_id,i.mint FROM avis_core_v2.user_deposit_addresses d
+     LEFT JOIN avis_core_v2.solana_rolling_issuances i ON i.position_id=$2 AND i.address_id=d.address_id
+      AND i.wallet_address=d.public_address AND i.status IN ('SIGNED','BOOKED')
+     WHERE d.user_id=$1 AND d.network='SOLANA' ORDER BY d.address_id`,[owner,sourceHolding?.positionId||null]);
+   const valid=rows.filter(w=>validAddress('SOLANA',w.address));
+   const preferred=valid.find(w=>w.status)||valid.find(w=>w.id===String(r.wallet_address_id))||valid.find(w=>w.is_primary);
+   solanaWallets=(preferred?[preferred]:valid).map(w=>({id:w.id,address:w.address,userId:String(owner),
+    ...(w.status==='BOOKED'?{recordId:w.record_id,mint:w.mint}:{})}));
+   if(solanaWallets.length===1)solanaWallets[0].qr=await QRCode.toDataURL(solanaWallets[0].address,{margin:4,width:176,errorCorrectionLevel:'M'});
+  }
+  return {...r,solanaWallets,sourceHolding,actions,contract:'AVISGreenRollingSecurityToken',
    sourceSpecification:'Rolling Trade-Loop Security Token & Omni-Chain Spec v3.0',
    contractFunctions:['lockSecurityForMargin','executeRollingTradeStep','executeParallelRollingBatch','closeRollingChannel','releaseMarginCollateral','redeemForPhysicalGold']};
  }
@@ -209,7 +229,9 @@ export class CryptoWorkspace extends SecuritiesPortfolio {
   if(!actor?.admin)fault('FORBIDDEN',null,403);
   if(view==='tradingallowances')return walletTradingAllowances(this.pool,actor);
   if(view==='walletdelegations')return (await this.pool.query(`SELECT delegation_id,account_id,user_id,currency_code,network,quantity::text,consent_at,state
-   FROM avis_core_v2.wallet_trading_delegations WHERE ($1::bigint IS NULL OR user_id=$1) ORDER BY consent_at DESC LIMIT 300`,[actor.customerUserId||null])).rows;
+   FROM avis_core_v2.wallet_trading_delegations WHERE ($1::bigint IS NULL OR user_id=$1) AND (state='ACTIVE' OR delegation_id IN
+    (SELECT delegation_id FROM avis_core_v2.wallet_trading_delegations WHERE state<>'ACTIVE' AND ($1::bigint IS NULL OR user_id=$1)
+     ORDER BY consent_at DESC LIMIT 300)) ORDER BY consent_at DESC`,[actor.customerUserId||null])).rows;
   if(view==='treasurypositions'){
    if(actor.customerUserId)fault('FORBIDDEN',null,403);
    return (await this.pool.query(`SELECT t.booking_id,t.source_system,t.source_reference,t.owner_user_id,t.asset_class,
@@ -222,7 +244,12 @@ export class CryptoWorkspace extends SecuritiesPortfolio {
   if(view==='cryptomarkets')return (await this.pool.query('SELECT * FROM avis_core_v2.crypto_assets WHERE market_rank IS NOT NULL ORDER BY market_rank LIMIT 200')).rows;
   if(view==='cryptocatalogue')return (await this.pool.query(`SELECT a.*,COALESCE(jsonb_agg(jsonb_build_object('network',n.network,'contractAddress',n.contract_address,'decimals',n.decimals,'approved',n.approved,'verifiedAt',n.verified_at) ORDER BY n.network) FILTER(WHERE n.network IS NOT NULL),'[]'::jsonb) AS networks FROM avis_core_v2.crypto_assets a LEFT JOIN avis_core_v2.crypto_asset_networks n ON n.asset_id=a.asset_id AND ($1::boolean OR n.approved) WHERE $1::boolean OR n.approved GROUP BY a.asset_id ORDER BY a.market_rank NULLS LAST,a.name`,[!actor.customerUserId])).rows;
   if(view==='cryptowallets')return cryptoWalletRows(this.pool,actor);
-  if(view==='cryptosecurities')return (await this.pool.query("SELECT c.*,d.public_address AS wallet_public_address FROM avis_core_v2.crypto_security_cards c LEFT JOIN avis_core_v2.user_deposit_addresses d ON d.address_id=c.wallet_address_id WHERE ($1::bigint IS NULL OR c.mode='DEMO' OR c.user_id=$1) ORDER BY c.sort_order",[actor.customerUserId||null])).rows;
+  if(view==='cryptosecurities')return (await this.pool.query(`SELECT c.*,d.public_address AS wallet_public_address,
+   p.register_terms->>'deliveryTerms' AS delivery_terms,p.register_terms->>'sellingTerms' AS selling_terms
+   FROM avis_core_v2.crypto_security_cards c LEFT JOIN avis_core_v2.user_deposit_addresses d ON d.address_id=c.wallet_address_id
+   LEFT JOIN avis_core_v2.portfolio_positions p ON p.position_id=c.position_id AND p.user_id=c.user_id AND NOT p.register_removed
+    AND ($1::bigint IS NULL OR p.user_id=$1)
+   WHERE ($1::bigint IS NULL OR c.mode='DEMO' OR c.user_id=$1) ORDER BY c.sort_order`,[actor.customerUserId||null])).rows;
   if(view==='cryptonetworks')return this.cryptoNetworks(actor);
   if(view==='cryptorobots'){if(actor.customerUserId)return [];return (await this.pool.query('SELECT r.*,c.name,c.mode,c.contract_address FROM avis_core_v2.crypto_rolling_channels r JOIN avis_core_v2.crypto_security_cards c USING(card_id) ORDER BY r.updated_at DESC')).rows;}
   if(view==='cryptoactions'){if(actor.customerUserId)return [];return (await this.pool.query('SELECT action_id,card_id,user_id,network,action_type,status,tx_hash,receipt,journal_id,created_at FROM avis_core_v2.crypto_chain_actions ORDER BY created_at DESC LIMIT 100')).rows;}
