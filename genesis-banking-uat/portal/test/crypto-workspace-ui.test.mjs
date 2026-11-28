@@ -11,7 +11,8 @@ async function mount(views={},send=()=>{},action=()=>{throw new Error('Unexpecte
  globalThis.document=dom.window.document;
  globalThis.FormData=dom.window.FormData;
  Object.defineProperty(globalThis,'navigator',{value:dom.window.navigator,configurable:true});
- dom.window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+ // Send opens the wallet's own Withdraw window: `send` observes the wallet each one withdraws from.
+ dom.window.HTMLDialogElement.prototype.showModal=function(){this.open=true;const withdraw=this.querySelector('[data-withdraw]');if(withdraw)send((views.cryptowallets||[]).find(w=>w.account_id===withdraw.dataset.withdraw));};
  dom.window.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new dom.window.Event('close'));};
  workspace=createCryptoWorkspace({
   api:async(path,input,key)=>{
@@ -22,7 +23,7 @@ async function mount(views={},send=()=>{},action=()=>{throw new Error('Unexpecte
    if(path.startsWith('crypto/securities/'))return views.cryptosecurities.find(s=>path.endsWith(s.card_id));
    return action(path,input,key);
   },
-  identity,purchase(){},sell(){},send,notice(){}
+  identity,purchase(){},sell(){},notice(){}
  });
  await workspace.mount(document.querySelector('#view'));
 }
@@ -91,7 +92,7 @@ test('Send retains all funding wallets and Ethereum custody while other custody 
  assert.equal(document.querySelector('[data-wallet="custody-solana"] [data-send]'),null);
  assert.deepEqual([...document.querySelectorAll('[data-receive]')].map(button=>button.dataset.receive),wallets.map(wallet=>wallet.account_id));
  for(const button of buttons)button.click();
- assert.deepEqual(sent,wallets.slice(0,3),'Send must pass the selected funding or Ethereum custody wallet to the payment flow');
+ assert.deepEqual(sent,wallets.slice(0,3),'Send must open the Withdraw window of the selected funding or Ethereum custody wallet');
 });
 
 test('Wallet activity keeps balance reads separate from receipt booking and retries the selected transaction without duplicate submission',async()=>{
@@ -377,4 +378,69 @@ test('Private bank administration mounts the original rolling converter and reta
  assert.equal(frame.getAttribute('src'),'https://avis.land/exchange/converter/admin-embed');
  assert.equal(frame.getAttribute('referrerpolicy'),'origin');
  workspace.close();assert.equal(document.querySelector('#crypto-rolling-desk iframe'),null);
+});
+
+// The Withdraw window (the bank owner's CRYPTO_PLATFORM_Section.pdf, the sending-out cards): Payment data, Beneficiary, Amount,
+// then the Verification code - "normally the google authenticator or the email code" - that AVIS checks before the bank sends.
+test('the Withdraw window walks its four steps and sends only with the code AVIS accepts',async()=>{
+ const wallets=[usdcHolding('ETHEREUM'),usdcHolding('SOLANA')],calls=[],views={cryptowallets:wallets,cryptocatalogue:[usdcAsset()],cryptonetworks:networkRows};let refuse=null;
+ await mount(views,()=>{},async(path,input,key)=>{
+  calls.push({path,input,key});
+  if(path==='crypto/withdraw/review'){if(refuse)throw new Error(refuse);return {requestId:'request-1',currency:'USDC',network:'ETHEREUM',amount:input.amount,address:input.address,fee:'0.000146',feeCurrency:'ETH',mode:'BLOCKCHAIN'};}
+  if(path==='crypto/withdraw/code')return {method:'email',expiresAt:'2026-11-28T20:00:00.000Z'};
+  if(path==='crypto/withdraw/confirm'){if(input.code==='000000')throw new Error('The code was not accepted. Send a new code if it has expired.');return {current_status:'OUTGOING',chain_status:'SUBMITTED',tx_hash:'0x'+'c'.repeat(64)};}
+  throw new Error('Unexpected '+path);
+ });
+ document.querySelector('[data-send]').click();
+ const box=document.querySelector('dialog [data-withdraw]'),submit=()=>box.onsubmit({preventDefault(){}}),error=()=>box.querySelector('[data-withdraw-error]').textContent;
+ const step=()=>[...box.querySelectorAll('[data-withdraw-step]')].findIndex(li=>li.classList.contains('current'));
+ assert.deepEqual([...box.querySelectorAll('[data-withdraw-step]')].map(li=>li.textContent),['1Payment data','2Beneficiary','3Amount','4Verification code']);
+ assert.equal(step(),0);assert.equal(box.dataset.withdraw,wallets[0].account_id);
+ assert.deepEqual(options(box.querySelector('[data-withdraw-network]')),[wallets[0].account_id,wallets[1].account_id]);
+ assert.equal(box.querySelector('[data-withdraw-available]').textContent,'123.456789012345677992 USDC');
+ await choose(box.querySelector('[data-withdraw-network]'),wallets[1].account_id);
+ assert.equal(box.querySelector('[data-withdraw-available]').textContent,'980.654321 USDC');assert.equal(box.querySelector('[data-withdraw-current]').textContent,'987.654321 USDC');
+ await choose(box.querySelector('[data-withdraw-network]'),wallets[0].account_id);
+ await submit();assert.equal(step(),1);
+ await submit();assert.equal(step(),1);assert.equal(error(),'Enter the beneficiary’s wallet address.');
+ box.querySelector('[data-withdraw-address]').value='0x'+'2'.repeat(40);await submit();assert.equal(step(),2);
+ assert.equal(box.querySelector('[data-withdraw-next]').textContent,'Send code');
+ box.querySelector('[data-withdraw-amount]').value='0';await submit();assert.equal(error(),'Enter the amount to withdraw.');assert.equal(calls.length,0);
+ refuse='The bank holds no key for this wallet’s address, so it cannot send from it.';box.querySelector('[data-withdraw-amount]').value='1.5';await submit();
+ assert.equal(step(),2);assert.equal(error(),refuse,'a refusal is said in the window, in words');
+ refuse=null;await submit();
+ assert.equal(step(),3);assert.deepEqual(calls.filter(c=>c.path==='crypto/withdraw/review').at(-1).input,{cryptoAccount:wallets[0].account_id,address:'0x'+'2'.repeat(40),amount:'1.5'});
+ assert.equal(box.querySelector('[data-withdraw-summary]').textContent,'Amount1.5 USDCNetworkEthereumTo0x'+'2'.repeat(40)+'Feemax 0.000146 ETHTotal1.5 USDC + max 0.000146 ETH');
+ assert.equal(box.querySelector('[data-withdraw-code-label]').textContent,'Email code');assert.equal(box.querySelector('[data-withdraw-status]').textContent,'A code was sent to your email.');
+ assert.equal(box.querySelector('[data-withdraw-resend]').hidden,false);assert.equal(box.querySelector('[data-withdraw-next]').textContent,'Withdraw');
+ await submit();assert.equal(error(),'Enter the six-digit code.');
+ box.querySelector('[data-withdraw-code]').value='000000';await submit();assert.match(error(),/not accepted/);assert.equal(step(),3);
+ box.querySelector('[data-withdraw-code]').value='123456';await submit();
+ const confirms=calls.filter(c=>c.path==='crypto/withdraw/confirm');
+ assert.deepEqual(confirms.at(-1).input,{requestId:'request-1',code:'123456'});assert.equal(confirms[0].key,confirms[1].key,'one withdrawal, one transfer key');
+ assert.equal(box.querySelector('[data-withdraw-status]').textContent,'Withdrawal sent · 0x'+'c'.repeat(64));
+ assert.equal(box.querySelector('[data-withdraw-next]').hidden,true);assert.equal(box.querySelector('[data-withdraw-back]').hidden,true);assert.equal(box.querySelector('[data-withdraw-code-field]').hidden,true);
+ document.querySelector('dialog .close').click();assert.equal(calls.some(c=>c.path==='payments/cancel'),false,'a sent withdrawal is never cancelled');
+});
+
+test('a reviewed withdrawal left without its code is closed again, by Back or ×; the authenticator needs no email',async()=>{
+ const wallets=[usdcHolding('ETHEREUM')],calls=[];
+ await mount({cryptowallets:wallets,cryptocatalogue:[usdcAsset()],cryptonetworks:networkRows},()=>{},async(path,input)=>{
+  calls.push({path,input});
+  if(path==='crypto/withdraw/review')return {requestId:'request-'+calls.length,currency:'USDC',network:'ETHEREUM',amount:input.amount,address:input.address,fee:null,feeCurrency:null,mode:'MANUAL'};
+  if(path==='crypto/withdraw/code')return {method:'authenticator',expiresAt:null};
+  if(path==='payments/cancel')return {};
+  throw new Error('Unexpected '+path);
+ });
+ const open=async()=>{
+  document.querySelector('[data-send]').click();const box=document.querySelector('dialog [data-withdraw]'),submit=()=>box.onsubmit({preventDefault(){}});
+  await submit();box.querySelector('[data-withdraw-address]').value='0x'+'2'.repeat(40);await submit();box.querySelector('[data-withdraw-amount]').value='2';await submit();return box;
+ };
+ let box=await open();
+ assert.equal(box.querySelector('[data-withdraw-code-label]').textContent,'Google Authenticator code');assert.equal(box.querySelector('[data-withdraw-status]').textContent,'');
+ assert.equal(box.querySelector('[data-withdraw-resend]').hidden,true);assert.equal(box.querySelector('[data-withdraw-summary]').textContent.endsWith('Fee—Total2 USDC'),true);
+ box.querySelector('[data-withdraw-back]').click();
+ assert.deepEqual(calls.filter(c=>c.path==='payments/cancel').map(c=>c.input),[{requestId:'request-1'}]);
+ box=await open();document.querySelector('dialog .close').click();
+ assert.deepEqual(calls.filter(c=>c.path==='payments/cancel').map(c=>c.input),[{requestId:'request-1'},{requestId:'request-4'}]);
 });

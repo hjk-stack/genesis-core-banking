@@ -11,7 +11,8 @@ async function setup(wallets,{admin=false,action,send}={}){
  dom=new JSDOM('<!doctype html><body><main><div id="view"></div></main></body>',{url:'https://bank.invalid'});
  globalThis.document=dom.window.document;globalThis.FormData=dom.window.FormData;
  Object.defineProperty(globalThis,'navigator',{value:dom.window.navigator,configurable:true});
- dom.window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+ // Send opens the wallet's own Withdraw window: `send` observes the wallet it withdraws from.
+ dom.window.HTMLDialogElement.prototype.showModal=function(){this.open=true;const withdraw=this.querySelector('[data-withdraw]');if(withdraw)send?.(wallets.find(row=>row.account_id===withdraw.dataset.withdraw));};
  dom.window.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new dom.window.Event('close'));};
  const views={cryptowallets:wallets,cryptocatalogue:[{asset_id:'avis-green',name:'AVIS Green',currency_code:'AG',networks:[{network:'ETHEREUM',approved:true,verifiedAt:'2026-11-17T00:00:00Z'}]}],cryptonetworks:[{code:'ETHEREUM',name:'Ethereum',kind:'EVM'}],customers:[{user_id:'1',full_name:'AVISPay PLC',account_role:'INSTITUTION'}]};
  workspace=createCryptoWorkspace({api:async(path,input,key)=>{
@@ -19,7 +20,7 @@ async function setup(wallets,{admin=false,action,send}={}){
   if(path==='crypto/trading/index-policy')return {policyVersion:0,instructions:'',taxonomy:[]};
   if(path.startsWith('crypto/trading/live'))return {profiles:[],selectedRobotId:null,market:null,audit:null,liquidity:null};
   return action?.(path,input,key)||{};
- },identity:()=>admin?{admin:true,customerUserId:null}:{admin:false,customerUserId:'1'},purchase(){},sell(){},send:send||(()=>{}),notice(){}});
+ },identity:()=>admin?{admin:true,customerUserId:null}:{admin:false,customerUserId:'1'},purchase(){},sell(){},notice(){}});
  await workspace.mount(document.querySelector('#view'));await flush();
 }
 

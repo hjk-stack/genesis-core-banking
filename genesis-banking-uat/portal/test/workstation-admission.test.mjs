@@ -240,3 +240,39 @@ test('bootstrap cleans expired state and limits retained live pending rows',asyn
  const count=async()=>Number((await fixture.pool.query('SELECT count(*) AS n FROM avis_core_v2.workstation_device_handoffs')).rows[0].n),before=await count();
  denied(await fixture.request('/access/start'));assert.equal(await count(),before);
 });
+
+// The Withdraw window (src/crypto-withdrawals.mjs): crypto is withdrawn under this browser's AVIS sign-in alone, and no longer
+// through "Register a payment" (the bank owner: "the existing must be deleted").
+test('crypto goes out through the Withdraw window alone, under the AVIS sign-in',async()=>{
+ // Its own bank, so the sign-ins of the tests above leave this one's start throttle untouched.
+ const bank=await startWorkstationAdmissionFixture();
+ try{
+  const admission=await bank.admit(),login=await bank.request('/api/login',loginRequest(admission.cookie));assert.equal(login.status,200);
+  const cookie=admission.cookie+'; '+cookiePair(login.headers['set-cookie'][0]);
+  const post=(path,body)=>bank.request(path,{method:'POST',headers:{cookie,origin:WORKSTATION_BANK_ORIGIN,'content-type':'application/json','sec-fetch-site':'same-origin','x-csrf-token':json(login).csrf},body:JSON.stringify(body)});
+  const asked=bank.serviceRequests.length;
+  for(const path of ['/api/crypto/withdraw/code','/api/crypto/withdraw/confirm']){
+   const response=await post(path,{requestId:randomUUID(),code:'123456'});
+   assert.equal(response.status,409);assert.equal(json(response).code,'PAYMENT_REQUEST_CLOSED');
+  }
+  assert.ok(bank.serviceRequests.slice(asked).every(request=>request.url.endsWith('/admission-status')),'no code is asked for a withdrawal nobody reviewed');
+  const old=await post('/api/payments/review',{method:'CRYPTO',cryptoAccount:randomUUID(),cryptoDestination:'EXTERNAL',cryptoAddress:'0x'+'2'.repeat(40),amount:'1'});
+  assert.equal(old.status,409);assert.equal(json(old).code,'CRYPTO_WITHDRAW_ONLY');
+  // A crypto request reviewed before this change is not sent through "Register a payment" either.
+  const source=(await bank.pool.query('SELECT account_id FROM avis_core_v2.ledger_accounts ORDER BY account_id LIMIT 1')).rows[0].account_id,id=randomUUID();
+  await bank.pool.query(`INSERT INTO avis_core_v2.asset_transfer_requests(request_id,actor_id,payment_method,source_account_id,source_user_id,currency_code,network,amount,
+   instruction,message_content,message_hash,delivery_mode) VALUES($1,'fixture','CRYPTO',$2,1,'AG','ETHEREUM',1,'{}','{}',$3,'MANUAL')`,[id,source,'0'.repeat(64)]);
+  try{
+   const transfer=await post('/api/payments/transfer',{requestId:id,messageHash:'0'.repeat(64)});
+   assert.equal(transfer.status,409);assert.equal(json(transfer).code,'CRYPTO_WITHDRAW_ONLY');
+  }finally{await bank.pool.query('DELETE FROM avis_core_v2.asset_transfer_requests WHERE request_id=$1',[id]);}
+  assert.equal((await post('/api/payments/crypto-receiver',{receiverUserId:'1'})).status,404);
+  // A bank session with no AVIS sign-in behind it withdraws nothing.
+  const other={host:'banking.avis.exchange',origin:'https://banking.avis.exchange','content-type':'application/json','sec-fetch-site':'same-origin'};
+  const plain=await bank.request('/api/login',{method:'POST',headers:other,body:JSON.stringify({username:'operator',password:'fixture-password'})});
+  assert.equal(plain.status,200);
+  const refused=await bank.request('/api/crypto/withdraw/review',{method:'POST',headers:{...other,cookie:cookiePair(plain.headers['set-cookie'][0]),'x-csrf-token':json(plain).csrf},
+   body:JSON.stringify({cryptoAccount:randomUUID(),address:'0x'+'2'.repeat(40),amount:'1'})});
+  assert.equal(refused.status,403);assert.equal(json(refused).code,'CRYPTO_WITHDRAW_SIGN_IN');
+ }finally{await bank.close();}
+});

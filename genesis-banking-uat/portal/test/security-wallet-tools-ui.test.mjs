@@ -15,7 +15,8 @@ const custody=extra=>({account_id:'custody-account',user_id:'1',full_name:'AVISP
 async function setup({cardRows=cards(),wallets=[],action}={}){
  const dom=new JSDOM('<!doctype html><body><main><div id="view"></div></main></body>',{url:'https://bank.invalid'});
  globalThis.document=dom.window.document;globalThis.FormData=dom.window.FormData;Object.defineProperty(globalThis,'navigator',{value:dom.window.navigator,configurable:true});
- dom.window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};dom.window.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new dom.window.Event('close'));};
+ // Send opens the wallet's own Withdraw window: `sent` records the wallet each one withdraws from.
+ dom.window.HTMLDialogElement.prototype.showModal=function(){this.open=true;const withdraw=this.querySelector('[data-withdraw]');if(withdraw)sent.push(views.cryptowallets.find(row=>row.account_id===withdraw.dataset.withdraw));};dom.window.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new dom.window.Event('close'));};
  const copied=[],shared=[];Object.defineProperty(dom.window.navigator,'clipboard',{value:{writeText:async value=>copied.push(value)},configurable:true});Object.defineProperty(dom.window.navigator,'share',{value:async value=>shared.push(value),configurable:true});
  const views={cryptosecurities:cardRows,cryptowallets:wallets,customers:[{user_id:'1',full_name:'AVISPay PLC',account_role:'INSTITUTION'},{user_id:'2',full_name:'Second institution',account_role:'INSTITUTION'},{user_id:'3',full_name:'Private customer',account_role:'CUSTOMER'}],cryptonetworks:[{code:'ETHEREUM',name:'Ethereum',kind:'EVM'},{code:'POLYGON',name:'Polygon',kind:'EVM'},{code:'SOLANA',name:'Solana',kind:'SOLANA'}],treasurypositions:[{booking_id:bookingId,asset_class:'SECURITY',asset_code:'AVISPAY-PLC-SHARES',owner_user_id:'1',asset_name:'AVISPay PLC shares',quantity:'30000000000',source_reference:'Original Treasury shares'}]};
  const calls=[],sent=[];
@@ -29,7 +30,7 @@ async function setup({cardRows=cards(),wallets=[],action}={}){
   if(path.startsWith('crypto/securities/'))return views.cryptosecurities.find(row=>row.card_id===path.slice('crypto/securities/'.length));
   throw Error('Unexpected API '+path);
  };
- const workspace=createCryptoWorkspace({api,identity:()=>({admin:true,customerUserId:null}),purchase(){},sell(){},send:row=>sent.push(row),notice(){}});
+ const workspace=createCryptoWorkspace({api,identity:()=>({admin:true,customerUserId:null}),purchase(){},sell(){},notice(){}});
  sessions.push({dom,workspace});await workspace.mount(document.querySelector('#view'));await flush();
  return {dom,workspace,views,calls,sent,copied,shared,card:id=>document.querySelector('[data-security="'+id+'"]'),remount:()=>workspace.mount(document.querySelector('#view'))};
 }

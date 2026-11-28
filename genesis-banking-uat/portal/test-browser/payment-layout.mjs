@@ -12,9 +12,9 @@ before(async()=>{
    return res.end(`<link rel="stylesheet" href="/styles.css"><button id="open">New payment</button><script type="module">
     import {createPaymentWizard} from '/payment-wizard.mjs';
     const address={street:'1 Test Road',city:'London',postalCode:'SW1A',country:'GB'};
-    const fixture={customers:[{user_id:'2',full_name:'Receiver fixture'}],transfercards:[{card_id:'card-fixture',user_id:'1',full_name:'Layout fixture',card_number:'AVIS-1234',currency_code:'EUR',available_balance:'100',card_rail_mode:'AVIS_PROPRIETARY_ONLY'}],cryptoholdings:[{account_id:'crypto-fixture',user_id:'1',currency_code:'ETH',network:'ETHEREUM',available_balance:'2'}]};
+    const fixture={customers:[{user_id:'2',full_name:'Receiver fixture'}],transfercards:[{card_id:'card-fixture',user_id:'1',full_name:'Layout fixture',card_number:'AVIS-1234',currency_code:'EUR',available_balance:'100',card_rail_mode:'AVIS_PROPRIETARY_ONLY'}]};
     const wizard=createPaymentWizard({accounts:()=>[{user_id:'1',abiq_iban:'TN89AVIP000978000011000101',currency_code:'EUR',full_name:'Layout fixture',available_balance:'1000'}],data:v=>fixture[v]||[],notice:()=>{},refresh:async()=>{},
-     api:async(path,body)=>path==='payments/crypto-receiver'?{receiverName:'Receiver fixture'}:path==='payments/check-receiver'?{account:'TN62AVIP000978000011000102',bic:'AVIPTN64XXX',receiverName:'Receiver fixture',address,addressSource:'REGISTERED',receiverBridgeId:'fixture'}:{id:'fixture',mode:'INTERNAL',format:'ISO20022',message:'Layout fixture only',instruction:body}});
+     api:async(path,body)=>path==='payments/check-receiver'?{account:'TN62AVIP000978000011000102',bic:'AVIPTN64XXX',receiverName:'Receiver fixture',address,addressSource:'REGISTERED',receiverBridgeId:'fixture'}:{id:'fixture',mode:'INTERNAL',format:'ISO20022',message:'Layout fixture only',instruction:body}});
     document.querySelector('#open').onclick=()=>wizard.open();
    </script>`);
   }
@@ -25,13 +25,14 @@ before(async()=>{
  await new Promise(r=>server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+server.address().port;
  browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});
 });
-for(const method of ['CRYPTO','CARD','CODED_CARD'])test(`${method} destination and receiver fields stay visible on mobile`,async()=>{
+// Crypto is no longer a way of "Register a payment": it goes out through the wallet's Withdraw window (crypto-layout.mjs).
+for(const method of ['CARD','CODED_CARD'])test(`${method} destination and receiver fields stay visible on mobile`,async()=>{
  const page=await browser.newPage({viewport:{width:390,height:1000}});
  try{
-  await page.goto(base);await page.locator('#open').click();await page.getByLabel('Account',{exact:true}).selectOption({index:1});await page.getByLabel('Transfer by',{exact:true}).selectOption(method);
-  if(method==='CRYPTO')await page.getByLabel('Wallet holdings',{exact:true}).selectOption('crypto-fixture');
+  await page.goto(base);await page.locator('#open').click();await page.getByLabel('Account',{exact:true}).selectOption({index:1});
+  assert.equal(await page.getByLabel('Transfer by',{exact:true}).locator('option[value=CRYPTO]').count(),0);await page.getByLabel('Transfer by',{exact:true}).selectOption(method);
   await page.getByLabel('Amount',{exact:true}).fill('1');if(method==='CODED_CARD')await page.getByLabel('Card debit secured by code',{exact:true}).check();await page.getByRole('button',{name:'Next',exact:true}).click();
-  if(method==='CRYPTO')await page.getByLabel('Receiving user',{exact:true}).selectOption('2');else if(method==='CARD')await page.getByLabel('Receiver IBAN or account number',{exact:true}).fill('000011000102');
+  if(method==='CARD')await page.getByLabel('Receiver IBAN or account number',{exact:true}).fill('000011000102');
   await page.getByRole('button',{name:'Next',exact:true}).click();await page.getByLabel('Name',{exact:true}).waitFor({state:'visible'});
   assert.equal(await page.getByLabel('Street and building',{exact:true}).isVisible(),method==='CARD');assert.equal(await page.getByLabel('Receiver IBAN or account number',{exact:true}).isVisible(),false);
   await page.locator('.payment-slide[aria-hidden=false]').evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));const bounds=await page.getByLabel('Name',{exact:true}).boundingBox();assert(bounds.x>=0&&bounds.x+bounds.width<=390);

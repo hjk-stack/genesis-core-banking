@@ -27,6 +27,7 @@ import {scanFinalizedEthereumDeposits} from './src/crypto-deposit-monitor.mjs';
 import {CRYPTO_MESSAGES} from './src/crypto-workspace.mjs';
 import {createRollingConverterAdminClient,BANK_CONVERTER_PREFIX,legacyConversionAction} from './src/rolling-converter-admin-client.mjs';
 import {CustomerAccess} from './src/customer-access.mjs';
+import {CryptoWithdrawals} from './src/crypto-withdrawals.mjs';
 import {processAvis8583} from './src/pos-switch.mjs';
 import {StoreWallet} from './src/checkout-store-wallet.mjs';
 import {CryptoBasket,BASKET_MESSAGES} from './src/crypto-basket.mjs';
@@ -85,6 +86,16 @@ const messages={...BASKET_MESSAGES,...ROBOT_MESSAGES,...CRYPTO_MESSAGES,...INDEX
  CRYPTO_CHAIN_BALANCE:'The signing wallet has insufficient confirmed funds for this transfer.',
  CRYPTO_GAS_BALANCE:'The signing wallet needs enough ETH to cover the maximum network fee.',
  CRYPTO_CUSTODY_BALANCE:'The selected wallet has insufficient unreserved blockchain backing.',
+ // The Withdraw window (src/crypto-withdrawals.mjs) says each refusal in plain words; these four had none and showed as a failure.
+ CRYPTO_SIGNING_KEY:'The bank holds no key for this wallet’s address, so it cannot send from it.',
+ CRYPTO_NETWORK:'This blockchain cannot send from this wallet.',
+ CRYPTO_APPROVAL_REQUIRED:'This coin is not approved on this blockchain.',
+ CRYPTO_GAS:'The network fee could not be read. Please try again.',
+ CRYPTO_WITHDRAW_SIGN_IN:'Sign in to the bank through AVIS to withdraw.',
+ CRYPTO_WITHDRAW_CODE:'The code was not accepted. Send a new code if it has expired.',
+ CRYPTO_WITHDRAW_WAIT:'A code was just sent. Try again in a moment.',
+ CRYPTO_WITHDRAW_UNAVAILABLE:'The code could not be checked. Please try again.',
+ CRYPTO_WITHDRAW_ONLY:'Crypto is sent with the wallet’s Withdraw window.',
  CRYPTO_DEPOSIT_HASH:'Enter the Ethereum transaction hash, starting with 0x followed by 64 hexadecimal characters.',
  CRYPTO_DEPOSIT_ACCOUNT:'Select the matching Ethereum wallet for this incoming transfer.',
  CRYPTO_DEPOSIT_EVENT:'This transaction does not contain a confirmed incoming transfer of the selected currency to this wallet.',
@@ -199,6 +210,7 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
  const workstationFetcher=transferOptions.workstationFetcher||fetch;
  const workstationAuth=new WorkstationAdmissionAuthenticator(pool,{fetcher:workstationFetcher});
  const workstationAdmission=new WorkstationAdmission(pool,{fetcher:workstationFetcher});
+ const withdrawals=new CryptoWithdrawals(pool,{fetcher:workstationFetcher});
  const nostroStatements=new NostroStatements(pool),finAccess=new FinAccess(pool),finTerminal=new FinTerminal(pool,{pricing:transferOptions.finPricing}),finPeers=new FinPeers(pool,{...transferOptions.transport,terminal:finTerminal,access:finAccess});
  const finListener=new FinListener(pool,finPeers,transferOptions.finListener).watch();
  // The peer servers' logins registered in the FinTerminal, read from Azure Key Vault (src/peer-vault.mjs): their issuers then reach
@@ -638,9 +650,19 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
     await pool.query('UPDATE avis_core_v2.operator_sessions SET workspace_user_id=$2 WHERE token_hash=$1',[digest(token),workspace?.record_user_id??null]);
     return send(res,200,{...sessionData(),admin:!id,customerUserId:workspace?String(workspace.user_id):null});
    }
-   if(path==='/api/payments/crypto-receiver'){
-    const r=(await pool.query('SELECT full_name FROM avis_core_v2.sovereign_users WHERE user_id=$1',[body.receiverUserId])).rows[0];if(!r)fault('ABIQ_CUSTOMER_NOT_FOUND','receiverUserId');return send(res,200,{receiverName:r.full_name});
+   // The Withdraw window (src/crypto-withdrawals.mjs): sent only with a code AVIS checks for that withdrawal, asked with the
+   // status capability of this browser's AVIS sign-in. The bank owner: "the existing must be deleted" - crypto no longer goes out
+   // through "Register a payment" (its review, its transfer, its AVISPay-user receiver), only through this window.
+   if(path==='/api/crypto/withdraw/review'||path==='/api/crypto/withdraw/code'||path==='/api/crypto/withdraw/confirm'){
+    const capability=deviceAdmission?.grant?.statusCapability;
+    if(!session.is_admin||typeof capability!=='string')fault('CRYPTO_WITHDRAW_SIGN_IN',null,403);
+    if(path==='/api/crypto/withdraw/review')return send(res,200,await withdrawals.review(actor,body,req.headers['idempotency-key'],invoke));
+    if(path==='/api/crypto/withdraw/code')return send(res,200,await withdrawals.code(actor,body,capability));
+    return send(res,200,await withdrawals.confirm(actor,body,capability,req.headers['idempotency-key'],invoke));
    }
+   if(path==='/api/payments/review'&&body.method==='CRYPTO')fault('CRYPTO_WITHDRAW_ONLY','method',409);
+   if(path==='/api/payments/transfer'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(body.requestId||''))&&
+    (await pool.query("SELECT 1 FROM avis_core_v2.asset_transfer_requests WHERE request_id=$1 AND payment_method='CRYPTO'",[body.requestId])).rows.length)fault('CRYPTO_WITHDRAW_ONLY','requestId',409);
    if(path==='/api/payments/card-delivery')return send(res,200,await invoke('cardDelivery',body));
    if(path==='/api/payments/check-receiver')return send(res,200,await invoke('checkReceiver',body));
    if((path==='/api/abiq'||path==='/api/bankpayments/dispatch')&&!actor.admin)fault('FORBIDDEN',null,403);

@@ -522,8 +522,8 @@ $('#action-form').addEventListener('submit',async e=>{
  }else error.textContent=err.message;
  }finally{if(generation===formGeneration)button.disabled=false;}
 });
-const cryptoManager=createCryptoWorkspace({api,identity:()=>identity,purchase:(asset,network)=>openCryptoBasket(api,asset,network).catch(pageError),registerOffer:()=>openForm('cryptooffer'),sell:()=>openForm('sellcrypto'),send:holding=>paymentWizard.fromCrypto(holding.account_id,readPaymentRows),notice});
-const paymentWizard=createPaymentWizard({api,accounts:()=>cache.accounts||[],refresh:render,notice,data:view=>cache[view]||[],purchase:()=>openForm('buycrypto'),sell:()=>openForm('sellcrypto'),isAdmin:()=>identity.admin,userId:()=>identity.customerUserId,settle:async r=>{if(!await openForm('settletransfer'))return;$('#action-form').elements.requestId.value=r.request_id;$('#action-form').elements.requestId.readOnly=true;}});
+const cryptoManager=createCryptoWorkspace({api,identity:()=>identity,purchase:(asset,network)=>openCryptoBasket(api,asset,network).catch(pageError),registerOffer:()=>openForm('cryptooffer'),sell:()=>openForm('sellcrypto'),notice});
+const paymentWizard=createPaymentWizard({api,accounts:()=>cache.accounts||[],refresh:render,notice,data:view=>cache[view]||[],isAdmin:()=>identity.admin,userId:()=>identity.customerUserId,settle:async r=>{if(!await openForm('settletransfer'))return;$('#action-form').elements.requestId.value=r.request_id;$('#action-form').elements.requestId.readOnly=true;}});
 const cardManager=createCardManager({api,refresh:render,notice});
 const abiqGenerator=createAbiqGenerator({api});
 const accountStatements=createAccountStatements({api,assignNumber:abiqGenerator.assign,canAssign:()=>identity.admin||identity.canSwitchWorkspace});
