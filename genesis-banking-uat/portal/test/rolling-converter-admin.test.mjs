@@ -21,6 +21,9 @@ test('Treasury-linked portfolio holdings alone supply quantity, market value, id
  assert.deepEqual([assets[0].key,assets[0].amount,assets[0].quantity,assets[0].availableQuantity,assets[0].issuerName,assets[0].dateOfIssue,assets[0].source],[portfolioKey(bookingId),'392000000.00','500000','400000','GENESIS Collateral House Company','2026-06-03','Treasury / Portfolio Management']);
  assert.deepEqual([assets[1].amount,assets[1].issuerName,assets[1].isinOrWkn],['','','']);
  assert.equal(assets[0].amountOpen,false);
+ assert.equal(assets[0].totalValue,'490000000.00');
+ assert.equal(assets[0].unitValue,'980.00');
+ assert.equal(assets[1].totalValue,'');assert.equal(assets[1].unitValue,'');
  assert.equal(JSON.stringify(assets).includes(position.position_id),false);
  assert.deepEqual(rows,before);
  assert.notEqual(portfolioConverterAssets([{...position,version:8}],metadata,treasury)[0].revision,assets[0].revision);
@@ -85,4 +88,12 @@ test('Treasury and Portfolio Management are one private banking workspace; sourc
  assert.ok(receipt.includes('Treasury booking references'));
  assert.ok(receipt.includes(bookingId));
  assert.ok(receipt.endsWith('</details>'));
+});
+
+test('stock value per share and full holding value are separate from available collateral',()=>{
+ const share={...stock,market_price:'2.75',issuing_price:'1.00',cusip:'',available_quantity:'80000000'};
+ const result=portfolioConverterAssets([share],metadata,[{...treasury[1],source_reference:'recorded custody receipt'}])[0];
+ assert.equal(result.unitValue,'2.75');assert.equal(result.totalValue,'275000000.00');assert.equal(result.amount,'220000000.00');
+ assert.equal(result.issuingPrice,'1');assert.equal(result.sourceReference,'recorded custody receipt');
+ assert.equal(portfolioConverterAssets([{...share,available_quantity:'0'}],metadata,[treasury[1]])[0].totalValue,'275000000.00');
 });
