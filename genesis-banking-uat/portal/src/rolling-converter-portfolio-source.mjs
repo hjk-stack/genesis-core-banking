@@ -30,19 +30,21 @@ function matchMetadata(p,metadata,assetClass){
 }
 export function portfolioConverterAssets(rows,metadata=[],treasury=[]){
  if(!Array.isArray(rows)||!Array.isArray(metadata)||!Array.isArray(treasury))throw Error('Treasury source response');
- return treasury.filter(t=>t&&t.asset_class==='SECURITY'&&t.destination==='TREASURY_PORTFOLIO'&&uuid.test(t.booking_id)&&positive(t.quantity)).map(t=>{
+ return treasury.filter(t=>t&&!t.register_removed&&t.asset_class==='SECURITY'&&t.destination==='TREASURY_PORTFOLIO'&&uuid.test(t.booking_id)&&positive(t.quantity)).map(t=>{
   const p=rows.find(p=>p&&p.account_role==='INSTITUTION'&&uuid.test(p.position_id)&&p.position_id===t.position_id&&p.treasury_booking_id===t.booking_id&&String(p.user_id)===String(t.owner_user_id)&&p.security_id===t.security_id&&!['token','crypto'].includes(String(p.kind).toLowerCase()));
   // Show the real Treasury source even if it has not yet been linked to its
   // portfolio instrument. Never infer prices or availability from the opening.
-  const assetClass=classes[p?.kind]||'',m=p?matchMetadata(p,metadata,assetClass):null;
+  const manual=p?.register_terms||{};
+  const assetClass=manual.assetClass||classes[p?.kind]||'',m=p?matchMetadata(p,metadata,assetClass):null;
   const asset={key:portfolioKey(t.booking_id),name:text(p?.name||t.asset_name),symbol:text(p?.short_name||t.asset_code,80),assetClass,
-   issuerName:text(m?.issuerName),issuerId:text(m?.issuerId,40),isinOrWkn:text(p?.isin||t.isin,12),
+   issuerName:text(manual.issuerName??m?.issuerName),issuerId:text(manual.issuerId??m?.issuerId,40),isinOrWkn:text(p?(p.isin||manual.wkn):t.isin,12),
    currency:text(p?.currency_code,3),amount:p?amountOf(p):'',totalValue:p?amountOf(p,p.quantity):'',
    unitValue:p&&positive(p.market_price)&&p.quote_basis==='UNIT'?quantity(p.market_price):p?amountOf(p,'1'):'',
-   cusip:text(p?.cusip,9),issuingPrice:quantity(p?.issuing_price),sourceReference:text(t.source_reference),
-   dateOfIssue:text(m?.dateOfIssue,10),amountOpen:false,
+   cusip:text(p?.cusip,9),issuingPrice:quantity(p?.issuing_price),sourceReference:text(manual.sourceReference??t.source_reference),
+   dateOfIssue:text(manual.dateOfIssue??m?.dateOfIssue,10),amountOpen:false,
    quantity:quantity(p?.quantity??t.quantity),availableQuantity:quantity(p?.available_quantity),marketPrice:quantity(p?.market_price),
    denomination:quantity(p?.denomination),quoteBasis:text(p?.quote_basis,10),source:'Treasury / Portfolio Management',linked:Boolean(p)};
+  if(manual.haircut)asset.haircut=manual.haircut;
   const revision=hash(JSON.stringify([String(p?.version??''),asset]));
   return {...asset,revision};
  });
@@ -50,5 +52,6 @@ export function portfolioConverterAssets(rows,metadata=[],treasury=[]){
 export function portfolioSnapshot(asset){
  const fields=["key","assetClass","issuerName","issuerId","isinOrWkn","currency","amount","dateOfIssue","revision",
   "unitValue","totalValue","cusip","issuingPrice","sourceReference","quantity","availableQuantity","marketPrice","denomination","quoteBasis"];
+ if(asset.haircut)fields.push("haircut");
  return Object.fromEntries(fields.map(field=>[field,asset[field]]));
 }

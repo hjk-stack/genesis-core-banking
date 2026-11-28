@@ -1,0 +1,122 @@
+// Operator corrections use the original position and append to its movement history.
+import {randomUUID} from 'node:crypto';
+import {fault,text,decimal,money} from './core.mjs';
+import {securityMetadata,securityValue} from './securities-portfolio.mjs';
+
+const uuid=/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+const classes=['corporate-stock','bond','cds','cash','real-world-assets','real-estate','airplanes','ships','industry','commodity','future','jewelry','patents','technology','distressed-assets'];
+const number=(value,field)=>{
+ if(!/^\d{1,18}(?:\.\d{1,18})?$/.test(String(value)))fault('INVALID_AMOUNT',field);
+ return /^0+(?:\.0+)?$/.test(value)?0n:money(String(value));
+};
+const optional=(value,field,size)=>value?text(value,field,size):'';
+function terms(input){
+ const {assetClass='',haircut='',dateOfIssue='',wkn=''}=input;
+ if(assetClass&&!classes.includes(assetClass))fault('INVALID_FIELD','assetClass');
+ if(haircut!==''&&(!/^\d{1,2}(?:\.\d{1,2})?$/.test(haircut)||Number(haircut)>95))fault('INVALID_FIELD','haircut');
+ if(dateOfIssue&&(!/^\d{4}-\d\d-\d\d$/.test(dateOfIssue)||!Number.isFinite(Date.parse(dateOfIssue))||new Date(dateOfIssue).toISOString().slice(0,10)!==dateOfIssue))fault('INVALID_FIELD','dateOfIssue');
+ if(wkn&&!/^[A-Z0-9]{6}$/.test(wkn))fault('INVALID_FIELD','wkn');
+ return {assetClass,haircut,dateOfIssue,wkn,issuerName:optional(input.issuerName,'issuerName',200),issuerId:optional(input.issuerId,'issuerId',40),sourceReference:optional(input.sourceReference,'sourceReference',128)};
+}
+export async function ratifyPortfolioRegister(core,actor,input,key){
+ if(!actor?.admin||actor.customerUserId)fault('FORBIDDEN',null,403);
+ const {bookingId,positionId,securityId}=input;
+ for(const [field,value] of Object.entries({bookingId,positionId,securityId}))if(value&&!uuid.test(value))fault('INVALID_FIELD',field);
+ if(!['save','remove'].includes(input.action))fault('INVALID_FIELD','action');
+ const reference=input.reference?text(input.reference,'reference',128):'Register '+input.action+' '+(positionId||bookingId||key);
+ return core.operation(actor,'RATIFY_PORTFOLIO_REGISTER',input,key,async db=>{
+  const one=async(sql,args)=>(await db.query(sql,args)).rows[0];
+  const source=bookingId&&await one('SELECT * FROM avis_core_v2.treasury_opening_positions WHERE booking_id=$1 FOR UPDATE',[bookingId]);
+  if(bookingId&&(!source||source.asset_class!=='SECURITY'||source.destination!=='TREASURY_PORTFOLIO'||await one('SELECT 1 FROM avis_core_v2.treasury_register_retirements WHERE booking_id=$1',[bookingId])))fault('TREASURY_SECURITY_SOURCE','bookingId',409);
+  const originalOwner=String(input.userId||'');
+  const owner=String(input.assignedUserId||originalOwner);
+  if(!/^[1-9]\d{0,17}$/.test(owner)||source&&String(source.owner_user_id)!==originalOwner)fault('TREASURY_SECURITY_SOURCE','userId');
+  const holder=await one('SELECT account_role FROM avis_core_v2.sovereign_users WHERE user_id=$1 FOR SHARE',[owner]);
+  if(!holder)fault('INVALID_FIELD','userId');
+  if(!positionId&&holder.account_role!=='INSTITUTION')fault('TREASURY_SECURITY_SOURCE','userId');
+  const id=securityId||randomUUID();
+  await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['securities:'+id]);
+  let p=positionId&&await one('SELECT * FROM avis_core_v2.portfolio_positions WHERE position_id=$1 FOR UPDATE',[positionId]);
+  if(positionId&&(!p||p.register_removed||p.security_id!==id||String(p.user_id)!==originalOwner||Number(input.version)!==p.version||p.treasury_booking_id&&p.treasury_booking_id!==bookingId))fault('POSITION_CHANGED','quantity',409);
+  if(source){
+   const attached=await one('SELECT position_id FROM avis_core_v2.portfolio_positions WHERE treasury_booking_id=$1',[bookingId]);
+   if(attached&&attached.position_id!==positionId)fault('POSITION_CHANGED','securityId',409);
+  }
+  if(!p&&securityId){
+   const previous=await one('SELECT * FROM avis_core_v2.portfolio_positions WHERE user_id=$1 AND security_id=$2 FOR UPDATE',[owner,id]);
+   if(previous&&(!previous.register_removed||input.action!=='save'))fault('POSITION_CHANGED','securityId',409);
+   if(previous)p=previous;
+  }
+  const reserved=number(p?.reserved_quantity||'0','quantity');
+  const activeOrders=()=>one("SELECT 1 FROM avis_core_v2.securities_orders WHERE security_id=$1 AND user_id=$2 AND (status='OPEN' OR status='REVIEW' AND expires_at>now()) LIMIT 1",[id,originalOwner]);
+  const movement=async(pid,qty,prior)=>db.query('INSERT INTO avis_core_v2.portfolio_movements(position_id,quantity_delta,resulting_quantity,reference,actor_id) VALUES($1,$2,$3,$4,$5)',[pid,decimal(qty-prior),decimal(qty),reference,actor.id]);
+  if(input.action==='remove'){
+   if(source&&p&&p.treasury_booking_id!==bookingId)fault('POSITION_CHANGED','bookingId',409);
+   if(!source&&!p)fault('INVALID_FIELD','positionId');
+   if(reserved||p&&await activeOrders())fault('REGISTER_IN_USE','quantity',409);
+   if(p){
+    await db.query('UPDATE avis_core_v2.portfolio_positions SET register_removed=true,treasury_booking_id=NULL,quantity=0,version=version+1,updated_at=now() WHERE position_id=$1',[positionId]);
+    await movement(positionId,0n,number(p.quantity,'quantity'));
+   }
+   if(source)await db.query('INSERT INTO avis_core_v2.treasury_register_retirements(booking_id,actor_id) VALUES($1,$2)',[bookingId,actor.id]);
+   return {id:positionId||bookingId,removed:true};
+  }
+  const registered=securityId&&await one('SELECT * FROM avis_core_v2.portfolio_securities WHERE security_id=$1 FOR UPDATE',[id]);
+  if(securityId&&!registered)fault('SECURITY_NOT_FOUND','securityId');
+  const meta=securityMetadata({...input,quantityDecimals:registered?.quantity_decimals??input.quantityDecimals??0});
+  if(!['share','bond','note','cd','fund','other','token','crypto'].includes(input.kind)||registered&&(['token','crypto'].includes(registered.kind)!==['token','crypto'].includes(meta.kind)))fault('INVALID_FIELD','kind');
+  if(source?.asset_code==='AVISPAY-PLC-SHARES'&&meta.kind!=='share')fault('TREASURY_SECURITY_IDENTITY','kind');
+  const qty=number(input.quantity,'quantity'),issue=number(input.issuingPrice,'issuingPrice'),market=number(input.marketPrice,'marketPrice');
+  if(qty<reserved)fault('SECURITY_QUANTITY_RESERVED','quantity');
+  if(qty%10n**BigInt(18-meta.quantityDecimals))fault('SECURITY_QUANTITY_PRECISION','quantity');
+  if(input.portfolioIban){
+   const custody=await one('SELECT identifier FROM avis_core_v2.portfolio_abiq_accounts WHERE user_id=$1',[owner]);
+   if(custody?.identifier!==input.portfolioIban||['token','crypto'].includes(meta.kind))fault('INVALID_FIELD','abiq');
+  }
+  const extra=terms(input),total=securityValue(decimal(qty),meta.denomination,decimal(market),meta.quoteBasis,meta.currency);
+  if(input.portfolioValue!==undefined&&number(input.portfolioValue,'portfolioValue')!==number(total,'portfolioValue'))fault('INVALID_FIELD','portfolioValue');
+  if(p&&reserved&&await one("SELECT 1 FROM avis_core_v2.solana_rolling_issuances WHERE position_id=$1 AND status IN ('SIGNED','BOOKED')",[p.position_id])){
+   if(number(p.market_price,'marketPrice')!==market||Object.keys(extra).some(k=>String(p.register_terms?.[k]??'')!==extra[k]))fault('REGISTER_IN_USE','marketPrice',409);
+  }
+  const args=[id,meta.name,meta.shortName,meta.currency,meta.isin,meta.cusip,meta.denomination,meta.quoteBasis,meta.kind];
+  if(registered){
+   const changed=registered.name!==meta.name||registered.short_name!==meta.shortName||registered.currency_code!==meta.currency||registered.isin!==meta.isin||registered.cusip!==meta.cusip||number(registered.denomination,'denomination')!==number(meta.denomination,'denomination')||registered.quote_basis!==meta.quoteBasis||registered.kind!==meta.kind;
+   if(changed){
+    if(reserved||await one("SELECT 1 FROM avis_core_v2.portfolio_positions WHERE security_id=$1 AND position_id IS DISTINCT FROM $2 AND NOT register_removed UNION ALL SELECT 1 FROM avis_core_v2.securities_orders WHERE security_id=$1 AND (status='OPEN' OR status='REVIEW' AND expires_at>now()) LIMIT 1",[id,positionId||null]))fault('TREASURY_SECURITY_SHARED','name',409);
+    await db.query('UPDATE avis_core_v2.portfolio_securities SET name=$2,short_name=$3,currency_code=$4,isin=$5,cusip=$6,denomination=$7,quote_basis=$8,kind=$9,manually_ratified=true WHERE security_id=$1',args);
+   }
+  }else await db.query("INSERT INTO avis_core_v2.portfolio_securities(security_id,name,short_name,currency_code,isin,cusip,denomination,quote_basis,kind,quantity_decimals,created_by,source,manually_ratified) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'MANUAL',true)",[...args,meta.quantityDecimals,actor.id]);
+  let booking=bookingId||null;
+  if(owner!==originalOwner){
+   if(!p&&!source||reserved||await activeOrders())fault('REGISTER_IN_USE','userId',409);
+   // Keep the old position and source receipt for historical statements.
+   if(p){
+    await db.query('UPDATE avis_core_v2.portfolio_positions SET register_removed=true,treasury_booking_id=NULL,quantity=0,version=version+1,updated_at=now() WHERE position_id=$1',[p.position_id]);
+    await movement(p.position_id,0n,number(p.quantity,'quantity'));
+   }
+   if(source)await db.query('INSERT INTO avis_core_v2.treasury_register_retirements(booking_id,actor_id) VALUES($1,$2)',[bookingId,actor.id]);
+   p=await one('SELECT * FROM avis_core_v2.portfolio_positions WHERE user_id=$1 AND security_id=$2 FOR UPDATE',[owner,id]);
+   if(p&&!p.register_removed)fault('REGISTER_DESTINATION_EXISTS','userId',409);
+   booking=null;
+  }
+  if(!booking&&holder.account_role==='INSTITUTION'&&!['token','crypto'].includes(meta.kind)){
+   if(!extra.sourceReference||qty===0n)fault('INVALID_FIELD',!extra.sourceReference?'sourceReference':'quantity');
+   await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['treasury-source:'+extra.sourceReference]);
+   const known=await one("SELECT t.booking_id FROM avis_core_v2.treasury_opening_positions t WHERE owner_user_id=$1 AND asset_class='SECURITY' AND (source_reference=$2 OR isin=$3 OR asset_code=$4 OR (asset_code='AVISPAY-PLC-SHARES' AND $5='share' AND lower($6) IN ('avispay plc','avispay plc shares'))) AND NOT EXISTS (SELECT 1 FROM avis_core_v2.treasury_register_retirements r WHERE r.booking_id=t.booking_id) LIMIT 1",[owner,extra.sourceReference,meta.isin,id,meta.kind,meta.name]);
+   if(known)fault('TREASURY_SOURCE_ALREADY_BOOKED','bookingId',409);
+   const prior=await one("SELECT t.booking_id FROM avis_core_v2.treasury_register_retirements r JOIN avis_core_v2.treasury_opening_positions t USING(booking_id) WHERE owner_user_id=$1 AND source_reference=$2 AND asset_code=$3 FOR UPDATE OF r",[owner,extra.sourceReference,meta.isin||id]);
+   if(prior){
+    booking=prior.booking_id;
+    await db.query('DELETE FROM avis_core_v2.treasury_register_retirements WHERE booking_id=$1',[booking]);
+   }else{
+    booking=randomUUID();
+    await db.query("INSERT INTO avis_core_v2.treasury_opening_positions(booking_id,source_system,source_reference,owner_user_id,asset_class,asset_code,asset_name,isin,quantity,destination,booking_reference,booked_by) VALUES($1,$10,$2,$3,'SECURITY',$4,$5,$6,$7,'TREASURY_PORTFOLIO',$8,$9)",[booking,extra.sourceReference,owner,meta.isin||id,meta.name,meta.isin,decimal(qty),'TREASURY:'+booking,actor.id,'REGISTER:'+owner]);
+   }
+  }
+  const pid=p?.position_id||randomUUID(),values=[pid,id,owner,decimal(qty),decimal(issue),decimal(market),booking,JSON.stringify(extra)];
+  if(p)await db.query('UPDATE avis_core_v2.portfolio_positions SET register_removed=false,quantity=$4,issuing_price=$5,market_price=$6,treasury_booking_id=$7,register_terms=$8,version=version+1,updated_at=now() WHERE position_id=$1 AND security_id=$2 AND user_id=$3',values);
+  else await db.query('INSERT INTO avis_core_v2.portfolio_positions(position_id,security_id,user_id,quantity,issuing_price,market_price,treasury_booking_id,register_terms) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',values);
+  await movement(pid,qty,number(p?.quantity||'0','quantity'));
+  return {id:pid,positionId:pid,bookingId:booking,securityId:id,portfolioValue:total};
+ });
+}

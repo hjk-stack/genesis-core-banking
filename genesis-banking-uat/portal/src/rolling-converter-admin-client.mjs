@@ -39,9 +39,10 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
    try{
     const data=await booking({id,method,actor,body,key:idempotencyKey,
      readTerms:async()=>{
-      const [exported,registry,treasury]=await Promise.all([fromExchange('GET',recordPath+'/nautilus.json'),fromExchange('GET',CONVERTER_ADMIN_PREFIX+'/assets'),readTreasury(actor)]);
-      const record=exported.token;
-      return {record,metadata:registry.metadata,bookingId:treasury.find(t=>portfolioKey(t.booking_id)===record?.assetKey)?.booking_id};
+      const [exported,treasury]=await Promise.all([fromExchange('GET',recordPath+'/nautilus.json'),readTreasury(actor)]);
+      const record=exported.token,source=treasury.find(t=>!t.register_removed&&portfolioKey(t.booking_id)===record?.assetKey);
+      const metadata=source?.manually_ratified?[]:(await fromExchange('GET',CONVERTER_ADMIN_PREFIX+'/assets')).metadata;
+      return {record,metadata,bookingId:source?.booking_id};
      },
      publish:receipt=>fromExchange('POST',recordPath+'/receipt',receipt)});
     return {status:200,data};
@@ -56,13 +57,19 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
    const writing=method==='POST';
    if(writing&&(!body||Object.keys(body).some(k=>!['asset','revision'].includes(k))||!/^portfolio:[0-9a-f]{64}$/.test(body.asset||'')||!/^[0-9a-f]{64}$/.test(body.revision||'')))return invalid(400,'Select a current Treasury security.');
    try{
-    const [positions,treasury,registry]=await Promise.all([readPositions(actor),readTreasury(actor),upstreamRequest({method:'GET',upstream:CONVERTER_ADMIN_PREFIX+'/assets',actor,timeoutMs:writing?20000:2000})]);
-    const metadata=registry.status===200&&Array.isArray(registry.data?.metadata)?registry.data.metadata:null;
-    if(writing&&!metadata)return invalid(502,'The instrument metadata could not be read.');
+    const [positions,treasury]=await Promise.all([readPositions(actor),readTreasury(actor)]);
+    const selected=treasury.filter(t=>!t.register_removed&&t.asset_class==='SECURITY'&&(!writing||portfolioKey(t.booking_id)===body.asset));
+    const needsCatalogue=selected.some(t=>!t.manually_ratified);
+    let metadata=[];
+    if(needsCatalogue){
+     const registry=await upstreamRequest({method:'GET',upstream:CONVERTER_ADMIN_PREFIX+'/assets',actor,timeoutMs:writing?20000:2000});
+     metadata=registry.status===200&&Array.isArray(registry.data?.metadata)?registry.data.metadata:null;
+    }
     const assets=portfolioConverterAssets(positions,metadata??[],treasury);
     if(!writing)return {status:200,data:{assets}};
     const asset=assets.find(a=>a.key===body.asset);
     if(!asset)return invalid(404,'Select a registered Treasury security.');
+    if(!metadata)return invalid(502,'The instrument metadata could not be read.');
     if(!asset.linked)return invalid(422,'Complete the selected Treasury holding details.');
     if(asset.revision!==body.revision){
      // A selector read can precede catalogue recovery. Only the same current

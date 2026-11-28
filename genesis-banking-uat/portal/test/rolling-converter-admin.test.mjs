@@ -155,3 +155,15 @@ test('catalogue recovery enriches an unchanged selection while stale valuations 
  assert.equal((await prepare(bankOnly)).status,409);
  assert.equal(writes.length,1);
 });
+
+test('ratified position terms feed the signed converter without an Exchange catalogue read',async()=>{
+ let snapshot;
+ const row={...position,register_terms:{issuerName:'Ratified issuer',issuerId:'ABCD',dateOfIssue:'2026-05-01',haircut:'4.25'}};
+ const req=createRollingConverterAdminClient({env,readPositions:async()=>[row],readTreasury:async()=>[{...treasury[0],manually_ratified:true}],fetcher:async(url,options)=>{
+  assert.equal(options.method,'POST');snapshot=JSON.parse(options.body).portfolio;return Response.json({status:'PREPARED'},{status:201});
+ }});
+ const base={actor,privateDesk:true},list=await req({...base,method:'GET',path:BANK_CONVERTER_PREFIX+'/assets'});
+ const [asset]=list.data.assets;
+ const response=await req({...base,method:'POST',path:BANK_CONVERTER_PREFIX+'/records',body:{asset:asset.key,revision:asset.revision},idempotencyKey:randomUUID()});
+ assert.equal(response.status,201);assert.deepEqual([snapshot.issuerName,snapshot.dateOfIssue,snapshot.haircut,snapshot.amount],['Ratified issuer','2026-05-01','4.25','392000000.00']);
+});

@@ -11,20 +11,20 @@ export function securitiesTable(rows,admin){
  return `<section class="panel"><div class="panel-header"><h2>Securities portfolio</h2><span>${rows.length} holdings</span></div><div class="table-wrap"><table><thead><tr>${admin?'<th>Portfolio holder</th>':''}${columns.map(([,t])=>`<th>${t}</th>`).join('')}<th>Actions</th></tr></thead><tbody>${rows.map(r=>`<tr>${admin?`<td>${esc(r.full_name)}</td>`:''}${columns.map(([k])=>`<td>${esc(['denomination','quantity','issuing_price','market_price','portfolio_value'].includes(k)?fmt(r[k]):r[k]||'—')}${['issuing_price','market_price'].includes(k)&&r.quote_basis==='PERCENT'?'%':''}${k==='quantity'&&Number(r.reserved_quantity)>0?`<small class="portfolio-reserved">${esc(fmt(r.reserved_quantity))} reserved</small>`:''}</td>`).join('')}<td class="securities-actions-cell"><div class="actions securities-row-actions" role="group" aria-label="Portfolio trading actions"><button data-security-buy="${esc(r.security_id)}">Buy</button><button data-security-sell="${esc(r.security_id)}" data-holder="${esc(r.user_id)}">Sell</button>${admin?`<button data-position="${esc(r.position_id)}">Edit</button>`:''}</div></td></tr>`).join('')}</tbody></table></div>${!rows.length?'<p class="panel-empty">No securities recorded yet.</p>':''}</section>`;
 }
 export function treasuryRegisterTable(rows){
- return '<details class="panel" data-treasury-register><summary class="panel-header">Treasury booking references · '+rows.length+' records</summary><div class="table-wrap"><table><thead><tr>'+['Registered asset','Portfolio ABIQ IBAN','Asset identifier','ISIN','Asset class','Units','Treasury account','Source reference','Booked at','Details'].map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+[r.asset_name,r.portfolio_abiq_iban,r.asset_code,r.isin,r.asset_class,fmt(r.quantity),r.destination,r.source_reference,r.booked_at?new Date(r.booked_at).toLocaleString():''].map(v=>'<td>'+esc(v||'—')+'</td>').join('')+'<td>'+(r.asset_class==='SECURITY'&&r.destination==='TREASURY_PORTFOLIO'?'<button type="button" data-register-treasury="'+esc(r.booking_id)+'">'+(r.position_id?'Open holding':'Register source holding')+'</button>':'—')+'</td></tr>').join('')+'</tbody></table></div><p class="form-error" role="alert" data-stock-register-error></p></details>';
+ return '<details class="panel" data-treasury-register><summary class="panel-header">Treasury booking references · '+rows.length+' records</summary><div class="table-wrap"><table><thead><tr>'+['Registered asset','Portfolio ABIQ IBAN','Asset identifier','ISIN','Asset class','Units','Treasury account','Source reference','Booked at','Details'].map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+[r.asset_name,r.portfolio_abiq_iban,r.asset_code,r.isin,r.asset_class,fmt(r.quantity),r.destination,r.source_reference,r.booked_at?new Date(r.booked_at).toLocaleString():''].map(v=>'<td>'+esc(v||'—')+'</td>').join('')+'<td>'+(!r.register_removed&&r.asset_class==='SECURITY'&&r.destination==='TREASURY_PORTFOLIO'?'<button type="button" data-register-treasury="'+esc(r.booking_id)+'">'+(r.position_id?'Open holding':'Register source holding')+'</button>':'—')+'</td></tr>').join('')+'</tbody></table></div><p class="form-error" role="alert" data-stock-register-error></p></details>';
 }
 export function stockRegisterTable(sources,positions){
- const stocks=(sources||[]).filter(source=>source.asset_class==='SECURITY'&&source.asset_code==='AVISPAY-PLC-SHARES');
+ const stocks=(sources||[]).filter(source=>!source.register_removed&&source.asset_class==='SECURITY'&&source.asset_code==='AVISPAY-PLC-SHARES');
  if(!stocks.length)return '';
  return `<section class="panel" data-stock-register><div class="panel-header"><h2>AVISPay PLC stock register</h2></div><div class="table-wrap"><table><thead><tr><th>Security</th><th>Units</th><th>Unit price</th><th>Currency</th><th>Portfolio value</th><th>Source reference</th><th>Portfolio ABIQ IBAN</th><th>Details</th></tr></thead><tbody>${stocks.map(source=>{
   const position=(positions||[]).find(row=>row.position_id===source.position_id&&String(row.user_id)===String(source.owner_user_id));
-  return `<tr><td>${esc(position?.name||source.asset_name)}</td><td>${esc(fmt(position?.quantity??source.quantity))}</td><td>${position?esc(fmt(position.market_price)):'—'}</td><td>${esc(position?.currency_code||'—')}</td><td>${position?esc(fmt(position.portfolio_value)):'—'}</td><td>${esc(source.source_reference)}</td><td>${esc(source.portfolio_abiq_iban||position?.portfolio_abiq_iban||'—')}</td><td><button type="button" ${position?'data-position="'+esc(position.position_id)+'"':'data-register-treasury="'+esc(source.booking_id)+'"'}>${position?'Edit stock details':'Register stock details'}</button></td></tr>`;
+  return `<tr><td>${esc(position?.name||source.asset_name)}</td><td>${esc(fmt(position?.quantity??source.quantity))}</td><td>${position?esc(fmt(position.market_price)):'—'}</td><td>${esc(position?.currency_code||'—')}</td><td>${position?esc(fmt(position.portfolio_value)):'—'}</td><td>${esc(position?.register_terms?.sourceReference??source.source_reference)}</td><td>${esc(source.portfolio_abiq_iban||position?.portfolio_abiq_iban||'—')}</td><td><button type="button" ${position?'data-position="'+esc(position.position_id)+'"':'data-register-treasury="'+esc(source.booking_id)+'"'}>${position?'Edit stock details':'Register stock details'}</button></td></tr>`;
  }).join('')}</tbody></table></div><p class="form-error" role="alert" data-stock-register-error></p></section>`;
 }
 export function securityOrdersTable(rows){return `<section class="panel"><div class="panel-header"><h2>Exchange orders</h2><span>${rows.length} orders</span></div><div class="table-wrap"><table><thead><tr><th>Security</th><th>Side</th><th>Quantity</th><th>Price</th><th>Total</th><th>Payment</th><th>Reference</th><th>Status</th><th>Details</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.short_name)}</td><td>${esc(r.side)}</td><td>${esc(fmt(r.quantity))}</td><td>${esc(fmt(r.price))}</td><td>${esc(fmt(r.total))} ${esc(r.currency_code)}</td><td>${esc(r.payment_method)}</td><td>${esc(r.reference)}</td><td>${esc(r.status==='OPEN'?'Open':r.status==='FILLED'?'Executed':'Cancelled')}</td><td><button data-security-order="${esc(r.order_id)}">View order</button></td></tr>`).join('')}</tbody></table></div></section>`;}
 export function securityBookTable(rows){return `<details class="panel"><summary class="panel-header">AVISPay Exchange · Open buy and sell offers</summary><div class="table-wrap"><table><thead><tr><th>Security</th><th>Side</th><th>Quantity per order</th><th>Price</th><th>Currency</th><th>Orders</th><th>Trade</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.short_name)}</td><td>${r.side==='BUY'?'Buying':'Selling'}</td><td>${esc(fmt(r.quantity))}</td><td>${esc(fmt(r.price))}${r.quote_basis==='PERCENT'?'%':''}</td><td>${esc(r.currency_code)}</td><td>${esc(r.orders)}</td><td><button data-book-security="${esc(r.security_id)}" data-side="${r.side==='BUY'?'SELL':'BUY'}" data-quantity="${esc(r.quantity)}" data-price="${esc(r.price)}">${r.side==='BUY'?'Sell':'Buy'}</button></td></tr>`).join('')}</tbody></table></div></details>`;}
 
-export function createPortfolio({api,getRows,data,refresh,notice,actionError=err=>notice(err.message),isAdmin}){
+export function createPortfolio({api,getRows,data,refresh,notice,actionError=err=>notice(err.message),unifiedRegister=()=>false,isAdmin}){
  const dialog=document.createElement('dialog');dialog.className='payment-dialog portfolio-dialog';dialog.id='portfolio-dialog';dialog.setAttribute('aria-labelledby','portfolio-title');document.body.append(dialog);
  let epoch=0,step=0,busy=false,review=null,requestKey='',submitKey='',side='BUY',holder=null,mode='',draft={};
  const q=s=>dialog.querySelector(s),form=()=>q('form'),els=()=>form()?.elements,values=()=>Object.fromEntries(new FormData(form()));
@@ -152,16 +152,26 @@ export function createPortfolio({api,getRows,data,refresh,notice,actionError=err
   }
   bindAction('[data-security-buy]',d=>openTrade('BUY',d.securityBuy));
   bindAction('[data-security-sell]',d=>openTrade('SELL',d.securitySell,d.holder));
-  bindAction('[data-position]',d=>openRecord(d.position));
+  bindAction('[data-position]',d=>unifiedRegister()?registerCard({positionId:d.position}):openRecord(d.position));
   bindAction('[data-security-order]',d=>viewOrder(d.securityOrder));
   bindAction('[data-book-security]',d=>openTrade(d.side,d.bookSecurity,null,{quantity:d.quantity,price:d.price}));
  }
- async function open(action){if(action==='treasurybook')return openTreasuryBooking();if(action==='syncsecurities'){const serial=epoch;await api('portfolio/catalogue/sync',{});if(serial!==epoch)return;notice('Green Bond catalogue refreshed.');await refresh();return;}if(action==='recordsecurity')return openRecord();return openTrade(action==='sellsecurity'?'SELL':'BUY');}
+ async function open(action){if(action==='treasurybook')return unifiedRegister()?registerCard({}):openTreasuryBooking();if(action==='syncsecurities'){const serial=epoch;await api('portfolio/catalogue/sync',{});if(serial!==epoch)return;notice('Green Bond catalogue refreshed.');await refresh();return;}if(action==='recordsecurity')return openRecord();return openTrade(action==='sellsecurity'?'SELL':'BUY');}
  async function fromExchange(intent){
   const serial=++epoch,r=await api('portfolio/exchange-security',{symbol:intent.symbol});if(serial!==epoch)return;
   await openTrade(intent.side,r.id,null,{...(intent.quantity?{quantity:intent.quantity}:{}),...(intent.price?{price:intent.price}:{}),reference:(intent.side==='BUY'?'Buy ':'Sell ')+intent.symbol});
  }
+ async function registerCard(ids){
+  const serial=++epoch;
+  const {openPortfolioRegister}=await import('./portfolio-register.mjs');
+  if(serial!==epoch||!unifiedRegister())return;
+  return openPortfolioRegister({api,...ids,isCurrent:()=>serial===epoch&&unifiedRegister(),
+   modal:(title,body)=>{shell(title,body);return dialog;},
+   onSaved:async action=>{if(serial===epoch){close();notice(action==='remove'?'Register entry deleted.':'Holding saved.');await refresh();}}
+  });
+ }
  async function fromTreasury(bookingId){
+  if(unifiedRegister())return registerCard({bookingId});
   if(!isAdmin())return;
   const serial=++epoch;
   const {openTreasurySource}=await import('./treasury-source.mjs');

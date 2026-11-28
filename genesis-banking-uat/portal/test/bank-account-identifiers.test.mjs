@@ -94,7 +94,8 @@ before(async()=>{
 after(async()=>{if(db)await db.close();else await pool.end();});
 
 test('populated upgrade adds identifiers without creating accounts or changing financial and securities history',async()=>{
- const expected={...snapshot,sovereign_users:snapshot.sovereign_users.map(user=>({...user,merged_into_user_id:null}))};
+ const expected={...snapshot,portfolio_positions:snapshot.portfolio_positions.map(row=>({...row,register_terms:{},register_removed:false})),
+  portfolio_securities:snapshot.portfolio_securities.map(row=>({...row,manually_ratified:false})),sovereign_users:snapshot.sovereign_users.map(user=>({...user,merged_into_user_id:null}))};
  assert.deepEqual(await financialSnapshot(),expected);
  const eligible=await rows(`SELECT a.account_id,a.currency_code,a.wallet_scope,r.action FROM avis_core_v2.ledger_accounts a LEFT JOIN avis_core_v2.legacy_account_cleanup r USING(account_id)
   JOIN avis_core_v2.abiq_currencies c USING(currency_code) WHERE a.network IS NULL ORDER BY a.account_id`);
