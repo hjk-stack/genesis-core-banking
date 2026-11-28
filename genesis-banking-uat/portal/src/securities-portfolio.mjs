@@ -1,4 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
+import {ratifyPortfolioRegister} from './portfolio-register.mjs';
 import {AccountManagement} from './account-management.mjs';
 import {fault,text,money,decimal} from './core.mjs';
 import {ABIQ_PARTITIONS} from './avispay-core-accounts.mjs';
@@ -76,7 +77,7 @@ export async function greenBondCatalogue(fetcher=fetch){
 
 const securitySelect=`SELECT security_id,name,short_name,currency_code,isin,cusip,denomination::text,quote_basis,quantity_decimals,kind,source,exchange_symbol,reference_price::text,source_updated_at FROM avis_core_v2.portfolio_securities`;
 const positionSelect=`SELECT p.position_id,p.user_id,u.full_name,u.account_role,s.security_id,s.name,s.short_name,s.currency_code,s.isin,s.cusip,s.denomination::text,s.quote_basis,s.kind,s.source,s.exchange_symbol,
- p.quantity::text,p.reserved_quantity::text,(p.quantity-p.reserved_quantity)::text AS available_quantity,p.issuing_price::text,p.market_price::text,p.version,p.updated_at,
+ p.quantity::text,p.reserved_quantity::text,(p.quantity-p.reserved_quantity)::text AS available_quantity,p.issuing_price::text,p.market_price::text,p.version,p.updated_at,p.register_terms,
  pa.identifier AS portfolio_abiq_iban,p.treasury_booking_id,t.source_reference AS treasury_source_reference
  FROM avis_core_v2.portfolio_positions p JOIN avis_core_v2.portfolio_securities s USING(security_id) JOIN avis_core_v2.sovereign_users u USING(user_id)
  LEFT JOIN avis_core_v2.portfolio_abiq_accounts pa ON pa.user_id=p.user_id AND s.kind NOT IN ('token','crypto')
@@ -89,6 +90,7 @@ export class SecuritiesPortfolio extends AccountManagement {
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",['catalogue:'+s.symbol]);
     const old=(await db.query('SELECT * FROM avis_core_v2.portfolio_securities WHERE upper(exchange_symbol)=$1 OR (isin IS NOT NULL AND isin=$2) FOR UPDATE',[s.symbol,s.isin])).rows[0];
     if(old){
+     if(old.manually_ratified)return this.security(db,old.security_id);
      if(old.currency_code!==s.currency||money(old.denomination)!==money(s.denomination)||old.quote_basis!==s.quoteBasis||old.quantity_decimals!==s.quantityDecimals||(old.isin&&s.isin&&old.isin!==s.isin))fault('SECURITY_TERMS_CHANGED','securityId',409);
      await db.query(`UPDATE avis_core_v2.portfolio_securities SET name=$2,short_name=$3,cusip=COALESCE($4,cusip),exchange_symbol=$5,source='GREEN_BOND',reference_price=$6,source_updated_at=now() WHERE security_id=$1`,[old.security_id,s.name,s.shortName,s.cusip,s.symbol,s.referencePrice]);
     }else await db.query(`INSERT INTO avis_core_v2.portfolio_securities(name,short_name,currency_code,isin,cusip,denomination,quote_basis,kind,source,exchange_symbol,reference_price,source_updated_at,created_by,quantity_decimals) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'GREEN_BOND',$9,$10,now(),$11,$12)`,[s.name,s.shortName,s.currency,s.isin,s.cusip,s.denomination,s.quoteBasis,s.kind,s.symbol,s.referencePrice,actorId,s.quantityDecimals]);
@@ -137,6 +139,7 @@ export class SecuritiesPortfolio extends AccountManagement {
    const id=randomUUID();await db.query(`INSERT INTO avis_core_v2.portfolio_securities(security_id,name,short_name,currency_code,isin,cusip,denomination,quote_basis,kind,source,created_by,quantity_decimals) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'MANUAL',$10,$11)`,[id,s.name,s.shortName,s.currency,s.isin,s.cusip,s.denomination,s.quoteBasis,s.kind,actor.id,s.quantityDecimals]);return {id};
   });
  }
+ async ratifyPortfolioRegister(actor,input,key){return ratifyPortfolioRegister(this,actor,input,key);}
  async security(db,id){const s=(await db.query(securitySelect+' WHERE security_id=$1',[id])).rows[0];if(!s)fault('SECURITY_NOT_FOUND','securityId',404);return s;}
  // Register an already held security in the existing immutable Treasury register.
  // A catalogue instrument is not a holding. Quantity and source evidence are
@@ -188,7 +191,7 @@ export class SecuritiesPortfolio extends AccountManagement {
   return this.operation(actor,'REGISTER_TREASURY_SECURITY_SOURCE',input,key,async db=>{
    const source=(await db.query(`SELECT t.*,u.account_role FROM avis_core_v2.treasury_opening_positions t
     JOIN avis_core_v2.sovereign_users u ON u.user_id=t.owner_user_id
-    WHERE t.booking_id=$1 FOR UPDATE OF t`,[input.bookingId])).rows[0];
+    WHERE t.booking_id=$1 AND NOT EXISTS (SELECT 1 FROM avis_core_v2.treasury_register_retirements r WHERE r.booking_id=t.booking_id) FOR UPDATE OF t`,[input.bookingId])).rows[0];
    if(!source||source.asset_class!=='SECURITY'||source.destination!=='TREASURY_PORTFOLIO'||source.account_role!=='INSTITUTION')fault('TREASURY_SECURITY_SOURCE','bookingId');
    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['securities:'+input.securityId]);
    const security=await this.security(db,input.securityId);
@@ -237,7 +240,7 @@ export class SecuritiesPortfolio extends AccountManagement {
   return this.operation(actor,'EDIT_TREASURY_SECURITY_POSITION',input,key,async db=>{
    const source=(await db.query(`SELECT t.*,u.account_role FROM avis_core_v2.treasury_opening_positions t
     JOIN avis_core_v2.sovereign_users u ON u.user_id=t.owner_user_id
-    WHERE t.booking_id=$1 FOR UPDATE OF t`,[input.bookingId])).rows[0];
+    WHERE t.booking_id=$1 AND NOT EXISTS (SELECT 1 FROM avis_core_v2.treasury_register_retirements r WHERE r.booking_id=t.booking_id) FOR UPDATE OF t`,[input.bookingId])).rows[0];
    if(!source||source.asset_class!=='SECURITY'||source.destination!=='TREASURY_PORTFOLIO'||source.account_role!=='INSTITUTION')
     fault('TREASURY_SECURITY_SOURCE','bookingId');
    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['securities:'+input.securityId]);
@@ -285,7 +288,7 @@ export class SecuritiesPortfolio extends AccountManagement {
    if(old&&units(qty)<units(old.reserved_quantity))fault('SECURITY_QUANTITY_RESERVED','quantity');
    const id=old?.position_id||randomUUID();
    await db.query(`INSERT INTO avis_core_v2.portfolio_positions(position_id,user_id,security_id,quantity,issuing_price,market_price) VALUES($1,$2,$3,$4,$5,$6)
-    ON CONFLICT(user_id,security_id) DO UPDATE SET quantity=$4,issuing_price=$5,market_price=$6,version=portfolio_positions.version+1,updated_at=now()`,[id,input.userId,input.securityId,qty,issue,market]);
+    ON CONFLICT(user_id,security_id) DO UPDATE SET register_removed=false,quantity=$4,issuing_price=$5,market_price=$6,version=portfolio_positions.version+1,updated_at=now()`,[id,input.userId,input.securityId,qty,issue,market]);
    await db.query(`INSERT INTO avis_core_v2.portfolio_movements(position_id,quantity_delta,resulting_quantity,reference,actor_id) VALUES($1,$2,$3,$4,$5)`,[id,decimal(units(qty)-units(old?.quantity||'0')),qty,reference,actor.id]);
    return {id,quantity:qty};
   });
@@ -364,7 +367,7 @@ export class SecuritiesPortfolio extends AccountManagement {
   const journalId=await this.post(db,actor,k+':execution','SECURITIES_EXCHANGE_TRADE',reference,lines);
   const sold=(await db.query(`UPDATE avis_core_v2.portfolio_positions SET quantity=quantity-$3,reserved_quantity=reserved_quantity-$3,market_price=$4,version=version+1,updated_at=now() WHERE user_id=$1 AND security_id=$2 AND reserved_quantity>=$3 RETURNING position_id,quantity`,[sell.user_id,sell.security_id,sell.quantity,sell.price])).rows[0];
   if(!sold)fault('INSUFFICIENT_SECURITIES','quantity');
-  const bought=(await db.query(`INSERT INTO avis_core_v2.portfolio_positions(user_id,security_id,quantity,issuing_price,market_price) VALUES($1,$2,$3,$4,$4) ON CONFLICT(user_id,security_id) DO UPDATE SET quantity=portfolio_positions.quantity+$3,market_price=$4,version=portfolio_positions.version+1,updated_at=now() RETURNING position_id,quantity`,[buy.user_id,buy.security_id,buy.quantity,buy.price])).rows[0];
+  const bought=(await db.query(`INSERT INTO avis_core_v2.portfolio_positions(user_id,security_id,quantity,issuing_price,market_price) VALUES($1,$2,$3,$4,$4) ON CONFLICT(user_id,security_id) DO UPDATE SET register_removed=false,quantity=portfolio_positions.quantity+$3,market_price=$4,version=portfolio_positions.version+1,updated_at=now() RETURNING position_id,quantity`,[buy.user_id,buy.security_id,buy.quantity,buy.price])).rows[0];
   for(const [p,o,delta] of [[sold,sell,decimal(-money(sell.quantity))],[bought,buy,buy.quantity]])await db.query('INSERT INTO avis_core_v2.portfolio_movements(position_id,order_id,quantity_delta,resulting_quantity,reference,actor_id) VALUES($1,$2,$3,$4,$5,$6)',[p.position_id,o.order_id,delta,p.quantity,reference,actor.id]);
   await db.query("UPDATE avis_core_v2.securities_orders SET status='FILLED',executed_at=now(),journal_id=$3,execution_reference=$4,matched_order_id=CASE WHEN order_id=$1 THEN $2::uuid ELSE $1::uuid END WHERE order_id IN ($1,$2)",[buy.order_id,sell.order_id,journalId,reference]);
   return {status:'FILLED',journalId,executionReference:reference};
@@ -409,7 +412,7 @@ export class SecuritiesPortfolio extends AccountManagement {
   if(['securities','securitypositions','securityorders','exchangebook'].includes(view)){
    if(!actor?.admin)fault('FORBIDDEN',null,403);
    if(view==='securities')return (await this.pool.query(securitySelect+' ORDER BY name,security_id')).rows;
-   if(view==='securitypositions')return (await this.pool.query(positionSelect+' WHERE ($1::bigint IS NULL OR p.user_id=$1) ORDER BY p.user_id,s.name',[actor.customerUserId||null])).rows.map(p=>({...p,portfolio_value:securityValue(p.quantity,p.denomination,p.market_price,p.quote_basis,p.currency_code)}));
+   if(view==='securitypositions')return (await this.pool.query(positionSelect+' WHERE NOT p.register_removed AND ($1::bigint IS NULL OR p.user_id=$1) ORDER BY p.user_id,s.name',[actor.customerUserId||null])).rows.map(p=>({...p,portfolio_value:securityValue(p.quantity,p.denomination,p.market_price,p.quote_basis,p.currency_code)}));
    if(view==='exchangebook')return (await this.pool.query(`SELECT s.security_id,s.short_name,s.currency_code,s.denomination::text,s.quote_basis,o.side,o.price::text,o.quantity::text,count(*)::int AS orders FROM avis_core_v2.securities_orders o JOIN avis_core_v2.portfolio_securities s USING(security_id) WHERE o.status='OPEN' GROUP BY s.security_id,o.side,o.price,o.quantity ORDER BY s.short_name,o.side,o.price`)).rows;
    return (await this.pool.query(`SELECT o.order_id,o.user_id,u.full_name,s.short_name,s.currency_code,o.side,o.status,o.quantity::text,o.price::text,o.total::text,o.instruction->>'paymentMethod' AS payment_method,o.instruction->>'reference' AS reference,o.submitted_at,o.created_at,o.execution_reference FROM avis_core_v2.securities_orders o JOIN avis_core_v2.portfolio_securities s USING(security_id) JOIN avis_core_v2.sovereign_users u USING(user_id) WHERE o.status<>'REVIEW' AND ($1::bigint IS NULL OR o.user_id=$1) ORDER BY o.created_at DESC LIMIT 300`,[actor.customerUserId||null])).rows;
   }

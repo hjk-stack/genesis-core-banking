@@ -528,5 +528,5 @@ const cardManager=createCardManager({api,refresh:render,notice});
 const abiqGenerator=createAbiqGenerator({api});
 const accountStatements=createAccountStatements({api,assignNumber:abiqGenerator.assign,canAssign:()=>identity.admin||identity.canSwitchWorkspace});
 const nostroStatements=createNostroStatements({api});
-const portfolioManager=createPortfolio({api,getRows,data:view=>cache[view]||[],refresh:render,notice,actionError:pageError,isAdmin:()=>identity.admin});
+const portfolioManager=createPortfolio({api,getRows,unifiedRegister:unifiedTreasuryPage,data:view=>cache[view]||[],refresh:render,notice,actionError:pageError,isAdmin:()=>identity.admin});
 api('session').then(signedIn).catch(()=>signedOut());

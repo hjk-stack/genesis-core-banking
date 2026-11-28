@@ -1,0 +1,130 @@
+import {portfolioValue} from './portfolio.mjs';
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const option=(v,t)=>`<option value="${esc(v)}">${esc(t)}</option>`;
+const field=(n,t,attrs='')=>`<label>${t}<input name="${n}" aria-label="${t}" ${attrs}></label>`;
+const select=(n,t,options)=>`<label>${t}<select name="${n}" aria-label="${t}">${options}</select></label>`;
+const numberField=(n,t)=>field(n,t,'required inputmode="decimal"');
+const choices=entries=>entries.map(([v,t])=>option(v,t)).join('');
+const trim=v=>String(v??'').replace(/(\.\d*?[1-9])0+$|\.0+$/,'$1');
+const scale=10n**18n;
+const fixed=v=>{if(!/^\d{1,18}(?:\.\d{1,18})?$/.test(v))throw Error();const [w,d='']=v.split('.');return BigInt(w)*scale+BigInt(d.padEnd(18,'0'));};
+const display=n=>trim(String(n/scale)+'.'+String(n%scale).padStart(18,'0'));
+const classes=[['corporate-stock','Corporate stock'],['bond','Bond'],['cds','Certificate of deposit'],['cash','Cash'],['real-world-assets','Real-world assets'],['real-estate','Real estate'],['airplanes','Airplanes'],['ships','Ships'],['industry','Industry'],['commodity','Commodity'],['future','Future'],['jewelry','Jewelry'],['patents','Patents'],['technology','Technology'],['distressed-assets','Distressed assets']];
+const kinds=[['share','Share'],['bond','Bond'],['note','Note'],['cd','Certificate of deposit'],['fund','Fund'],['other','Other'],['token','Token']];
+const defaultClass={share:'corporate-stock',bond:'bond',note:'bond',cd:'cds'};
+export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positionId='',bookingId=''}){
+ const reads=await Promise.all(['treasurypositions','securitypositions','securities','customers'].map(v=>api('views/'+v)));
+ if(!isCurrent())return;
+ const [receipts,positions,securities,customers]=reads.map(v=>v.rows);
+ const {assets=[]}=await api('crypto/rolling-converter/assets').catch(()=>({}));
+ if(!isCurrent())return;
+ const identityByBooking=new Map(await Promise.all(receipts.filter(t=>t.asset_class==='SECURITY').map(async t=>{
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('AVISPay Treasury booking v1:'+t.booking_id.toLowerCase()));
+  const key='portfolio:'+Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+  return [t.booking_id,assets.find(a=>a.key===key)];
+ })));
+ if(!isCurrent())return;
+ const sources=receipts.filter(t=>t.asset_class==='SECURITY'&&t.destination==='TREASURY_PORTFOLIO'&&!t.register_removed);
+ const original=positions.find(p=>p.position_id===positionId);
+ if(positionId&&!original||bookingId&&!sources.some(t=>t.booking_id===bookingId))throw Error('Refresh the register and select the holding again.');
+ const initialBooking=bookingId||original?.treasury_booking_id||'';
+ const dialog=modal(positionId||bookingId?'Edit registered holding':'Book security holding',`<form class="portfolio-register"><div class="portfolio-fields"><fieldset class="portfolio-register-inputs">
+ ${select('bookingId','Treasury booking',option('','New or unlinked holding')+sources.map(t=>option(t.booking_id,t.asset_name+' · '+t.source_reference)).join(''))}
+ ${select('userId','Portfolio holder','')}${select('abiq','Portfolio ABIQ IBAN','')}
+ ${select('securityId','Registered security','')}
+ <div class="payment-grid">${field('name','Name of security','required maxlength="200"')}${field('shortName','Short name','required maxlength="80"')}
+ ${select('kind','Security type',choices(kinds))}${select('assetClass','Converter asset class',option('','Use security type')+choices(classes))}
+ ${field('issuerName','Issuer','maxlength="200"')}${field('issuerId','Issuer ID (LEI / DUNS)','maxlength="40"')}
+ ${field('isin','ISIN','maxlength="12"')}${field('wkn','WKN','maxlength="6"')}${field('cusip','CUSIP','maxlength="9"')}${field('dateOfIssue','Date of issue','type="date"')}
+ ${field('currency','Currency','required maxlength="3"')}${numberField('denomination','Denomination')}
+ ${select('quoteBasis','Price basis',choices([['UNIT','Price per unit'],['PERCENT','% of denomination']]))}${numberField('quantity','Registered units')}
+ ${field('reserved','Reserved units','readonly')}${numberField('available','Available units')}
+ ${numberField('issuingPrice','Issuing price')}${numberField('marketPrice','Market price')}
+ ${numberField('portfolioValue','Portfolio value')}${field('availableValue','Available holding value','inputmode="decimal"')}
+ ${field('haircut','Haircut (%)','inputmode="decimal"')}${field('sourceReference','Custody / source reference','maxlength="128"')}
+ </div>${field('reference','Revision reference','required maxlength="128"')}</fieldset></div>
+ <p class="payment-error" role="alert"></p><div class="payment-footer"><button type="button" data-remove>Delete register entry</button><button type="submit" class="primary">Save holding</button></div></form>`);
+ const form=dialog.querySelector('form'),e=form.elements,remove=form.querySelector('[data-remove]'),error=form.querySelector('[role=alert]');
+ let busy=false,removeConfirm=false,previous='',key='',source=null,position=null;
+ const set=(k,v)=>{e[k].value=v??'';};
+ const custody=new Map([...receipts.filter(t=>t.asset_class==='SECURITY').map(t=>[String(t.owner_user_id),t.portfolio_abiq_iban]),...positions.filter(p=>p.portfolio_abiq_iban).map(p=>[String(p.user_id),p.portfolio_abiq_iban])].filter(([,iban])=>iban));
+ function accounts(){
+  const token=['token','crypto'].includes(e.kind.value);
+  e.abiq.innerHTML=option('',token?'—':'Assigned to holder on save')+(token?'':[...e.userId.options].filter(o=>custody.has(o.value)).map(o=>option(custody.get(o.value),custody.get(o.value)+' · '+o.textContent)).join(''));
+  set('abiq',token?'':custody.get(e.userId.value)||'');e.abiq.disabled=token;
+ }
+ const matched=(p,t)=>p&&t&&String(p.user_id)===String(t.owner_user_id)&&!p.treasury_booking_id&&
+  (t.isin?p.isin===t.isin:t.asset_code==='AVISPAY-PLC-SHARES'?p.kind==='share'&&['avispay plc','avispay plc shares'].includes(p.name?.toLowerCase()):p.name===t.asset_name);
+ const suggest=original?sources.filter(t=>matched(original,t)&&!t.position_id):[];
+ set('bookingId',initialBooking||(suggest.length===1?suggest[0].booking_id:''));
+ e.bookingId.disabled=Boolean(initialBooking);
+ function valuation(){
+  try{
+   const held=fixed(e.quantity.value),reserved=fixed(e.reserved.value);
+   set('available',held>=reserved?display(held-reserved):'');
+   const amount=q=>portfolioValue(q,e.denomination.value,e.marketPrice.value,e.quoteBasis.value,e.currency.value);
+   set('portfolioValue',amount(e.quantity.value));set('availableValue',amount(e.available.value));
+  }catch{set('portfolioValue','');set('availableValue','');}
+ }
+ function holding(){
+  const s=securities.find(x=>x.security_id===e.securityId.value);
+  position=original||positions.find(p=>p.security_id===s?.security_id&&String(p.user_id)===String(source?.owner_user_id||e.userId.value));
+  const terms={...identityByBooking.get(source?.booking_id),...position?.register_terms};
+  for(const [k,v] of Object.entries({name:s?.name??source?.asset_name,shortName:s?.short_name,kind:s?.kind||(source?.asset_code==='AVISPAY-PLC-SHARES'?'share':source?.isin?'bond':'share'),isin:s?.isin??source?.isin,cusip:s?.cusip,currency:s?.currency_code,denomination:trim(s?.denomination||'1'),quoteBasis:s?.quote_basis||'UNIT',quantity:trim(position?.quantity??source?.quantity),reserved:trim(position?.reserved_quantity||'0'),issuingPrice:trim(position?.issuing_price??s?.reference_price),marketPrice:trim(position?.market_price??s?.reference_price),issuerName:terms.issuerName,issuerId:terms.issuerId,dateOfIssue:terms.dateOfIssue,haircut:terms.haircut,wkn:terms.wkn,assetClass:terms.assetClass,sourceReference:terms.sourceReference??source?.source_reference,abiq:position?.portfolio_abiq_iban||source?.portfolio_abiq_iban||positions.find(p=>String(p.user_id)===e.userId.value&&p.portfolio_abiq_iban)?.portfolio_abiq_iban}))set(k,v);
+  if(!terms.assetClass)set('assetClass',defaultClass[e.kind.value]||'');
+  e.haircut.placeholder=({'corporate-stock':'15',bond:'10',cds:'5'})[e.assetClass.value]||'';
+  remove.hidden=!(position||source);removeConfirm=false;remove.textContent='Delete register entry';error.textContent='';accounts();valuation();
+ }
+ function instruments(){
+  const options=securities.filter(s=>original?s.security_id===original.security_id:source?.security_id?s.security_id===source.security_id:!['token','crypto'].includes(s.kind));
+  const group=(label,rows)=>rows.length?'<optgroup label="'+label+'">'+rows.map(s=>option(s.security_id,[s.name,s.short_name,s.isin].filter(Boolean).join(' · '))).join('')+'</optgroup>':'';
+  e.securityId.innerHTML=option('','Enter security manually')+group('Green Bond Databank',options.filter(s=>s.source==='GREEN_BOND'))+group('Registered securities',options.filter(s=>s.source!=='GREEN_BOND'));
+  const matches=positions.filter(p=>matched(p,source));
+  set('securityId',original?.security_id||source?.security_id||(matches.length===1?matches[0].security_id:''));
+  e.securityId.disabled=Boolean(original||source?.security_id);holding();
+ }
+ function booking(){
+  source=sources.find(t=>t.booking_id===e.bookingId.value);
+  const holders=customers.filter(c=>c.account_role==='INSTITUTION'||String(c.user_id)===String(original?.user_id));
+  e.userId.innerHTML=holders.map(c=>option(c.user_id,c.full_name)).join('');
+  if(original||source)set('userId',original?.user_id||source.owner_user_id);instruments();
+ }
+ booking();e.bookingId.onchange=booking;e.userId.onchange=()=>{if(position||source)accounts();else instruments();};e.abiq.onchange=()=>{const owner=[...custody].find(([,iban])=>iban===e.abiq.value)?.[0];if(owner)set('userId',owner);accounts();};e.securityId.onchange=()=>{
+  const selected=positions.find(p=>p.security_id===e.securityId.value&&String(p.user_id)===e.userId.value);
+  if(!source&&selected?.treasury_booking_id){set('bookingId',selected.treasury_booking_id);booking();}else holding();
+ };
+ e.kind.onchange=()=>{set('assetClass',defaultClass[e.kind.value]||'');accounts();};
+ for(const k of ['quantity','denomination','marketPrice','currency','quoteBasis'])e[k].addEventListener('input',valuation);
+ e.available.oninput=()=>{try{set('quantity',display(fixed(e.available.value)+fixed(e.reserved.value)));valuation();}catch{set('quantity','');}};
+ function priceFromValue(field,units,other,otherUnits){
+  try{
+   const percent=e.quoteBasis.value==='PERCENT';
+   const numerator=fixed(e[field].value)*scale*(percent?100n*scale:1n);
+   const denominator=fixed(e[units].value)*(percent?fixed(e.denomination.value):1n);
+   set('marketPrice',display((numerator+denominator/2n)/denominator));
+   set(other,portfolioValue(e[otherUnits].value,e.denomination.value,e.marketPrice.value,e.quoteBasis.value,e.currency.value));
+  }catch{set('marketPrice','');set(other,'');}
+ }
+ e.portfolioValue.oninput=()=>priceFromValue('portfolioValue','quantity','availableValue','available');
+ e.availableValue.oninput=()=>priceFromValue('availableValue','available','portfolioValue','quantity');
+ const active=()=>dialog.open&&isCurrent();
+ async function submit(action){
+  if(busy||!active())return;
+  if(action==='save'&&!form.reportValidity()||action==='remove'&&!e.reference.reportValidity())return;
+  const payload={action,reference:e.reference.value,bookingId:e.bookingId.value,positionId:position?.position_id||'',securityId:e.securityId.value,userId:String(position?.user_id||source?.owner_user_id||e.userId.value),assignedUserId:e.userId.value,portfolioIban:e.abiq.value,version:position?.version};
+  if(action==='remove'){
+   if(source&&!original&&!source.position_id){payload.positionId='';payload.securityId='';}
+   if(original&&!original.treasury_booking_id)payload.bookingId='';
+   payload.assignedUserId=payload.userId;
+  }
+  if(action==='save')for(const k of ['name','shortName','kind','assetClass','issuerName','issuerId','isin','wkn','cusip','dateOfIssue','currency','denomination','quoteBasis','quantity','issuingPrice','marketPrice','portfolioValue','haircut','sourceReference'])payload[k]=e[k].value;
+  const hash=JSON.stringify(payload);if(hash!==previous){previous=hash;key=crypto.randomUUID();}
+  busy=true;const fs=form.querySelector('fieldset');fs.disabled=true;for(const b of form.querySelectorAll('button'))b.disabled=true;
+  try{await api('portfolio/register',payload,key);if(active())await onSaved(action);}
+  catch(err){if(active()){error.textContent=err.message;fs.disabled=false;e.namedItem(err.field)?.focus();}}
+  finally{busy=false;if(active()){fs.disabled=false;for(const b of form.querySelectorAll('button'))b.disabled=false;}}
+ }
+ form.onsubmit=event=>{event.preventDefault();void submit('save');};
+ form.oninput=()=>{removeConfirm=false;remove.textContent='Delete register entry';};
+ remove.onclick=()=>{if(!e.reference.reportValidity())return;if(!removeConfirm){removeConfirm=true;remove.textContent='Confirm deletion';return;}void submit('remove');};
+}

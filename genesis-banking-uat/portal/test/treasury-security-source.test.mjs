@@ -261,3 +261,45 @@ test('catalogue booking selects the registered instrument, not its issue volume,
  await assert.rejects(core.bookTreasurySecurity({...admin,customerUserId:'1'},input,key()),/FORBIDDEN/);
  assert.deepEqual(await financialState(),before);
 });
+
+test('ratifying an unlinked opening with an existing portfolio row carries the corrections to the converter and supports audited removal',async()=>{
+ const {portfolioConverterAssets}=await import('../src/rolling-converter-portfolio-source.mjs');
+ const receipt=await source({quantity:'100'}),instrument=await security();
+ const original=await core.recordPosition(admin,{userId:'1',securityId:instrument.id,quantity:'100',issuingPrice:'1',marketPrice:'2',reference:key()},key());
+ const input={action:'save',bookingId:receipt.booking_id,securityId:instrument.id,positionId:original.id,version:1,userId:'1',name:'Ratified stock',shortName:'RAT',kind:'share',assetClass:'corporate-stock',currency:'CHF',isin:'',cusip:'',wkn:'A12345',denomination:'1',quoteBasis:'UNIT',quantity:'100',issuingPrice:'2',marketPrice:'3.50',portfolioValue:'350',haircut:'7.25',issuerName:'Registered issuer',issuerId:'123456789',sourceReference:'Corrected reference',dateOfIssue:'2026-06-03',reference:'Board revision'};
+ const before=await financialState(),op=key();
+ const save=await core.ratifyPortfolioRegister(admin,input,op);
+ assert.equal(save.positionId,original.id);assert.equal(save.bookingId,receipt.booking_id);
+ assert.deepEqual(await core.ratifyPortfolioRegister(admin,input,op),save);
+ const assets=async()=>portfolioConverterAssets(await core.list(admin,'securitypositions'),[],await core.list(admin,'treasurypositions'));
+ const value=(await assets()).find(a=>a.sourceReference==='Corrected reference');
+ assert.ok(value.linked);assert.deepEqual([value.symbol,value.issuerName,value.isinOrWkn,value.issuerId,value.dateOfIssue,value.haircut,value.totalValue,value.amount],['RAT','Registered issuer','A12345','123456789','2026-06-03','7.25','350.00','350.00']);
+ await assert.rejects(core.ratifyPortfolioRegister(admin,input,key()),e=>e.code==='POSITION_CHANGED');
+ await core.ratifyPortfolioRegister(admin,{...input,version:2,wkn:'',issuerId:'',haircut:'0'},key());
+ const cleared=(await assets()).find(a=>a.key===value.key);assert.equal(cleared.issuerId,'');assert.equal(cleared.isinOrWkn,'');assert.equal(cleared.haircut,'0');
+ await core.ratifyPortfolioRegister(admin,{...input,version:3,action:'remove'},key());
+ assert.ok(!(await assets()).some(a=>a.key===value.key));assert.ok(!(await core.list(admin,'securitypositions')).some(p=>p.position_id===original.id));
+ assert.equal((await position(original.id)).register_removed,true);
+ assert.equal((await pool.query('SELECT count(*)::int AS n FROM avis_core_v2.portfolio_movements WHERE position_id=$1',[original.id])).rows[0].n,4);
+ assert.deepEqual(await financialState(),before);
+});
+
+test('manual booking, custody assignment, deletion and re-registration use the same audited register',async()=>{
+ const inst=await security(), input={action:'save',securityId:inst.id,userId:'1',name:'Manual register holding',shortName:'MRH',currency:'CHF',kind:'share',quoteBasis:'UNIT',denomination:'1',quantity:'12',issuingPrice:'2',marketPrice:'3',portfolioValue:'36',sourceReference:key(),reference:key()};
+ const submit=data=>core.ratifyPortfolioRegister(admin,data,key());
+ await assert.rejects(core.ratifyPortfolioRegister({...admin,customerUserId:'1'},input,key()),e=>e.code==='FORBIDDEN');
+ const first=await submit(input);
+ const ownerAccount=(await pool.query('SELECT identifier FROM avis_core_v2.portfolio_abiq_accounts WHERE user_id=1')).rows[0].identifier;
+ const row={...input,positionId:first.positionId,bookingId:first.bookingId,version:1};
+ await assert.rejects(submit({...row,portfolioIban:'wrong account'}),e=>e.field==='abiq');
+ await pool.query('UPDATE avis_core_v2.portfolio_positions SET reserved_quantity=1 WHERE position_id=$1',[row.positionId]);
+ await assert.rejects(submit({...row,action:'remove'}),e=>e.code==='REGISTER_IN_USE');
+ await pool.query('UPDATE avis_core_v2.portfolio_positions SET reserved_quantity=0 WHERE position_id=$1',[row.positionId]);
+ await submit({...row,action:'remove',portfolioIban:ownerAccount});
+ const again=await submit(input);assert.equal(again.positionId,first.positionId);assert.equal(again.bookingId,first.bookingId);
+ const nextOwner=(await pool.query("INSERT INTO avis_core_v2.sovereign_users(user_id,avis_account_no,full_name,account_type,account_role) VALUES(845133,'RATIFY-TEST-ORG','Second register owner','BUSINESS','INSTITUTION') RETURNING user_id")).rows[0].user_id;
+ const moved=await submit({...row,version:3,assignedUserId:String(nextOwner)});
+ assert.notEqual(moved.positionId,first.positionId);assert.notEqual(moved.bookingId,first.bookingId);
+ assert.equal((await position(first.positionId)).register_removed,true);
+ assert.equal(String((await position(moved.positionId)).user_id),String(nextOwner));
+});

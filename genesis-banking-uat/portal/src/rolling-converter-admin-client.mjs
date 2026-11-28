@@ -39,9 +39,9 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
    try{
     const data=await booking({id,method,actor,body,key:idempotencyKey,
      readTerms:async()=>{
-      const [exported,registry,treasury]=await Promise.all([fromExchange('GET',recordPath+'/nautilus.json'),fromExchange('GET',CONVERTER_ADMIN_PREFIX+'/assets'),readTreasury(actor)]);
+      const [exported,registry,treasury]=await Promise.all([fromExchange('GET',recordPath+'/nautilus.json'),upstreamRequest({method:'GET',upstream:CONVERTER_ADMIN_PREFIX+'/assets',actor,timeoutMs:2000}),readTreasury(actor)]);
       const record=exported.token;
-      return {record,metadata:registry.metadata,bookingId:treasury.find(t=>portfolioKey(t.booking_id)===record?.assetKey)?.booking_id};
+      return {record,metadata:registry.data?.metadata??[],bookingId:treasury.find(t=>portfolioKey(t.booking_id)===record?.assetKey)?.booking_id};
      },
      publish:receipt=>fromExchange('POST',recordPath+'/receipt',receipt)});
     return {status:200,data};
@@ -58,11 +58,11 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
    try{
     const [positions,treasury,registry]=await Promise.all([readPositions(actor),readTreasury(actor),upstreamRequest({method:'GET',upstream:CONVERTER_ADMIN_PREFIX+'/assets',actor,timeoutMs:writing?20000:2000})]);
     const metadata=registry.status===200&&Array.isArray(registry.data?.metadata)?registry.data.metadata:null;
-    if(writing&&!metadata)return invalid(502,'The instrument metadata could not be read.');
     const assets=portfolioConverterAssets(positions,metadata??[],treasury);
     if(!writing)return {status:200,data:{assets}};
     const asset=assets.find(a=>a.key===body.asset);
     if(!asset)return invalid(404,'Select a registered Treasury security.');
+    if(!metadata&&!positions.some(p=>portfolioKey(p.treasury_booking_id)===asset.key&&Object.hasOwn(p.register_terms||{},'issuerName')))return invalid(502,'The instrument metadata could not be read.');
     if(!asset.linked)return invalid(422,'Complete the selected Treasury holding details.');
     if(asset.revision!==body.revision){
      // A selector read can precede catalogue recovery. Only the same current

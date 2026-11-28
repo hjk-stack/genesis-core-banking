@@ -9,18 +9,19 @@ const table='avis_core_v2.solana_rolling_issuances';
 const readAttempt=async(db,id,lock=false)=>(await db.query('SELECT * FROM '+table+' WHERE record_id=$1'+(lock?' FOR UPDATE':''),[id])).rows[0];
 const summary=r=>({id:r.record_id,status:r.status,wallet:r.wallet_address,mint:r.mint,signature:r.signature,journalId:r.journal_id});
 async function source(db,record,bookingId,metadata,lock=false){
- const row=(await db.query(`SELECT p.position_id,p.user_id,p.security_id,p.treasury_booking_id,p.version,u.account_role,
+ const row=(await db.query(`SELECT p.position_id,p.user_id,p.security_id,p.treasury_booking_id,p.version,p.register_terms,u.account_role,
    p.quantity::text,(p.quantity-p.reserved_quantity)::text AS available_quantity,p.issuing_price::text,p.market_price::text,
    s.name,s.short_name,s.kind,s.currency_code,s.isin,s.cusip,s.denomination::text,s.quote_basis,
    t.booking_id,t.owner_user_id,t.asset_class,t.asset_name,t.asset_code,t.source_reference,t.destination
    FROM avis_core_v2.treasury_opening_positions t JOIN avis_core_v2.portfolio_positions p ON p.treasury_booking_id=t.booking_id
    JOIN avis_core_v2.sovereign_users u USING(user_id) JOIN avis_core_v2.portfolio_securities s USING(security_id)
-   WHERE t.booking_id=$1 AND p.user_id=t.owner_user_id`+(lock?' FOR UPDATE OF p FOR SHARE OF t,s,u':''),[bookingId])).rows[0];
+   WHERE t.booking_id=$1 AND p.user_id=t.owner_user_id AND NOT p.register_removed`+(lock?' FOR UPDATE OF p FOR SHARE OF t,s,u':''),[bookingId])).rows[0];
  const asset=row&&portfolioConverterAssets([row],metadata,[row])[0];
  const snap=record.treasurySnapshot;
  if(!asset?.linked||asset.key!==record.assetKey||!asset.amount||asset.amount!==record.amount||asset.currency!==record.currency||
    (asset.isinOrWkn||'SPV-PRIVATE-PLACEMENT')!==record.isinOrWkn||asset.issuerName!==record.issuerName||asset.issuerId!==record.issuerId||asset.dateOfIssue!==record.dateOfIssue||
-   (snap&&['assetClass','unitValue','totalValue','quantity','availableQuantity','quoteBasis','marketPrice','denomination','sourceReference','cusip'].some(k=>k in snap&&snap[k]!==asset[k])))
+   (asset.haircut!==undefined&&Number(asset.haircut)!==Number(record.haircutPct))||
+   (snap&&['assetClass','unitValue','totalValue','quantity','availableQuantity','quoteBasis','marketPrice','denomination','sourceReference','cusip','issuingPrice','haircut'].some(k=>k in snap&&snap[k]!==asset[k])))
   issueError('The current Treasury holding differs from the prepared token record.',409);
  return {asset,row};
 }
