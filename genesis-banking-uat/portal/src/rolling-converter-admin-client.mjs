@@ -5,12 +5,12 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const invalid=(status,message)=>({status,data:{code:'ROLLING_CONVERTER_REQUEST',message}});
 export function legacyConversionAction(action){return ['HUB','DEPLOY','CAP','MINT'].includes(action);}
 export function createRollingConverterAdminClient({env=process.env,fetcher=fetch,booking,readPositions=async()=>{throw Error('Portfolio source is not configured');},readTreasury=async()=>{throw Error('Treasury source is not configured');}}={}){
- async function upstreamRequest({method,upstream,actor,body,idempotencyKey}){
+ async function upstreamRequest({method,upstream,actor,body,idempotencyKey,timeoutMs=20000}){
   try{
    const raw=converterBody(method,body);
    if(Buffer.byteLength(raw)>16384)return invalid(413,'Converter request is too large.');
    const authorization=signConverterRequest({method,path:upstream,body,actor:actor.id,env,...(method==='POST'?{nonce:idempotencyKey}:{})});
-   const response=await fetcher(CONVERTER_WEB_ORIGIN+upstream,{method,headers:{accept:'application/json',authorization,...(method==='POST'?{'content-type':'application/json'}:{})},...(method==='POST'?{body:raw}:{}),redirect:'error',signal:AbortSignal.timeout(20000)});
+   const response=await fetcher(CONVERTER_WEB_ORIGIN+upstream,{method,headers:{accept:'application/json',authorization,...(method==='POST'?{'content-type':'application/json'}:{})},...(method==='POST'?{body:raw}:{}),redirect:'error',signal:AbortSignal.timeout(timeoutMs)});
    const reader=response.body?.getReader();
    if(!reader)return invalid(502,'The converter did not return a response.');
    const chunks=[];let size=0;
@@ -56,14 +56,20 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
    const writing=method==='POST';
    if(writing&&(!body||Object.keys(body).some(k=>!['asset','revision'].includes(k))||!/^portfolio:[0-9a-f]{64}$/.test(body.asset||'')||!/^[0-9a-f]{64}$/.test(body.revision||'')))return invalid(400,'Select a current Treasury security.');
    try{
-    const [positions,treasury,registry]=await Promise.all([readPositions(actor),readTreasury(actor),upstreamRequest({method:'GET',upstream:CONVERTER_ADMIN_PREFIX+'/assets',actor})]);
-    if(registry.status!==200||!Array.isArray(registry.data.metadata))return invalid(502,'The instrument metadata could not be read.');
-    const assets=portfolioConverterAssets(positions,registry.data.metadata,treasury);
+    const [positions,treasury,registry]=await Promise.all([readPositions(actor),readTreasury(actor),upstreamRequest({method:'GET',upstream:CONVERTER_ADMIN_PREFIX+'/assets',actor,timeoutMs:writing?20000:2000})]);
+    const metadata=registry.status===200&&Array.isArray(registry.data?.metadata)?registry.data.metadata:null;
+    if(writing&&!metadata)return invalid(502,'The instrument metadata could not be read.');
+    const assets=portfolioConverterAssets(positions,metadata??[],treasury);
     if(!writing)return {status:200,data:{assets}};
     const asset=assets.find(a=>a.key===body.asset);
     if(!asset)return invalid(404,'Select a registered Treasury security.');
     if(!asset.linked)return invalid(422,'Complete the selected Treasury holding details.');
-    if(asset.revision!==body.revision)return invalid(409,'The Treasury portfolio holding changed. Refresh the asset selection.');
+    if(asset.revision!==body.revision){
+     // A selector read can precede catalogue recovery. Only the same current
+     // bank holding as it appeared without issuer metadata is also valid.
+     const bankOnly=portfolioConverterAssets(positions,[],treasury).find(row=>row.key===asset.key);
+     if(bankOnly?.revision!==body.revision)return invalid(409,'The Treasury portfolio holding changed. Refresh the asset selection.');
+    }
     return upstreamRequest({method,upstream,actor,body:{portfolio:portfolioSnapshot(asset)},idempotencyKey});
    }catch{return invalid(502,'The Treasury securities register could not be read.');}
   }

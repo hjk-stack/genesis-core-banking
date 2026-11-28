@@ -109,3 +109,49 @@ test('bank settlement publishes signed receipts privately; browser routes cannot
  }
  assert.equal((await request({method:'POST',path:BANK_CONVERTER_PREFIX+record,body:{},actor,privateDesk:true,idempotencyKey:randomUUID()})).status,404);
 });
+
+test('the selector reads booked holdings and valuations even when Exchange identity metadata cannot be read',async()=>{
+ const context={privateDesk:true,actor};
+ for(const fetcher of [
+  async()=>Response.json({error:'Catalogue unavailable'},{status:403}),
+  async()=>Response.json({metadata:null}),
+  async()=>{throw new Error('connection unavailable');},
+ ]){
+  const request=createRollingConverterAdminClient({env,readPositions:async()=>[position],readTreasury:async()=>[treasury[0]],fetcher});
+  const {status,data}=await request({...context,method:'GET',path:BANK_CONVERTER_PREFIX+'/assets'});
+  assert.equal(status,200);
+  assert.equal(data.assets.length,1);
+  const asset=data.assets[0];
+  assert.deepEqual([asset.name,asset.isinOrWkn,asset.quantity,asset.availableQuantity,asset.unitValue,asset.totalValue,asset.amount],
+   [position.name,position.isin,'500000','400000','980.00','490000000.00','392000000.00']);
+  assert.equal(asset.issuerName,'');
+  assert.equal(asset.dateOfIssue,'');
+  const prepare=await request({...context,method:'POST',path:BANK_CONVERTER_PREFIX+'/records',body:{asset:asset.key,revision:asset.revision},idempotencyKey:randomUUID()});
+  assert.equal(prepare.status,502);
+ }
+ const request=createRollingConverterAdminClient({env,readPositions:async()=>{throw Error('register unavailable');},readTreasury:async()=>treasury,fetcher:async()=>Response.json({metadata})});
+ assert.equal((await request({...context,method:'GET',path:BANK_CONVERTER_PREFIX+'/assets'})).status,502);
+});
+
+test('catalogue recovery enriches an unchanged selection while stale valuations and changed displayed terms still require reselection',async()=>{
+ let catalogue=null,rows=[position],writes=[];
+ const request=createRollingConverterAdminClient({env,readPositions:async()=>rows,readTreasury:async()=>[treasury[0]],fetcher:async(url,options)=>{
+  if(options.method==='GET')return catalogue?Response.json({metadata:catalogue}):Response.json({},{status:503});
+  writes.push(JSON.parse(options.body).portfolio);return Response.json({status:'PREPARED'},{status:201});
+ }});
+ const context={privateDesk:true,actor};
+ const select=async()=>(await request({...context,method:'GET',path:BANK_CONVERTER_PREFIX+'/assets'})).data.assets[0];
+ const prepare=asset=>request({...context,method:'POST',path:BANK_CONVERTER_PREFIX+'/records',body:{asset:asset.key,revision:asset.revision},idempotencyKey:randomUUID()});
+ const bankOnly=await select();
+ catalogue=metadata;
+ assert.equal((await prepare(bankOnly)).status,201);
+ assert.equal(writes[0].issuerId,metadata[0].issuerId);
+ assert.equal(writes[0].amount,bankOnly.amount);
+ const enriched=await select();
+ assert.equal(writes[0].revision,enriched.revision);
+ catalogue=[{...metadata[0],dateOfIssue:'2026-06-04'}];
+ assert.equal((await prepare(enriched)).status,409);
+ rows=[{...position,available_quantity:'200000'}];
+ assert.equal((await prepare(bankOnly)).status,409);
+ assert.equal(writes.length,1);
+});

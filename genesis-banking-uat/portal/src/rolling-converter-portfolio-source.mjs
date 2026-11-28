@@ -22,7 +22,7 @@ function amountOf(p,heldQuantity=p.available_quantity){
  }catch{return '';}
 }
 function matchMetadata(p,metadata,assetClass){
- const matches=metadata.filter(m=>p.isin&&m.isinOrWkn===p.isin&&m.currency===p.currency_code&&m.assetClass===assetClass);
+ const matches=metadata.filter(m=>p.isin&&m?.isinOrWkn===p.isin&&m.currency===p.currency_code&&m.assetClass===assetClass);
  const primary=matches.filter(m=>m.canonical===true);
  const candidates=primary.length?primary:matches;
  const unique=new Map(candidates.map(m=>[JSON.stringify([m.issuerName,m.issuerId,m.dateOfIssue]),m]));
