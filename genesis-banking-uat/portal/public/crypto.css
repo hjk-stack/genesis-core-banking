@@ -75,6 +75,21 @@
 .crypto-receive [data-deposit-form]{width:100%;max-width:100%;min-width:0}
 .crypto-receive [data-deposit-form] label,.crypto-receive [data-deposit-form] input{min-width:0;max-width:100%}
 .crypto-receive [data-deposit-result]{max-width:100%;overflow-wrap:anywhere}
+/* The Withdraw window (CRYPTO_PLATFORM_Section.pdf, the sending-out cards): its four steps, done ones green, the current one red. */
+.crypto-withdraw{display:flex;flex-direction:column;gap:16px;min-width:0}
+.crypto-withdraw-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0;padding:0;list-style:none}
+.crypto-withdraw-steps li{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0;font-size:12px;color:var(--muted);text-align:center;overflow-wrap:anywhere}
+.crypto-withdraw-steps span{display:grid;place-items:center;width:28px;height:28px;border:1px solid var(--line);border-radius:50%;font-weight:650}
+.crypto-withdraw-steps li.current{color:#202228;font-weight:650}.crypto-withdraw-steps li.current span{background:var(--red);border-color:var(--red);color:#fff}
+.crypto-withdraw-steps li.done span{background:#1f8a4c;border-color:#1f8a4c;color:#fff}
+.crypto-withdraw section{display:flex;flex-direction:column;gap:14px;min-width:0}.crypto-withdraw section[hidden],.crypto-withdraw [hidden]{display:none}
+.crypto-withdraw label{display:flex;flex-direction:column;gap:6px;min-width:0;font-weight:600}
+.crypto-withdraw input,.crypto-withdraw select{width:100%;min-width:0;padding:12px;border:1px solid var(--line);border-radius:8px}
+.crypto-withdraw-coin{display:flex;align-items:center;gap:10px;margin:0;min-width:0}.crypto-withdraw-coin .coin-icon{width:32px;height:32px;flex:none}.crypto-withdraw-coin span{color:var(--muted)}
+.crypto-withdraw-balances,.crypto-withdraw-summary{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 16px;margin:0}
+.crypto-withdraw-balances dd,.crypto-withdraw-summary dd{margin:0;text-align:right;overflow-wrap:anywhere}.crypto-withdraw-summary code{font-size:13px}
+.crypto-withdraw-unit{display:flex;align-items:center;gap:8px;min-width:0}.crypto-withdraw-unit input{flex:1}
+.crypto-withdraw [role=status]{margin:0;overflow-wrap:anywhere}.crypto-withdraw-actions{justify-content:flex-end}
 .crypto-qr{width:240px;height:240px;max-width:100%;object-fit:contain}
 .crypto-included-networks{grid-column:1/-1;min-width:0;font-size:12px;color:#586579}
 .crypto-included-networks p{margin:7px 0 0;overflow-wrap:anywhere;color:#17243a}

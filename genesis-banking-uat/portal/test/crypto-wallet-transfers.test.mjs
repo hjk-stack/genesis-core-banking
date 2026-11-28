@@ -1,6 +1,6 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {PGlite} from '@electric-sql/pglite';
 import pg from 'pg';
 import ganache from 'ganache';
@@ -8,6 +8,7 @@ import solc from 'solc';
 import {JsonRpcProvider,ContractFactory,Wallet,Transaction,parseEther,parseUnits} from 'ethers';
 import {migrate} from '../src/migrate.mjs';
 import {EvmWalletTransfers} from '../src/crypto-wallet-transfers.mjs';
+import {CryptoWithdrawals} from '../src/crypto-withdrawals.mjs';
 import {TransferMethods} from '../src/transfer-methods.mjs';
 import {CustomerAccess} from '../src/customer-access.mjs';
 import {encryptKey} from '../src/crypto/networks.mjs';
@@ -152,6 +153,37 @@ test('approved ERC20 sends require the exact transfer event and book token and E
  assert.equal(await balance(eth),gasFunds-receipt.gasUsed*receipt.gasPrice);
  const recorded=await one('SELECT * FROM avis_core_v2.onchain_transactions WHERE tx_hash=$1',[result.tx_hash]);
  assert.equal(recorded.asset_contract.toLowerCase(),token.target.toLowerCase());assert.equal(recorded.status,'CONFIRMED');assert.equal(recorded.currency_code,'USDC');
+});
+
+// The Withdraw window (src/crypto-withdrawals.mjs) on the real engine and chain: nothing goes on the chain until AVIS accepts the
+// code for exactly that withdrawal; then the reviewed transfer is signed and sent once.
+test('a Withdraw window withdrawal goes on the chain only with the code AVIS accepts for exactly it',async()=>{
+ let verdict='refuse';const asked=[];
+ const avis=async(url,options)=>{
+  const body=JSON.parse(options.body);asked.push({url,body});
+  if(url.endsWith('/withdrawal-code'))return Response.json({method:'authenticator'});
+  if(verdict==='refuse')return Response.json({error:'The code was not accepted.'},{status:401});
+  const digest=createHash('sha256').update(JSON.stringify(body.operation)).digest('hex');
+  return Response.json({verified:true,method:'authenticator',digest:verdict==='other'?'0'.repeat(64):digest});
+ };
+ const withdrawals=new CryptoWithdrawals(pool,{fetcher:avis}),invoke=(method,input,k)=>core[method](admin,input,k),capability='isolated-capability';
+ const funds=await balance(tokenAccount),to=await token.balanceOf(external),sends=broadcasts.length;
+ const review=await withdrawals.review(admin,{cryptoAccount:tokenAccount,address:external,amount:'2.5'},key(),invoke);
+ assert.deepEqual([review.mode,review.currency,review.network,review.amount,review.address,review.feeCurrency],['BLOCKCHAIN','USDC','ETHEREUM','2.5',external,'ETH']);
+ assert.ok(parseEther(review.fee)>0n);assert.equal(await balance(tokenAccount),funds,'a review books nothing');
+ assert.deepEqual(await withdrawals.code(admin,{requestId:review.requestId},capability),{method:'authenticator',expiresAt:null});
+ assert.deepEqual(asked[0].body,{capability,operation:{requestId:review.requestId,currency:'USDC',network:'ETHEREUM',amount:'2.5',address:external}});
+ await assert.rejects(withdrawals.confirm(admin,{requestId:review.requestId,code:'123456'},capability,key(),invoke),/CRYPTO_WITHDRAW_CODE/);
+ verdict='other';
+ await assert.rejects(withdrawals.confirm(admin,{requestId:review.requestId,code:'123456'},capability,key(),invoke),/CRYPTO_WITHDRAW_CODE/);
+ assert.equal(broadcasts.length,sends,'nothing goes on the chain without the code for this withdrawal');
+ await assert.rejects(withdrawals.code({...admin,id:'another-administrator'},{requestId:review.requestId},capability),/PAYMENT_REQUEST_CLOSED/);
+ verdict='accept';
+ const sent=await withdrawals.confirm(admin,{requestId:review.requestId,code:'123456'},capability,key(),invoke);
+ assert.equal(sent.chain_status,'SUBMITTED');assert.ok(sent.tx_hash);assert.equal(broadcasts.length,sends+1);
+ await assert.rejects(withdrawals.confirm(admin,{requestId:review.requestId,code:'123456'},capability,key(),invoke),/PAYMENT_REQUEST_CLOSED/,'a withdrawal is sent once');
+ await settle({actionId:(await action(review.requestId)).action_id});
+ assert.equal(await token.balanceOf(external),to+parseUnits('2.5',6));assert.equal(await balance(tokenAccount),funds-parseEther('2.5'));
 });
 
 test('CUSTODY transfer conserves pledged balance and credits the receiving custody account only after chain confirmation',async()=>{

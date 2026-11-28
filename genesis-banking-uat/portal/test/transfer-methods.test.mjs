@@ -119,6 +119,16 @@ test('external crypto uses its exact asset and network, reserves once, and cance
  assert.equal(await balance(aliceEth),decimal(money(before)-money(body.amount)));assert.equal((await pool.query('SELECT count(*)::int n FROM avis_core_v2.onchain_transactions')).rows[0].n,0);
  await core.cancelPayment(actor,{requestId:r.id},key());await core.cancelPayment(actor,{requestId:r.id},key());assert.equal(await balance(aliceEth),before);
 });
+test('a crypto request reviewed and never sent is closed by its own reviewer, with nothing booked',async()=>{
+ // The Withdraw window's Back or × (crypto-workspace.mjs) on a blockchain the bank sends by hand.
+ const r=await core.preparePayment(actor,request({method:'CRYPTO',cryptoAccount:aliceEth,cryptoDestination:'EXTERNAL',cryptoAddress:'0x'+'12'.repeat(20),receiverName:'External crypto fixture',amount:'0.1'}),key());
+ const before=await balance(aliceEth);
+ await assert.rejects(core.cancelPayment(other,{requestId:r.id},key()),/PAYMENT_REQUEST_NOT_FOUND/);
+ assert.deepEqual(await core.cancelPayment(actor,{requestId:r.id},key()),{id:r.id,status:'CANCELLED'});
+ assert.deepEqual(await core.cancelPayment(actor,{requestId:r.id},key()),{id:r.id,status:'CANCELLED'});
+ assert.equal(await balance(aliceEth),before);
+ await assert.rejects(confirm(r),/PAYMENT_REQUEST_CLOSED/);
+});
 test('encrypted delivery round-trips without embedding a password and rejects a wrong password or tampering',async()=>{
  const payload={cardReference:'isolated-card',code:'123456'},password='private delivery fixture',encrypted=await encryptCardMessage(payload,password);
  assert.equal(JSON.stringify(encrypted).includes(password),false);assert.equal(JSON.stringify(encrypted).includes(payload.code),false);assert.deepEqual(await decryptCardMessage(encrypted,password),payload);

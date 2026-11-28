@@ -10,7 +10,6 @@ function setup(handler,views={},options={}){
  dom.window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};dom.window.HTMLDialogElement.prototype.close=function(){this.open=false;};
  const calls=[],notices=[];let refreshes=0;
  wizard=createPaymentWizard({api:async(path,body,key)=>{calls.push({path,body,key});if(handler)return handler(path,body,key);if(path==='payments/check-receiver')return {account:'TN62AVIP000978000011000102',bic:'AVIPTN64XXX',receiverName:'Internal Receiver',address,addressSource:'REGISTERED',receiverBridgeId:'receiver'};
-  if(path==='payments/crypto-receiver')return {receiverName:views.customers?.find(r=>String(r.user_id)===body.receiverUserId)?.full_name||'Crypto Receiver'};
   if(path==='payments/review')return {id:'request',messageHash:'review-hash',message:'<message>exact</message>',format:'ISO20022',mode:'INTERNAL',instruction:body};
   if(path==='payments/transfer')return {current_status:'COMPLETED',delivery_mode:'INTERNAL'};
  },accounts:()=>[account],data:v=>views[v]||[],refresh:async()=>refreshes++,notice:s=>notices.push(s),...options});wizard.open();return {calls,notices,refreshes:()=>refreshes};
@@ -45,38 +44,32 @@ test('double submit while lookup is in flight advances one panel only',async()=>
  resolve({account:'TN62AVIP000978000011000102',bic:'AVIPTN64XXX',receiverName:'Internal Receiver',address,addressSource:'REGISTERED',receiverBridgeId:'receiver'});await pending;
  assert.match(q('.payment-track').className,/step-2/);assert.equal(q('[data-next]').disabled,false);
 });
-test('crypto selector filters holdings by sender and preserves exact crypto quantity through review',async()=>{
- const views={cryptoholdings:[{account_id:'own-eth',user_id:'1',currency_code:'ETH',network:'ETHEREUM',available_balance:'2.123456789012345678'},{account_id:'other-eth',user_id:'2',currency_code:'ETH',network:'ETHEREUM',available_balance:'99'}],customers:[{user_id:'2',full_name:'Crypto Receiver'}]};
- const state=setup(undefined,views,{isAdmin:()=>false,userId:()=> '1'});fill('method','CRYPTO');fill('cryptoAccount','own-eth');fill('amount','0.123456789012345678');
- assert.equal(fields().cryptoAccount.querySelector('[value=other-eth]'),null);assert.match(q('[data-balance]').textContent,/2.123456789012345678 ETH/);
- await next();fill('receiverUserId','2');await next();assert.equal(fields().receiverName.value,'Crypto Receiver');assert.equal(fields().street.disabled,true);await next();fill('reference','Crypto fixture');await next();
- const reviewed=state.calls.find(c=>c.path==='payments/review');assert.equal(reviewed.body.method,'CRYPTO');assert.equal(reviewed.body.cryptoAccount,'own-eth');assert.equal(reviewed.body.amount,'0.123456789012345678');assert.equal(reviewed.body.receiverUserId,'2');
- assert.equal(state.calls.some(c=>c.path==='payments/check-receiver'),false);
+// The bank owner: "instead for sending crypto is opening a code mismatch window with not functional details ... the existing must
+// be deleted". Crypto goes out through a wallet's own Withdraw window (crypto-workspace-ui.test.mjs), never through this form.
+test('Register a payment offers no crypto: a wallet sends with its own Withdraw window',async()=>{
+ const state=setup(undefined,cards);
+ assert.deepEqual([...fields().method.options].map(option=>option.value),['BANK','CARD','CODED_CARD']);
+ const gone=['cryptoAccount','cryptoDestination','cryptoAddress','destinationTag','receiverUserId'];
+ for(const name of gone)assert.equal(fields().namedItem(name),null,name);
+ assert.equal(q('[data-purchase],[data-sell]'),null);assert.equal(q('dialog').textContent.includes('AG and AGi as payment media'),false);
+ assert.equal(wizard.fromCrypto,undefined);
+ fill('from',account.abiq_iban);fill('amount','1');await next();fill('receiverAccount','000011000102');await next();await next();fill('reference','Bank payment');await next();
+ const body=state.calls.find(c=>c.path==='payments/review').body;
+ for(const name of gone)assert.equal(name in body,false,name);
+ assert.equal(state.calls.some(c=>c.path==='payments/crypto-receiver'),false);
 });
-test('custody Send selects the owned security wallet and reviews gas before one blockchain submission',async()=>{
- const views={cryptoholdings:[{account_id:'funding',user_id:'1',currency_code:'ETH',network:'ETHEREUM',available_balance:'2'}],cryptowallets:[
-  {account_id:'custody',user_id:'1',wallet_scope:'CUSTODY',currency_code:'aAVISP',network:'ETHEREUM',available_balance:'100.123456789012345678'},
-  {account_id:'other-custody',user_id:'2',wallet_scope:'CUSTODY',currency_code:'aAVISP',network:'ETHEREUM',available_balance:'999'},
-  {account_id:'margin',user_id:'1',wallet_scope:'MARGIN',currency_code:'aAVISP',network:'ETHEREUM',available_balance:'999'}]};
- const hash='0x'+'a'.repeat(64);let instruction,confirmed=false;
- const state=setup(async(path,body)=>{
-  if(path==='payments/review'){instruction={...body,from:'AVISPay security wallet',fromAddress:'0x'+'1'.repeat(40),destinationLabel:body.cryptoAddress,network:'ETHEREUM',networkFeeMaximum:'0.000042',networkFeeCurrency:'ETH'};return {id:'chain-request',mode:'BLOCKCHAIN',format:'AVIS_TRANSFER_V1',message:JSON.stringify(instruction),messageHash:'chain-review-hash',instruction};}
-  if(path==='payments/transfer')return {request_id:'chain-request',current_status:'PROCESSING',delivery_mode:'BLOCKCHAIN',chain_status:'SUBMITTED'};
+test('a crypto transfer already registered is still shown with its blockchain status and refreshed',async()=>{
+ const hash='0x'+'a'.repeat(64),instruction={from:'AVISPay security wallet',fromAddress:'0x'+'1'.repeat(40),amount:'0.123456789012345678',currency:'aAVISP',receiverName:'Recipient',destinationLabel:'0x'+'2'.repeat(40),network:'ETHEREUM',reference:'Security transfer',networkFeeMaximum:'0.000042',networkFeeCurrency:'ETH'};let confirmed=false;
+ const state=setup(async path=>{
   if(path==='payment-requests/chain-request')return {request_id:'chain-request',status:confirmed?'COMPLETED':'OUTGOING',current_status:confirmed?'COMPLETED':'PROCESSING',delivery_mode:'BLOCKCHAIN',message_format:'AVIS_TRANSFER_V1',message_content:JSON.stringify(instruction),instruction,tx_hash:hash,chain_status:confirmed?'CONFIRMED':'SUBMITTED',confirmations:confirmed?64:null,gas_fee:confirmed?'0.000021':null};
- },views,{isAdmin:()=>false,userId:()=> '1'});
- wizard.fromCrypto('custody');assert.equal(fields().cryptoAccount.value,'custody');assert.equal(fields().cryptoDestination.value,'EXTERNAL');
- assert.equal(fields().cryptoAccount.querySelector('[value=other-custody]'),null);assert.equal(fields().cryptoAccount.querySelector('[value=margin]'),null);
- assert.match(q('[data-balance]').textContent,/100.123456789012345678 aAVISP/);
- fill('amount','0.123456789012345678');await next();fill('cryptoAddress','0x'+'2'.repeat(40));await next();fill('receiverName','Recipient');await next();fill('reference','Security transfer');await next();
- assert.match(q('[data-summary]').textContent,/Blockchain transfer/);assert.match(q('[data-summary]').textContent,/Maximum network fee0.000042 ETH/);
- assert.equal(state.calls.filter(c=>c.path==='payments/transfer').length,0);await next();
- assert.equal(q('dialog').open,true);assert.match(q('.step-caption').textContent,/Blockchain transaction submitted/);assert.match(q('[data-summary]').textContent,new RegExp(hash));
- assert.equal(q('[data-next]').hidden,true);assert.equal(q('dialog').textContent.includes('Pick up request'),false);await next();
- assert.equal(state.calls.filter(c=>c.path==='payments/transfer').length,1);assert.equal(state.refreshes(),1);
+ });
+ await wizard.view('chain-request');
+ assert.match(q('.step-caption').textContent,/Blockchain transaction submitted/);assert.match(q('[data-summary]').textContent,new RegExp(hash));assert.match(q('[data-summary]').textContent,/Maximum network fee0.000042 ETH/);
+ assert.equal(q('[data-next]').hidden,true);assert.equal(q('dialog').textContent.includes('Pick up request'),false);
  assert.equal(q('[data-summary]').textContent.includes('Confirmations'),false);
  confirmed=true;await [...document.querySelectorAll('.payment-footer button')].find(b=>b.textContent==='Refresh status').onclick();
  assert.equal(q('.step-caption').textContent,'Transfer completed');assert.match(q('[data-summary]').textContent,/Confirmations64/);
- assert.equal(state.calls.filter(c=>c.path==='payments/transfer').length,1);assert.equal(state.calls.filter(c=>c.path==='payment-requests/chain-request').length,2);assert.equal(state.refreshes(),2);
+ assert.equal(state.calls.filter(c=>c.path==='payments/transfer').length,0);assert.equal(state.calls.filter(c=>c.path==='payment-requests/chain-request').length,2);assert.equal(state.refreshes(),1);
 });
 test('administrator blockchain receipt shows actual gas and has no manual pickup or completion controls',async()=>{
  const instruction={from:'Wallet',amount:'1',currency:'ETH',receiverName:'Receiver',destinationLabel:'0x'+'2'.repeat(40),network:'ETHEREUM',reference:'Receipt',networkFeeMaximum:'0.000042',networkFeeCurrency:'ETH'};
@@ -107,43 +100,33 @@ test('changing force payment to normal card clears the code option and restores 
 });
 test('requested copy and labels replace redundant payment headings and sender prompts',()=>{
  setup(undefined,cards);assert.equal(q('.eyebrow'),null);assert.equal(q('dialog').textContent.includes('Account and amount'),false);assert.equal(q('dialog').textContent.includes('Select the account to display its balance.'),false);
- fill('method','CRYPTO');assert.equal(fields().from.disabled,true);assert.match(q('dialog').textContent,/AG and AGi as payment media/);assert.match(q('dialog').textContent,/purchase now/);
  assert.equal(fields().method.querySelector('[value=CODED_CARD]').textContent,'Make a force payment');
 });
 
-test('a wallet payment opens immediately and keeps its exact source while independent selectors load or retry',async()=>{
+test('a new payment opens at once and its independent selectors load or retry without losing what was typed',async()=>{
  const state=setup();
- const wallet={account_id:'chosen-wallet',user_id:'1',wallet_scope:'CUSTODY',network:'ETHEREUM',currency_code:'AVIS',available_balance:'3'};
  const pending=new Map();let accountAttempts=0;
  const read=view=>{
   if(view==='accounts'&&accountAttempts++===0)return Promise.reject(Error('FIAT lookup failed'));
   if(view==='accounts')return Promise.resolve([account]);
   return new Promise(resolve=>pending.set(view,resolve));
  };
- wizard.fromCrypto(wallet.account_id,read);
+ wizard.close();wizard.open({loadRows:read});
  const form=q('form'),tick=()=>new Promise(resolve=>setImmediate(resolve));
  assert.equal(q('dialog').parentElement,document.body);
- assert.equal(fields().method.value,'CRYPTO');
- pending.get('cryptoholdings')([{...wallet,account_id:'another-wallet'}]);
+ assert.deepEqual([...pending.keys()],['transfercards'],'the currency accounts and the cards are read, no crypto holdings any more');
  await tick();
- assert.equal(fields().cryptoAccount.value,'','Send must never substitute another holding');
- pending.get('cryptowallets')([wallet]);
- await tick();
- assert.equal(fields().cryptoAccount.value,wallet.account_id);
- assert.equal(q('[data-source-read=accounts]').closest('label').hidden,true);
- fill('amount','0.25');await next();
- assert.equal(q('.payment-slide[aria-hidden=false]').querySelector('[name=cryptoAddress]'),fields().cryptoAddress);
- assert.deepEqual(state.notices,[]);assert.equal(state.calls.length,0);
- back();fill('method','BANK');
- assert.equal(q('[data-source-read=accounts]').closest('label').hidden,false);
+ assert.match(q('[data-source-read=accounts]').textContent,/could not be loaded/);
+ fill('amount','0.25');
  await q('[data-source-read=accounts] button').onclick();
  assert.equal(q('form'),form);assert.equal(fields().amount.value,'0.25');
  assert.ok(fields().from.querySelector('option[value="'+account.abiq_iban+'"]'));
  assert.equal(q('[data-source-read=accounts]').textContent,'');
  wizard.close();wizard.open();
- pending.get('transfercards')([{...wallet,card_id:'old-card'}]);pending.get('customers')([]);
+ pending.get('transfercards')([{card_id:'old-card',user_id:'1',currency_code:'EUR',available_balance:'1'}]);
  await tick();
- assert.equal(fields().sourceCardId.querySelector('option[value=old-card]'),null);
+ assert.equal(fields().sourceCardId.querySelector('option[value=old-card]'),null,'a read for a closed form fills nothing');
+ assert.deepEqual(state.notices,[]);assert.equal(state.calls.length,0);
 });
 
 test('an expired payment review cannot set an error or change the step in a newly opened form',async()=>{

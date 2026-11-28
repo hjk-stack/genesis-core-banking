@@ -42,7 +42,7 @@ const fixtureScript=[
  "document.querySelector('#signin').hidden=true;",
  "document.querySelector('#workspace').hidden=false;",
  "const api=async(path,body,key)=>{const r=await fetch('/api/'+path,{method:body?'POST':'GET',headers:key?{'idempotency-key':key}:undefined,body:body?JSON.stringify(body):undefined});return r.json();};",
- "createCryptoWorkspace({api,identity:()=>({admin:true}),purchase(){},sell(){},send(w){void api('fixture/send',{accountId:w.account_id,network:w.network});},notice(){}}).mount(document.querySelector('#view'));"
+ "createCryptoWorkspace({api,identity:()=>({admin:true}),purchase(){},sell(){},notice(){}}).mount(document.querySelector('#view'));"
 ].join('\n');
 
 before(async()=>{
@@ -119,13 +119,26 @@ async function verifyGroupedCurrency(page,width){
  await network.selectOption('SOLANA');
  await page.waitForFunction(()=>document.querySelector('[data-wallet="wallet-usdc-solana"] dd')?.textContent==='980.654321');
  assert.equal(await usdc.count(),1);assert.equal(await usdc.locator('dd').nth(1).textContent(),'7');
+ // Send opens the Withdraw window (the PDF's four cards) on the wallet and blockchain chosen in the tile; opening and
+ // closing it asks nothing of the bank.
  const sendSelected=async(accountId,network)=>{
   const mark=calls.length;
-  await Promise.all([
-   page.waitForResponse(response=>response.url()===base+'/api/fixture/send'),
-   usdc.getByRole('button',{name:'Send USDC',exact:true}).click()
-  ]);
-  assert.deepEqual(calls.slice(mark).filter(c=>c.url==='/api/fixture/send').map(c=>c.body),[{accountId,network}]);
+  await usdc.getByRole('button',{name:'Send USDC',exact:true}).click();
+  const withdraw=page.locator('dialog[open]');
+  await withdraw.getByRole('heading',{name:'Withdraw USDC',exact:true}).waitFor();
+  assert.equal(await withdraw.locator('form[data-withdraw]').getAttribute('data-withdraw'),accountId);
+  const chain=withdraw.getByLabel('Network',{exact:true});
+  assert.equal(await chain.inputValue(),accountId);
+  assert.equal(await chain.locator('option:checked').textContent(),network==='SOLANA'?'Solana':'Ethereum');
+  assert.deepEqual(await withdraw.locator('[data-withdraw-step]').allTextContents(),['1Payment data','2Beneficiary','3Amount','4Verification code']);
+  const box=await withdraw.boundingBox();assert.ok(box.x>=0&&box.x+box.width<=width+1,'the Withdraw window must fit the viewport');
+  const fit=await withdraw.evaluate(dialog=>({width:dialog.clientWidth,scroll:dialog.scrollWidth,page:document.documentElement.scrollWidth,viewport:document.documentElement.clientWidth}));
+  assert.ok(fit.scroll<=fit.width+1,'the Withdraw window must not overflow horizontally');assert.ok(fit.page<=fit.viewport,'the Withdraw window must not widen the banking page');
+  await mkdir('test-results',{recursive:true});
+  await page.screenshot({path:'test-results/crypto-withdraw-'+network.toLowerCase()+'-'+width+'.png',fullPage:false});
+  await withdraw.getByRole('button',{name:'Close',exact:true}).click();
+  assert.equal(await page.locator('dialog[open]').count(),0);
+  assert.deepEqual(calls.slice(mark).filter(c=>/withdraw|payments/.test(c.url)),[]);
  };
  await sendSelected('wallet-usdc-solana','SOLANA');
  await usdc.getByRole('button',{name:'Receive USDC',exact:true}).click();

@@ -12,7 +12,7 @@ const brandIcons=Object.freeze({AG:'/crypto-icons/ag.png',AGI:'/crypto-icons/agi
 const icon=a=>{const symbol=String(a.currency_code||a.symbol||'').toUpperCase(),src=brandIcons[symbol]||(a.icon_url&&/^https:\/\/(assets|coin-images)\.coingecko\.com\//.test(a.icon_url)?a.icon_url:'');return src?`<img class="coin-icon" src="${esc(src)}" alt="${esc(a.name||a.currency_code||a.symbol)}" loading="lazy">`:`<span class="coin-icon coin-monogram">${esc(a.currency_code||a.symbol||'AVIS')}</span>`;};
 const details=rows=>`<dl class="crypto-details">${rows.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v??'—')}</dd>`).join('')}</dl>`;
 import {basketPolicyFields,mountBasketPolicy} from './crypto-basket.mjs';
-export function createCryptoWorkspace({api,identity,purchase,registerOffer,sell,send,notice}){
+export function createCryptoWorkspace({api,identity,purchase,registerOffer,sell,notice}){
  let allowanceScroller=null,rollingConverter=null;
  const legacyInactive=()=>isRollingConverterHost(root?.ownerDocument);
  let root,epoch=0,data={},selected=null,dialog=null,delegation=null,advancedExpanded=false,receiveState=null,lifecycle=0,actorKey=null,walletRead=0,walletApplied=0,catalogueRead=0,catalogueApplied=0;
@@ -250,6 +250,78 @@ export function createCryptoWorkspace({api,identity,purchase,registerOffer,sell,
   const sync=native.onchange;native.onchange=()=>{sync();const a=accepted.find(a=>a.asset_id===native.value);picker.querySelector('[data-currency-choice]').innerHTML=a?icon(a)+'<span>'+esc(a.name)+' · '+esc(a.currency_code)+'</span>':'Select currency';picker.querySelectorAll('[data-currency-option]').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.currencyOption===native.value)));};
   picker.querySelectorAll('[data-currency-option]').forEach(b=>b.onclick=()=>{native.value=b.dataset.currencyOption;native.onchange();picker.open=false;});
   picker.querySelector('input').oninput=e=>{const term=e.target.value.trim().toLowerCase();picker.querySelectorAll('[data-currency-option]').forEach(b=>b.hidden=!b.textContent.toLowerCase().includes(term));};
+ }
+ // The Withdraw window (the bank owner's CRYPTO_PLATFORM_Section.pdf, the sending-out cards; "the existing must be deleted"):
+ // Payment data, Beneficiary, Amount, then the Verification code - "normally the google authenticator or the email code" - that
+ // AVIS checks for that withdrawal alone before the bank sends it (src/crypto-withdrawals.mjs). A refusal is said here, in words.
+ function send(holding){
+  const group=walletGroups().find(g=>g.rows.some(r=>r.account_id===holding.account_id)),choices=(group?.rows||[holding]).filter(r=>r.account_id);
+  let chosen=holding,step=0,review=null,busy=false,sent=false,confirmKey='';
+  const steps=['Payment data','Beneficiary','Amount','Verification code'];
+  const balances='<dl class="crypto-withdraw-balances"><dt>Available balance</dt><dd data-withdraw-available></dd><dt>Current balance</dt><dd data-withdraw-current></dd></dl>';
+  const el=modal('Withdraw '+(holding.currency_code||''),`<form class="crypto-withdraw" data-withdraw="${esc(holding.account_id)}" novalidate><ol class="crypto-withdraw-steps">${steps.map((s,i)=>`<li data-withdraw-step="${i}"><span>${i+1}</span>${esc(s)}</li>`).join('')}</ol>
+   <section data-withdraw-panel><p class="crypto-withdraw-coin">${icon(holding)}<strong>${esc(holding.currency_code)}</strong><span>${esc(holding.name||'')}</span></p>${balances}<label>Network<select data-withdraw-network aria-label="Network">${choices.map(r=>`<option value="${esc(r.account_id)}">${esc(networkName(r.network))}</option>`).join('')}</select></label></section>
+   <section data-withdraw-panel hidden><label>Beneficiary’s wallet address<input data-withdraw-address autocomplete="off" spellcheck="false" maxlength="256" aria-label="Beneficiary’s wallet address"></label></section>
+   <section data-withdraw-panel hidden>${balances}<label>Amount<span class="crypto-withdraw-unit"><input data-withdraw-amount inputmode="decimal" autocomplete="off" maxlength="49" aria-label="Amount"><span>${esc(holding.currency_code)}</span></span></label></section>
+   <section data-withdraw-panel hidden><dl class="crypto-withdraw-summary" data-withdraw-summary></dl><label data-withdraw-code-field><span data-withdraw-code-label>Verification code</span><input data-withdraw-code inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="Verification code"></label><p role="status" data-withdraw-status></p></section>
+   <p class="form-error" role="alert" data-withdraw-error></p>
+   <div class="crypto-inline-actions crypto-withdraw-actions"><button type="button" data-withdraw-back>Back</button><button type="button" data-withdraw-resend hidden>Send a new code</button><button type="submit" class="primary" data-withdraw-next>Next</button></div></form>`);
+  const at=s=>el.querySelector(s),panels=[...el.querySelectorAll('[data-withdraw-panel]')],slot=at('[data-withdraw-error]'),next=at('[data-withdraw-next]');
+  const spendable=r=>{const a=allocationUnits(r.available_balance),l=allocationUnits(r.locked_balance);return a!==null&&l!==null?unitsText(a-l):null;};
+  function paint(){
+   panels.forEach((p,i)=>p.hidden=i!==step);
+   el.querySelectorAll('[data-withdraw-step]').forEach((li,i)=>{li.classList.toggle('current',i===step);li.classList.toggle('done',i<step||sent);if(i===step)li.setAttribute('aria-current','step');else li.removeAttribute('aria-current');});
+   el.querySelectorAll('[data-withdraw-available]').forEach(d=>d.textContent=fmt(spendable(chosen))+' '+chosen.currency_code);
+   el.querySelectorAll('[data-withdraw-current]').forEach(d=>d.textContent=fmt(chosen.available_balance)+' '+chosen.currency_code);
+   at('[data-withdraw-back]').hidden=step===0||sent;next.hidden=sent;next.textContent=step===2?'Send code':step===3?'Withdraw':'Next';
+   if(!sent)panels[step].querySelector('input,select')?.focus({preventScroll:true});
+  }
+  function summary(r){
+   const amount=allocationUnits(r.amount),fee=r.fee==null?null:allocationUnits(r.fee);
+   const total=fee!==null&&amount!==null&&r.feeCurrency===r.currency?fmt(unitsText(amount+fee))+' '+r.currency:fmt(r.amount)+' '+r.currency+(r.fee!=null?' + max '+fmt(r.fee)+' '+r.feeCurrency:'');
+   at('[data-withdraw-summary]').innerHTML=`<dt>Amount</dt><dd>${esc(fmt(r.amount))} ${esc(r.currency)}</dd><dt>Network</dt><dd>${esc(networkName(r.network))}</dd><dt>To</dt><dd><code>${esc(r.address)}</code></dd><dt>Fee</dt><dd>${esc(r.fee!=null?'max '+fmt(r.fee)+' '+r.feeCurrency:'—')}</dd><dt>Total</dt><dd>${esc(total)}</dd>`;
+  }
+  // A reviewed withdrawal left without its code (Back, ×) is closed again; nothing of it was booked.
+  const cancelReview=()=>{if(!review||sent)return;const id=review.requestId;review=null;void api('payments/cancel',{requestId:id},crypto.randomUUID()).catch(()=>{});};
+  el.addEventListener('close',cancelReview);
+  async function askCode(){
+   busy=true;slot.textContent='';at('[data-withdraw-status]').textContent='';
+   try{
+    const r=await api('crypto/withdraw/code',{requestId:review.requestId});if(!el.isConnected)return;
+    at('[data-withdraw-code-label]').textContent=r.method==='authenticator'?'Google Authenticator code':'Email code';
+    at('[data-withdraw-status]').textContent=r.method==='email'?'A code was sent to your email.':'';at('[data-withdraw-resend]').hidden=r.method!=='email';
+   }catch(e){if(el.isConnected)error(e,slot);}finally{busy=false;}
+  }
+  const chooser=at('[data-withdraw-network]');chooser.value=holding.account_id;chooser.onchange=()=>{chosen=choices.find(r=>r.account_id===chooser.value)||chosen;paint();};
+  at('[data-withdraw-back]').onclick=()=>{if(busy)return;slot.textContent='';if(step===3)cancelReview();step=Math.max(0,step-1);paint();};
+  at('[data-withdraw-resend]').onclick=()=>{if(!busy&&review)void askCode();};
+  at('[data-withdraw]').onsubmit=async e=>{
+   e.preventDefault();if(busy||sent)return;slot.textContent='';
+   if(step===0){step=1;paint();return;}
+   if(step===1){if(!at('[data-withdraw-address]').value.trim()){slot.textContent='Enter the beneficiary’s wallet address.';return;}step=2;paint();return;}
+   if(step===2){
+    const amount=at('[data-withdraw-amount]').value.trim();
+    if(!/^\d{1,30}(\.\d{1,18})?$/.test(amount)||!/[1-9]/.test(amount)){slot.textContent='Enter the amount to withdraw.';return;}
+    busy=true;next.disabled=true;
+    try{
+     const r=await api('crypto/withdraw/review',{cryptoAccount:chosen.account_id,address:at('[data-withdraw-address]').value.trim(),amount},crypto.randomUUID());
+     if(!el.isConnected)return;
+     review=r;confirmKey=crypto.randomUUID();summary(r);at('[data-withdraw-code]').value='';step=3;paint();busy=false;await askCode();
+    }catch(err){if(el.isConnected)error(err,slot);}finally{busy=false;next.disabled=false;}
+    return;
+   }
+   const code=at('[data-withdraw-code]').value.trim();
+   if(!/^\d{6}$/.test(code)){slot.textContent='Enter the six-digit code.';return;}
+   busy=true;next.disabled=true;
+   try{
+    const r=await api('crypto/withdraw/confirm',{requestId:review.requestId,code},confirmKey);if(!el.isConnected)return;
+    sent=true;at('[data-withdraw-code-field]').hidden=true;at('[data-withdraw-resend]').hidden=true;
+    at('[data-withdraw-status]').textContent=r.tx_hash?'Withdrawal sent · '+r.tx_hash:(r.mode||r.delivery_mode)==='MANUAL'?'Withdrawal recorded · Administration sends it':'Withdrawal sent';
+    paint();notice?.('Withdrawal sent');
+    try{const fresh=await api('views/cryptowallets');data.cryptowallets=fresh.rows||[];renderWallets();}catch{}
+   }catch(err){if(el.isConnected)error(err,slot);}finally{busy=false;next.disabled=false;}
+  };
+  paint();
  }
  function receive(key,mode='receive'){
   const group=walletGroup(key);if(!group)return;
