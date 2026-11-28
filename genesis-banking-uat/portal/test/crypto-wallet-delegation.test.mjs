@@ -58,3 +58,24 @@ test('owner can release a settled allocation exactly once and the reserved balan
  const b=await balances();assert.equal(b.locked_balance,'0.000000000000000000');
  assert.equal((await core.list(customer,'walletdelegations')).find(row=>row.delegation_id===allocation.delegation_id).state,'REVOKED');
 });
+
+test('registered custody token uses the same allocation, selection, robot limit and release as the funding scroller',async()=>{
+ const {cryptoLedgerAccount}=await import('../src/crypto/rolling-ledger.mjs');
+ const {robotWalletAllowance}=await import('../src/robot-wallet-allowance.mjs');
+ const currency='CUSTEST',network='SOLANA';
+ const id=await cryptoLedgerAccount(pool,{userId:'1',currency,network,scope:'CUSTODY'});
+ const backing=await cryptoLedgerAccount(pool,{owner:'HOT_WALLET',currency,network,bucket:'CHAIN_CUSTODY',category:'ASSET'});
+ await core.post(pool,owner,'fixture-security-post','TEST_OPENING',currency,[{accountId:backing,direction:'DEBIT',amount:'1'},{accountId:id,direction:'CREDIT',amount:'1'}]);
+ const input={accountId:id,amount:'0.75',consent:true};
+ await assert.rejects(core.delegateWalletTrading(customer,input,'unregistered-security'),/CRYPTO_APPROVAL_REQUIRED/);
+ await pool.query("INSERT INTO avis_core_v2.crypto_assets(asset_id,currency_code,name,source) VALUES('rolling:test',$1,'Test holding','SECURITY')",[currency]);
+ await pool.query("INSERT INTO avis_core_v2.crypto_asset_networks(asset_id,network,contract_address,decimals,approved,verified_at) VALUES('rolling:test',$1,'fixture',6,true,now())",[network]);
+ const delegated=await core.delegateWalletTrading(customer,input,'custody-allocation');
+ await assert.rejects(core.delegateWalletTrading(customer,{...input,amount:'0.26'},'over-custody-balance'),/INSUFFICIENT_FUNDS/);
+ const row=(await core.list(customer,'tradingallowances')).find(r=>r.account_id===id);
+ assert.equal(row.quantity,'0.750000000000000000');assert.equal(row.enabled,false);
+ await core.selectWalletTrading(customer,{accountId:id,enabled:true,expectedVersion:row.version},'select-custody');
+ assert.equal((await robotWalletAllowance(pool,{user_id:'1',base_asset:currency})).quantity,row.quantity);
+ await core.revokeWalletTrading(customer,{delegationId:delegated.delegationId},'release-custody');
+ assert.ok(!(await core.list(customer,'tradingallowances')).some(r=>r.account_id===id));
+});

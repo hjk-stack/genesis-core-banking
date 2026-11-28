@@ -73,7 +73,13 @@ export async function ratifyPortfolioRegister(core,actor,input,key){
    const custody=await one('SELECT identifier FROM avis_core_v2.portfolio_abiq_accounts WHERE user_id=$1',[owner]);
    if(custody?.identifier!==input.portfolioIban||['token','crypto'].includes(meta.kind))fault('INVALID_FIELD','abiq');
   }
-  const extra=terms(input),total=securityValue(decimal(qty),meta.denomination,decimal(market),meta.quoteBasis,meta.currency);
+  const extra=terms(input);
+  const walletTerms={};
+  for(const field of ['deliveryTerms','sellingTerms']){
+   const value=optional(input[field]??p?.register_terms?.[field],field,256);
+   if(value)walletTerms[field]=value;
+  }
+  const total=securityValue(decimal(qty),meta.denomination,decimal(market),meta.quoteBasis,meta.currency);
   if(input.portfolioValue!==undefined&&number(input.portfolioValue,'portfolioValue')!==number(total,'portfolioValue'))fault('INVALID_FIELD','portfolioValue');
   if(p&&reserved&&await one("SELECT 1 FROM avis_core_v2.solana_rolling_issuances WHERE position_id=$1 AND status IN ('SIGNED','BOOKED')",[p.position_id])){
    if(number(p.market_price,'marketPrice')!==market||Object.keys(extra).some(k=>String(p.register_terms?.[k]??'')!==extra[k]))fault('REGISTER_IN_USE','marketPrice',409);
@@ -113,7 +119,7 @@ export async function ratifyPortfolioRegister(core,actor,input,key){
     await db.query("INSERT INTO avis_core_v2.treasury_opening_positions(booking_id,source_system,source_reference,owner_user_id,asset_class,asset_code,asset_name,isin,quantity,destination,booking_reference,booked_by) VALUES($1,$10,$2,$3,'SECURITY',$4,$5,$6,$7,'TREASURY_PORTFOLIO',$8,$9)",[booking,extra.sourceReference,owner,meta.isin||id,meta.name,meta.isin,decimal(qty),'TREASURY:'+booking,actor.id,'REGISTER:'+owner]);
    }
   }
-  const pid=p?.position_id||randomUUID(),values=[pid,id,owner,decimal(qty),decimal(issue),decimal(market),booking,JSON.stringify(extra)];
+  const pid=p?.position_id||randomUUID(),values=[pid,id,owner,decimal(qty),decimal(issue),decimal(market),booking,JSON.stringify({...extra,...walletTerms})];
   if(p)await db.query('UPDATE avis_core_v2.portfolio_positions SET register_removed=false,quantity=$4,issuing_price=$5,market_price=$6,treasury_booking_id=$7,register_terms=$8,version=version+1,updated_at=now() WHERE position_id=$1 AND security_id=$2 AND user_id=$3',values);
   else await db.query('INSERT INTO avis_core_v2.portfolio_positions(position_id,security_id,user_id,quantity,issuing_price,market_price,treasury_booking_id,register_terms) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',values);
   await movement(pid,qty,number(p?.quantity||'0','quantity'));

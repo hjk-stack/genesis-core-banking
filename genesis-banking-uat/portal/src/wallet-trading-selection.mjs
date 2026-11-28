@@ -32,7 +32,7 @@ export async function walletTradingAllowances(pool, actor) {
    SELECT c.asset_id,c.name,c.icon_url FROM avis_core_v2.crypto_assets c
    WHERE c.currency_code=a.currency_code ORDER BY c.asset_id LIMIT 1
   ) asset ON true
-  WHERE a.owner_type='USER' AND a.wallet_scope='FUNDING'
+  WHERE a.owner_type='USER' AND a.wallet_scope IN ('FUNDING','CUSTODY')
    AND a.account_category='LIABILITY' AND a.network IS NOT NULL
    AND ($1::bigint IS NULL OR a.user_id=$1)
   ORDER BY d.quantity DESC,a.currency_code,a.network,a.user_id,a.account_id`,
@@ -53,7 +53,7 @@ export async function setWalletTradingSelection(core, actor, input, key) {
    FROM avis_core_v2.ledger_accounts WHERE account_id=$1 FOR UPDATE`, [intent.accountId])).rows[0];
   if (!account || actor.customerUserId && String(account.user_id) !== String(actor.customerUserId))
    fault('FORBIDDEN', 'accountId', 403);
-  if (account.owner_type !== 'USER' || account.wallet_scope !== 'FUNDING' ||
+  if (account.owner_type !== 'USER' || !['FUNDING','CUSTODY'].includes(account.wallet_scope) ||
       account.account_category !== 'LIABILITY' || !account.network)
    fault('CRYPTO_WALLET_REQUIRED', 'accountId');
   await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['wallet-trading:'+String(account.user_id)+':'+String(account.currency_code).toLowerCase()]);

@@ -18,7 +18,7 @@ export async function robotWalletAllowance(pool, robot) {
    AND d.user_id=a.user_id AND d.network=a.network AND d.currency_code=a.currency_code
   LEFT JOIN avis_core_v2.wallet_trading_selections s ON s.account_id=a.account_id
   WHERE a.user_id=$1 AND lower(a.currency_code)=lower($2)
-   AND a.owner_type='USER' AND a.wallet_scope='FUNDING' AND a.account_category='LIABILITY'
+   AND a.owner_type='USER' AND a.wallet_scope IN ('FUNDING','CUSTODY') AND a.account_category='LIABILITY'
   GROUP BY a.account_id,a.available_balance,a.locked_balance,s.enabled
  ) SELECT EXISTS(SELECT 1 FROM wallets) AS governed,
  COALESCE(sum(GREATEST(0,LEAST(quantity,locked_balance,available_balance)))
