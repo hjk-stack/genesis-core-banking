@@ -240,6 +240,13 @@ export class TransferMethods extends PaymentRegister {
   return this.operation(actor,'CANCEL_ASSET_TRANSFER',input,key,async(db,k)=>{
    const r=(await db.query('SELECT * FROM avis_core_v2.asset_transfer_requests WHERE request_id=$1 FOR UPDATE',[input.requestId])).rows[0];
    if(r.status==='CANCELLED')return {id:r.request_id,status:r.status};
+   // A request reviewed and never sent holds nothing: its own reviewer closes it (the Withdraw window's Back or ×), as a
+   // blockchain send's review is closed (crypto-wallet-transfers.mjs).
+   if(r.status==='REVIEW'){
+    if(r.actor_id!==actor.id)fault('PAYMENT_REQUEST_NOT_FOUND','requestId',404);
+    await db.query("UPDATE avis_core_v2.asset_transfer_requests SET status='CANCELLED' WHERE request_id=$1",[r.request_id]);
+    return {id:r.request_id,status:'CANCELLED'};
+   }
    if(r.status!=='OUTGOING')fault('PAYMENT_REQUEST_CLOSED','requestId');
    const hold=await this.networkAccount(db,'SUSPENSE_OUTBOUND',r.currency_code,r.network,r.request_id);
    const journalId=await this.post(db,actor,k,'TRANSFER_CANCELLED',r.instruction.reference,[line(hold,'DEBIT',r.amount),line(r.source_account_id,'CREDIT',r.amount)],r.reservation_journal_id);

@@ -47,6 +47,17 @@ test('AVIS answers are said in plain words: sign in again, wait, code not accept
  await assert.rejects(code(answer(200,{method:'sms'})),refused('CRYPTO_WITHDRAW_UNAVAILABLE'));
 });
 
+test('an AVIS answer is read piece by piece only to 8 KiB: a long one is cut off, never held whole',async()=>{
+ // Two megabytes, a kilobyte at a time: only the first nine are read.
+ let pieces=0;
+ const long=new ReadableStream({pull(controller){if(++pieces>2048)return controller.close();controller.enqueue(new Uint8Array(1024).fill(32));}});
+ const code=fetcher=>new CryptoWithdrawals(pool([row()]),{fetcher}).code(admin,{requestId},'capability');
+ await assert.rejects(code(async()=>new Response(long)),refused('CRYPTO_WITHDRAW_UNAVAILABLE',503));
+ assert.ok(pieces<=12,'reading stops at the limit');
+ await assert.rejects(code(async()=>new Response(JSON.stringify({method:'authenticator'}),{headers:{'content-length':'9000'}})),refused('CRYPTO_WITHDRAW_UNAVAILABLE',503),
+  'an answer that says it is larger is not read');
+});
+
 test('only the code AVIS accepted for exactly this withdrawal sends it, as the reviewed message',async()=>{
  const sent=[],invoke=async(method,input,key)=>{sent.push({method,input,key});return {current_status:'OUTGOING',chain_status:'SUBMITTED',tx_hash:'0x'+'c'.repeat(64)};};
  const {operation,digest}=withdrawalOperation(row());

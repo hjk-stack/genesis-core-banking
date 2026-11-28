@@ -23,13 +23,19 @@ export function withdrawalOperation(row){
 export class CryptoWithdrawals {
  constructor(pool,{fetcher=fetch}={}){this.pool=pool;this.fetcher=fetcher;}
 
- // AVIS's answer, read to at most 8 KiB as the admission status is: its sign-in refusal, a wait, a code not accepted, or none.
+ // AVIS's answer, read piece by piece to at most 8 KiB as the admission status is (workstation-admission.mjs), so a longer one is
+ // never held whole: its sign-in refusal, a wait, a code not accepted, or none.
  async avis(url,body){
   let response,answer=null;
   try{response=await this.fetcher(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(8000),
    headers:{'content-type':'application/json',accept:'application/json'},body:JSON.stringify(body)});}
   catch{fault('CRYPTO_WITHDRAW_UNAVAILABLE',null,503);}
-  try{const text=await response.text();if(text.length<=8192)answer=JSON.parse(text);}catch{answer=null;}
+  try{
+   if(Number(response.headers?.get('content-length'))>8192)throw Error('too long');
+   const chunks=[];let size=0;
+   for await(const part of response.body??[]){size+=part.length;if(size>8192)throw Error('too long');chunks.push(Buffer.from(part));}
+   answer=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  }catch{answer=null;}
   if(response.ok&&answer&&typeof answer==='object')return answer;
   if(response.status===401&&/admission verification/i.test(String(answer?.error||'')))fault('CRYPTO_WITHDRAW_SIGN_IN',null,403);
   if(response.status===429)fault('CRYPTO_WITHDRAW_WAIT','code',429);
