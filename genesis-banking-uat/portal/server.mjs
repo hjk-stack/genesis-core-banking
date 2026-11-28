@@ -644,6 +644,7 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
    if(path==='/api/crypto/basket/procurement')return send(res,200,await basket.procurement(actor,body,req.headers['idempotency-key']));
    if(path==='/api/crypto/basket/price')return send(res,200,await basket.market(null,body,actor));
    if(path==='/api/crypto/basket/confirm')return send(res,200,await basket.confirmAccount(actor,body));
+   if(path==='/api/crypto/basket/card')return send(res,200,await basket.cardForBuyer(actor,body.id));
    if(path==='/api/crypto/basket/policy')return send(res,200,await basket.setPolicy(actor,body,req.headers['idempotency-key']));
    if(path==='/api/crypto/basket/lot')return send(res,200,await basket.registerLot(actor,body,req.headers['idempotency-key']));
    if(path==='/api/crypto/basket/card-terms')return send(res,200,await basket.setCard(actor,body,req.headers['idempotency-key']));

@@ -199,6 +199,13 @@ export class CryptoBasket {
   const buyer=await this.buyer(this.pool,actor);
   const r=(await this.pool.query('SELECT * FROM '+S+'crypto_basket_orders WHERE order_id=$1 AND buyer_id=$2',[id,buyer])).rows[0];
   if(!r)reject('BASKET_ORDER',null,404);return this.publicOrder(r);}
+ // Back from Stripe's cancel link, the Purchase window's buyer opens Stripe's page of their own card order again; a page
+ // Stripe has since closed or completed releases or books the order as before (providerSession).
+ async cardForBuyer(actor,id){if(!uuid(id))reject('BASKET_ORDER',null,404);
+  const buyer=await this.buyer(this.pool,actor);
+  const r=(await this.pool.query('SELECT * FROM '+S+'crypto_basket_orders WHERE order_id=$1 AND buyer_id=$2',[id,buyer])).rows[0];
+  if(!r||r.method!=='CARD'||!r.stripe_session||!['RESERVED','CARD_OPEN'].includes(r.status))reject('BASKET_ORDER',null,404);
+  return this.providerSession(r);}
  async reserve(db,r){
   if(r.status!=='QUOTED'||new Date(r.expires_at)<=new Date())reject('BASKET_REVIEW');
   if(String(r.buyer_id)===r.terms.seller)reject('BASKET_SELF');
@@ -291,14 +298,16 @@ export class CryptoBasket {
   });if(r.status==='PAID')return this.publicOrder(r);return this.providerSession(r);
  }
  async providerSession(r,config=this.stripeMode(r.terms?.publishableKey)){
-  // Back to the bank page whose Purchase window opened the payment, otherwise to the AVIS.Land checkout as before.
+  // Back to the bank page whose Purchase window opened the payment, otherwise to the AVIS.Land checkout as before. Stripe's
+  // cancel link tells the window that the card was not paid, so it offers that page again or a new purchase.
   const back=(await this.pool.query('SELECT return_origin FROM '+S+'crypto_basket_sessions WHERE session_id=$1',[r.session_id])).rows[0]?.return_origin;
   const base='https://api.stripe.com/v1/checkout/sessions',returnUrl=back?back+'/?crypto_purchase='+r.order_id+'#wallets':'https://avis.land/avispay/checkout?source=crypto&own=1&order='+r.order_id;
+  const cancelUrl=back?back+'/?crypto_purchase='+r.order_id+'&card=cancelled#wallets':returnUrl;
   const embedded=r.stripe_mode==='embedded',form=new URLSearchParams({mode:'payment',client_reference_id:r.order_id,
    'metadata[source]':'AVISPAY_CRYPTO_BASKET','metadata[order_id]':r.order_id,'payment_intent_data[metadata][source]':'AVISPAY_CRYPTO_BASKET','payment_intent_data[metadata][order_id]':r.order_id,
    'line_items[0][price_data][currency]':r.fiat.toLowerCase(),'line_items[0][price_data][unit_amount]':r.terms.totalMinor,
    'line_items[0][price_data][product_data][name]':'AVISPay · '+r.quantity.replace(/\.?0+$/,'')+' '+r.asset+' · '+r.network,'line_items[0][quantity]':'1',
-   expires_at:String(Math.floor(Date.parse(r.expires_at)/1000)),...(embedded?{ui_mode:'embedded_page',return_url:returnUrl}:{success_url:returnUrl,cancel_url:returnUrl})});
+   expires_at:String(Math.floor(Date.parse(r.expires_at)/1000)),...(embedded?{ui_mode:'embedded_page',return_url:returnUrl}:{success_url:returnUrl,cancel_url:cancelUrl})});
   let response;
   try{response=await this.stripe.fetcher(r.stripe_session?base+'/'+encodeURIComponent(r.stripe_session):base,{
    method:r.stripe_session?'GET':'POST',redirect:'error',headers:{authorization:'Bearer '+config.key,'Stripe-Version':'2026-11-18.endive','content-type':'application/x-www-form-urlencoded','idempotency-key':'crypto-basket-'+r.order_id},

@@ -147,20 +147,27 @@ test('a storefront invoice is priced by the issuing store and cannot be marked p
 });
 
 // The bank's own Purchase window (public/crypto-workspace.mjs): its card payment pays on Stripe's own page - the bank page runs no
-// outside script - and comes back to that bank page; a session opened for the AVIS.Land checkout keeps its return there.
+// outside script - and comes back to that bank page, by Stripe's cancel link marked unpaid, where its buyer may open the same
+// Stripe page again; a session opened for the AVIS.Land checkout keeps its return there.
 test('a card payment from the bank Purchase window pays on Stripe\'s page and returns to that bank page',async()=>{
  const previous=stripe.env.STRIPE_PUBLISHABLE_KEY,sessionOf=async token=>(await db.query('SELECT return_origin FROM avis_core_v2.crypto_basket_sessions WHERE token_hash=$1',[createHash('sha256').update(token).digest('hex')])).rows[0];
- const original=stripe.fetcher;let sessions=0;stripe.fetcher=async(url,options)=>{const response=await original(url,options);session.id='cs_test_Window'+(++sessions);return response;};
+ const original=stripe.fetcher,made={};let sessions=0;
+ stripe.fetcher=async(url,options)=>{
+  if(options.method==='GET')return {ok:true,json:async()=>made[decodeURIComponent(url.split('/').at(-1))]};
+  const response=await original(url,options);session.id='cs_test_Window'+(++sessions);made[session.id]=session;return response;};
  stripe.env.STRIPE_PUBLISHABLE_KEY='pk_test_ExampleOnly';
  try{
   const customer=await core.openCustomer(admin,{fullName:'Window buyer',accountType:'PERSONAL',currencies:['EUR']},key()),windowBuyer={id:'customer-window',customerUserId:customer.userId};
   const {token}=await engine.start(windowBuyer,'https://bank.example.test');assert.equal((await sessionOf(token)).return_origin,'https://bank.example.test');
   const r=await order(token,'CARD','0.01');assert.equal(r.status,'QUOTED');
   assert.match((await engine.card(token,r.id)).checkoutUrl,/^https:\/\/checkout\.stripe\.com\//,'Stripe\'s own page, though an embedded form is configured');
-  assert.equal(form.get('success_url'),'https://bank.example.test/?crypto_purchase='+r.id+'#wallets');assert.equal(form.get('cancel_url'),form.get('success_url'));assert.equal(form.get('ui_mode'),null);
+  assert.equal(form.get('success_url'),'https://bank.example.test/?crypto_purchase='+r.id+'#wallets');assert.equal(form.get('ui_mode'),null);
+  assert.equal(form.get('cancel_url'),'https://bank.example.test/?crypto_purchase='+r.id+'&card=cancelled#wallets','the cancel link marks the card unpaid');
+  assert.match((await engine.cardForBuyer(windowBuyer,r.id)).checkoutUrl,/^https:\/\/checkout\.stripe\.com\//,'the buyer opens the same Stripe page again');
+  assert.equal(sessions,1,'no second Stripe page for the same order');await assert.rejects(engine.cardForBuyer(buyer,r.id),/BASKET_ORDER/,'nobody else can');
   stripe.env.STRIPE_PUBLISHABLE_KEY=previous;
   const own=await engine.start(windowBuyer),other=await order(own.token,'CARD','0.01');assert.equal((await sessionOf(own.token)).return_origin,null);
-  await engine.card(own.token,other.id);assert.equal(form.get('success_url'),'https://avis.land/avispay/checkout?source=crypto&own=1&order='+other.id);
+  await engine.card(own.token,other.id);assert.equal(form.get('success_url'),'https://avis.land/avispay/checkout?source=crypto&own=1&order='+other.id);assert.equal(form.get('cancel_url'),form.get('success_url'));
   await assert.rejects(db.query("UPDATE avis_core_v2.crypto_basket_sessions SET return_origin='javascript:alert(1)' WHERE token_hash=$1",[createHash('sha256').update(token).digest('hex')]),/check constraint/i,'only an https page is kept');
  }finally{stripe.fetcher=original;if(previous===undefined)delete stripe.env.STRIPE_PUBLISHABLE_KEY;else stripe.env.STRIPE_PUBLISHABLE_KEY=previous;}
 });
