@@ -22,16 +22,25 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
    return {status:response.status,data};
   }catch{return invalid(502,'The converter connection could not be completed.');}
  }
+ // The opening register also lists historical receipts without a portfolio position.
+ // Current positions carry their receipt status from the Portfolio Management query.
+ const openingReceipts=actor=>Promise.resolve().then(()=>readTreasury(actor)).catch(()=>[]);
  return async function request({method,path,actor,body,idempotencyKey,privateDesk}){
   if(!privateDesk||!actor?.admin||actor.customerUserId)return invalid(403,'Use the rolling converter in Administration.');
   if(!path.startsWith(BANK_CONVERTER_PREFIX+'/'))return invalid(404,'Converter action not found.');
   const upstream=CONVERTER_ADMIN_PREFIX+path.slice(BANK_CONVERTER_PREFIX.length);
 
   if(method==='POST'&&!UUID.test(idempotencyKey||''))return invalid(400,'Converter request identity is required.');
+  const positionRoute=/^\/position\/(portfolio:[0-9a-f]{64})$/.exec(path.slice(BANK_CONVERTER_PREFIX.length));
+  if(positionRoute&&method==='GET'){
+   const sources=portfolioSources(await readPositions(actor),await openingReceipts(actor));
+   const selected=sources.find(s=>s.key===positionRoute[1])?.p;
+   return selected?{status:200,data:{positionId:selected.position_id,bookingId:selected.treasury_booking_id||null}}:invalid(404,'Select a current Portfolio Management holding.');
+  }
   const wallet=/^\/wallet\/(portfolio:[0-9a-f]{64})$/.exec(path.slice(BANK_CONVERTER_PREFIX.length));
   if(wallet&&((method==='GET'&&readWallet)||(method==='POST'&&createWallet))){
    if(method==='POST'&&(body?.action!=='create'||Object.keys(body).length!==1))return invalid(422,'Choose a wallet action.');
-   const [positions,treasury]=await Promise.all([readPositions(actor),readTreasury(actor)]);
+   const [positions,treasury]=await Promise.all([readPositions(actor),openingReceipts(actor)]);
    const source=portfolioSources(positions,treasury).find(s=>s.key===wallet[1]);
    if(!source?.p)return invalid(404,'Select a current Portfolio Management holding.');
    return {status:200,data:method==='POST'?await createWallet(actor,source.p,idempotencyKey):{...await readWallet(source.p),asset:source.key}};
@@ -47,7 +56,7 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
    try{
     const data=await booking({id,method,actor,body,key:idempotencyKey,
      readTerms:async()=>{
-      const [exported,positions,treasury]=await Promise.all([fromExchange('GET',recordPath+'/nautilus.json'),readPositions(actor),readTreasury(actor)]);
+      const [exported,positions,treasury]=await Promise.all([fromExchange('GET',recordPath+'/nautilus.json'),readPositions(actor),openingReceipts(actor)]);
       const record=exported.token,source=portfolioSources(positions,treasury).find(s=>s.key===record?.assetKey);
       const metadata=Object.hasOwn(source?.p?.register_terms||{},'issuerName')?[]:(await fromExchange('GET',CONVERTER_ADMIN_PREFIX+'/assets')).metadata;
       return {record,metadata,bookingId:source?.t.booking_id,positionId:source?.p?.position_id};
@@ -65,7 +74,7 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
    const writing=method==='POST';
    if(writing&&(!body||Object.keys(body).some(k=>!['asset','revision'].includes(k))||!/^portfolio:[0-9a-f]{64}$/.test(body.asset||'')||!/^[0-9a-f]{64}$/.test(body.revision||'')))return invalid(400,'Select a current Treasury security.');
    try{
-    const [positions,treasury]=await Promise.all([readPositions(actor),readTreasury(actor)]);
+    const [positions,treasury]=await Promise.all([readPositions(actor),openingReceipts(actor)]);
     const selected=portfolioSources(positions,treasury).filter(s=>!writing||s.key===body.asset);
     const needsCatalogue=selected.some(({p,t})=>!t.manually_ratified&&!Object.hasOwn(p?.register_terms||{},'issuerName'));
     let metadata=[];
@@ -77,7 +86,9 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
     if(!writing){
      if(readBalances){
       const sources=new Map(selected.filter(s=>s.p).map(s=>[s.key,s.p]));
-      const balances=await readBalances([...sources.values()].map(p=>p.position_id));
+      let balances=[];
+      try{balances=await readBalances([...sources.values()].map(p=>p.position_id));}
+      catch(error){console.error('Portfolio wallet balances:',error.code||error.name);}
       const byPosition=new Map(balances.map(b=>[b.position_id,b]));
       for(const asset of assets){
        const p=sources.get(asset.key);if(!p)continue;

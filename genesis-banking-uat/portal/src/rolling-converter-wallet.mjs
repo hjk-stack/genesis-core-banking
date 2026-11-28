@@ -5,9 +5,9 @@ import {encryptKey,newWallet,validAddress} from './crypto/networks.mjs';
 export async function portfolioWallet(core,position){
  const owner=position.user_id;
  const receipt=(await core.pool.query("SELECT record_id,address_id,mint,wallet_address,status FROM avis_core_v2.solana_rolling_issuances WHERE position_id=$1 AND status IN ('SIGNED','BOOKED')",[position.position_id])).rows[0];
- const addresses=(await core.pool.query(`SELECT d.address_id::text AS id,d.public_address AS address
-  FROM avis_core_v2.user_deposit_addresses d JOIN avis_core_v2.crypto_wallet_keys k USING(address_id) WHERE d.user_id=$1 AND d.network='SOLANA'
-   AND ($2::bigint IS NULL OR d.address_id=$2) ORDER BY d.is_primary DESC,d.address_id`,[owner,receipt?.address_id||null])).rows;
+ const addresses=(await core.pool.query(`SELECT d.address_id::text AS id,d.public_address AS address,(k.address_id IS NOT NULL) AS managed
+  FROM avis_core_v2.user_deposit_addresses d LEFT JOIN avis_core_v2.crypto_wallet_keys k USING(address_id) WHERE d.user_id=$1 AND d.network='SOLANA'
+   AND ($2::bigint IS NULL OR d.address_id=$2) ORDER BY (k.address_id IS NOT NULL) DESC,d.is_primary DESC,d.address_id`,[owner,receipt?.address_id||null])).rows;
  const wallets=await Promise.all(addresses.filter(w=>validAddress('SOLANA',w.address)).map(async w=>({...w,qr:await QRCode.toDataURL(w.address,{margin:4,width:160})})));
  const [balance]=receipt?.status==='BOOKED'&&wallets.some(w=>w.address===receipt.wallet_address)
   ?await portfolioWalletBalances(core,[position.position_id]):[];

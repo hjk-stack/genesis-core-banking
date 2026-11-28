@@ -182,3 +182,11 @@ test('a directly registered Portfolio Management position feeds the selector, wa
  assert.equal(snapshots[0].portfolio.amount,a.amount);assert.equal(snapshots[0].portfolio.key,key);
  assert.ok(allowedConverterMessage('/wallet/'+key));assert.equal(allowedConverterMessage('/wallet/'+key,{action:'create'}),false);
 });
+
+test('current positions carrying a verified receipt also load when the separate opening register is unavailable',async()=>{
+ const request=createRollingConverterAdminClient({env,readPositions:async()=>[{...stock,current_treasury_receipt:true,treasury_source_reference:'PLC register',market_price:'100',register_terms:{issuerName:'AVISPay PLC'}}],
+  readTreasury:async()=>{throw Error('offline');},fetcher:async()=>{throw Error('unexpected catalogue read');}});
+ const result=await request({method:'GET',path:BANK_CONVERTER_PREFIX+'/assets',actor,privateDesk:true});
+ assert.equal(result.status,200);assert.equal(result.data.assets[0].key,portfolioKey(stockBooking));assert.equal(result.data.assets[0].amount,'10000000000.00');
+ assert.equal(result.data.assets[0].sourceReference,'PLC register');
+});

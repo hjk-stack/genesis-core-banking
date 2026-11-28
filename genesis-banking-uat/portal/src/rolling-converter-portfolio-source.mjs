@@ -16,7 +16,8 @@ export function portfolioSources(rows,treasury){
  const sources=[];
  for(const p of rows){
   if(p?.account_role!=='INSTITUTION'||p.register_removed||!uuid.test(p.position_id)||!uuid.test(p.security_id)||['token','crypto'].includes(p.kind))continue;
-  const receipt=p.treasury_booking_id&&treasury.find(t=>t.booking_id===p.treasury_booking_id&&t.position_id===p.position_id&&t.security_id===p.security_id&&String(t.owner_user_id)===String(p.user_id)&&!t.register_removed&&t.asset_class==='SECURITY'&&t.destination==='TREASURY_PORTFOLIO');
+  const receipt=p.current_treasury_receipt===true?{booking_id:p.treasury_booking_id,source_reference:p.treasury_source_reference}:
+   p.current_treasury_receipt!==false&&p.treasury_booking_id&&treasury.find(t=>t.booking_id===p.treasury_booking_id&&t.position_id===p.position_id&&t.security_id===p.security_id&&String(t.owner_user_id)===String(p.user_id)&&!t.register_removed&&t.asset_class==='SECURITY'&&t.destination==='TREASURY_PORTFOLIO');
   if(p.treasury_booking_id&&!receipt)continue;
   sources.push({p,t:receipt||{},key:receipt?portfolioKey(receipt.booking_id):positionKey(p.position_id)});
  }
