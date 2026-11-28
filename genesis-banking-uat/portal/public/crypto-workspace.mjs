@@ -1,7 +1,6 @@
 import {mountRollingConverterAdmin,isRollingConverterHost} from './rolling-converter-admin.mjs';
 import {mountTradingPanel} from './trading-panel.mjs';
 import {mountWalletTradingScroller} from './wallet-trading-scroller.mjs';
-import {openPortfolioRegister} from './portfolio-register.mjs';
 import {openTreasurySource} from './treasury-source.mjs';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=v=>{if(v===null||v===undefined)return '—';const value=String(v),decimal=/^([+-]?\d+)(?:\.(\d*))?$/.exec(value);if(!decimal)return value;const whole=decimal[1].replace(/\B(?=(\d{3})+(?!\d))/g,','),fraction=(decimal[2]||'').replace(/0+$/,'');return whole+(fraction?'.'+fraction:'');};
@@ -327,7 +326,11 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
  // AVIS checks for that withdrawal alone before the bank sends it (src/crypto-withdrawals.mjs). A refusal is said here, in words.
  async function portfolioWalletAction(action,info,onUpdated){
   const version=lifecycle,who=actorKey,active=()=>currentContext(version,who)&&isAdmin(),panel=q('[data-rolling-converter]');
-  if(action==='edit')return openPortfolioRegister({api,modal,positionId:info.positionId,bookingId:info.bookingId||'',isCurrent:active,onSaved:()=>{dialog?.close();onUpdated();}});
+  if(action==='edit'){
+   const {openPortfolioRegister}=await import('./portfolio-register.mjs');
+   if(active())await openPortfolioRegister({api,modal,positionId:info.positionId,bookingId:info.bookingId||'',isCurrent:active,onSaved:()=>{dialog?.close();onUpdated();}});
+   return;
+  }
   if(action==='create'){
    const el=modal('Create Solana receiving wallet','<p>Create the receiving wallet for the selected portfolio holder?</p><button type="button" data-create>Create wallet</button><p role="alert"></p>');
    el.querySelector('[data-create]').onclick=async e=>{const button=e.currentTarget;button.disabled=true;try{await api('crypto/rolling-converter/wallet/'+info.asset,{action:'create'},crypto.randomUUID());if(active()&&el.open){el.close();onUpdated();}}catch(err){error(err,el.querySelector('[role=alert]'));button.disabled=false;}};
