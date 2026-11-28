@@ -2,7 +2,7 @@ import {generatorOptions,availableGeneratorNumbers,issueGeneratorNumber,assignGe
 import http from 'node:http';
 import {processAbiqRequest} from './src/abiq-interface.mjs';
 import {readFile} from 'node:fs/promises';
-import {createHash,randomBytes} from 'node:crypto';
+import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import pg from 'pg';
 import {fault,text} from './src/core.mjs';
@@ -25,6 +25,7 @@ import {LiveMarketFeed} from './src/trading/live-market.mjs';
 import {CoinApiIndexResearch,readCoinApiIndexResearch} from './src/trading/coinapi-index-research.mjs';
 import {scanFinalizedEthereumDeposits} from './src/crypto-deposit-monitor.mjs';
 import {CRYPTO_MESSAGES} from './src/crypto-workspace.mjs';
+import {solanaBooking,recoverSolanaBookings} from './src/rolling-converter-solana.mjs';
 import {createRollingConverterAdminClient,BANK_CONVERTER_PREFIX,legacyConversionAction} from './src/rolling-converter-admin-client.mjs';
 import {CustomerAccess} from './src/customer-access.mjs';
 import {processAvis8583} from './src/pos-switch.mjs';
@@ -191,7 +192,7 @@ FIN_DRAFT_REGISTERED:'This incoming transfer is registered and is not changed an
 // the owner gave them FinTerminal access; tests give their own.
 export function createBankServer({pool,authenticate,release='local',secureCookies=true,transferOptions={},finTerminalAccess=(_req,admission)=>admission?.person??null}) {
  const core=new TradingRobotCore(pool,transferOptions),customerAccess=new CustomerAccess(core),attempts=new Map(),indexService=new IndexServiceAuthenticator(pool,{env:core.secretEnv,fetcher:transferOptions.indexServiceFetcher||core.cryptoFetch});
- const rollingConverter=createRollingConverterAdminClient({env:core.secretEnv,fetcher:transferOptions.rollingConverterFetcher||fetch,readPositions:actor=>core.list(actor,'securitypositions'),readTreasury:actor=>core.list(actor,'treasurypositions')});
+ const rollingConverter=createRollingConverterAdminClient({booking:solanaBooking(core),env:core.secretEnv,fetcher:transferOptions.rollingConverterFetcher||fetch,readPositions:actor=>core.list(actor,'securitypositions'),readTreasury:actor=>core.list(actor,'treasurypositions')});
  const stripePos=transferOptions.stripePos||new StripeWebPos(pool,{env:transferOptions.secretEnv||process.env,fetcher:transferOptions.stripeFetch||fetch});
  const basket=new CryptoBasket(core,stripePos),storeWallet=new StoreWallet(basket);
  const posControl=new CheckoutPosControl(pool),ipControl=new CheckoutIpControl(pool),posAuth=new CheckoutPosAuthenticator(pool,{fetcher:transferOptions.posServiceFetcher||fetch});
@@ -677,12 +678,18 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
  });
  // Expiry is authoritative on each read/write and swept independently so pending
  // requests close even if no checkout or administrator is currently online.
+ const bookingSweep=setInterval(()=>void recoverSolanaBookings(pool,async id=>{
+  const result=await rollingConverter({method:'POST',path:BANK_CONVERTER_PREFIX+'/solana/'+id,
+   actor:{id:'rolling-solana-settlement',admin:true},body:{action:'refresh'},idempotencyKey:randomUUID(),privateDesk:true});
+  if(result.status!==200)throw Error('Solana settlement refresh');
+ }).catch(error=>console.error(JSON.stringify({operation:'SOLANA_BOOKING_RECOVERY',code:error.code||'SOLANA_BOOKING_REFRESH'}))),30000);
+ bookingSweep.unref?.();
  const ipExpirySweep=setInterval(()=>void ipControl.expire().catch(error=>console.error(JSON.stringify({operation:'IP_REQUEST_EXPIRY',code:error.code||'IP_EXPIRY'}))),30000);
  ipExpirySweep.unref?.();
  const posExpirySweep=setInterval(()=>void posControl.expirePending().catch(error=>
    console.error(JSON.stringify({operation:'POS_REQUEST_EXPIRY',code:error.code||'POS_SWEEP'}))),30000);
  posExpirySweep.unref?.();
- server.once('close',()=>{clearInterval(posExpirySweep);clearInterval(ipExpirySweep);void finListener.stop();});
+ server.once('close',()=>{clearInterval(bookingSweep);clearInterval(posExpirySweep);clearInterval(ipExpirySweep);void finListener.stop();});
  return server;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){

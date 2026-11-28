@@ -54,6 +54,8 @@ test('only the authorized bank administration can prepare a freshly resolved por
  positions=[position];
  assert.equal((await request(input)).data.status,'PREPARED');
  assert.equal(posted.portfolio.key,asset.key);
+ assert.equal(posted.portfolio.totalValue,'490000000.00');assert.equal(posted.portfolio.unitValue,'980.00');
+ assert.deepEqual(['cusip','issuingPrice','sourceReference'].map(k=>posted.portfolio[k]),['','','']);
 });
 test('bridge messages are confined to current portfolio selections and retired issuance is distinct from settlement',()=>{
  const asset=portfolioConverterAssets([position],metadata,treasury)[0];
@@ -96,4 +98,14 @@ test('stock value per share and full holding value are separate from available c
  assert.equal(result.unitValue,'2.75');assert.equal(result.totalValue,'275000000.00');assert.equal(result.amount,'220000000.00');
  assert.equal(result.issuingPrice,'1');assert.equal(result.sourceReference,'recorded custody receipt');
  assert.equal(portfolioConverterAssets([{...share,available_quantity:'0'}],metadata,[treasury[1]])[0].totalValue,'275000000.00');
+});
+
+test('bank settlement publishes signed receipts privately; browser routes cannot supply a receipt or signing instruction',async()=>{
+ const record='/records/AVRT-20261128-A1B2C3/receipt',path='/solana/AVRT-20261128-A1B2C3';
+ const request=createRollingConverterAdminClient({env,booking:async()=>({id:'example'}),fetcher:()=>assert.fail('unexpected upstream call')});
+ for(const [suffix,body] of [[record,{mint:'made-up',signature:'made-up'}],[path,{action:'issue'}]]){
+  assert.equal(allowedConverterMessage(suffix,body),false);
+  assert.equal((await request({method:'POST',path:BANK_CONVERTER_PREFIX+suffix,body,actor,privateDesk:false,idempotencyKey:randomUUID()})).status,403);
+ }
+ assert.equal((await request({method:'POST',path:BANK_CONVERTER_PREFIX+record,body:{},actor,privateDesk:true,idempotencyKey:randomUUID()})).status,404);
 });

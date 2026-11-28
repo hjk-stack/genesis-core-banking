@@ -48,6 +48,7 @@ export function portfolioConverterAssets(rows,metadata=[],treasury=[]){
  });
 }
 export function portfolioSnapshot(asset){
- const {key,assetClass,issuerName,issuerId,isinOrWkn,currency,amount,dateOfIssue,revision}=asset;
- return {key,assetClass,issuerName,issuerId,isinOrWkn,currency,amount,dateOfIssue,revision};
+ const fields=["key","assetClass","issuerName","issuerId","isinOrWkn","currency","amount","dateOfIssue","revision",
+  "unitValue","totalValue","cusip","issuingPrice","sourceReference","quantity","availableQuantity","marketPrice","denomination","quoteBasis"];
+ return Object.fromEntries(fields.map(field=>[field,asset[field]]));
 }

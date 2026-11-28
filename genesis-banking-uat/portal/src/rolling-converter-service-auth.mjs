@@ -11,7 +11,7 @@ const HASH = /^[0-9a-f]{64}$/;
 export function converterAdminRoute(method,path){
   const suffix=String(path).startsWith(CONVERTER_ADMIN_PREFIX+"/")?path.slice(CONVERTER_ADMIN_PREFIX.length):"";
   return method==="GET" && (suffix==="/assets" || /^\/records\/AVRT-\d{8}-[0-9A-F]{6}\/nautilus\.json$/.test(suffix))
-    || method==="POST" && (suffix==="/records" || /^\/records\/AVRT-\d{8}-[0-9A-F]{6}\/loop$/.test(suffix));
+    || method==="POST" && (suffix==="/records" || /^\/records\/AVRT-\d{8}-[0-9A-F]{6}\/(?:loop|receipt)$/.test(suffix));
 }
 export function converterBody(method,body){
   if(method==="GET")return "";

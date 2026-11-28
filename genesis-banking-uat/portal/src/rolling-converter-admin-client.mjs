@@ -1,10 +1,10 @@
 import {CONVERTER_WEB_ORIGIN,CONVERTER_ADMIN_PREFIX,converterAdminRoute,converterBody,signConverterRequest} from './rolling-converter-service-auth.mjs';
-import {portfolioConverterAssets,portfolioSnapshot} from './rolling-converter-portfolio-source.mjs';
+import {portfolioConverterAssets,portfolioSnapshot,portfolioKey} from './rolling-converter-portfolio-source.mjs';
 export const BANK_CONVERTER_PREFIX='/api/crypto/rolling-converter';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const invalid=(status,message)=>({status,data:{code:'ROLLING_CONVERTER_REQUEST',message}});
 export function legacyConversionAction(action){return ['HUB','DEPLOY','CAP','MINT'].includes(action);}
-export function createRollingConverterAdminClient({env=process.env,fetcher=fetch,readPositions=async()=>{throw Error('Portfolio source is not configured');},readTreasury=async()=>{throw Error('Treasury source is not configured');}}={}){
+export function createRollingConverterAdminClient({env=process.env,fetcher=fetch,booking,readPositions=async()=>{throw Error('Portfolio source is not configured');},readTreasury=async()=>{throw Error('Treasury source is not configured');}}={}){
  async function upstreamRequest({method,upstream,actor,body,idempotencyKey}){
   try{
    const raw=converterBody(method,body);
@@ -26,8 +26,32 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
   if(!privateDesk||!actor?.admin||actor.customerUserId)return invalid(403,'Use the rolling converter in Administration.');
   if(!path.startsWith(BANK_CONVERTER_PREFIX+'/'))return invalid(404,'Converter action not found.');
   const upstream=CONVERTER_ADMIN_PREFIX+path.slice(BANK_CONVERTER_PREFIX.length);
-  if(!converterAdminRoute(method,upstream))return invalid(404,'Converter action not found.');
+
   if(method==='POST'&&!UUID.test(idempotencyKey||''))return invalid(400,'Converter request identity is required.');
+  const issue=/^\/solana\/(AVRT-\d{8}-[0-9A-F]{6})$/.exec(path.slice(BANK_CONVERTER_PREFIX.length));
+  if(issue&&booking&&['GET','POST'].includes(method)){
+   const id=issue[1],recordPath=CONVERTER_ADMIN_PREFIX+'/records/'+id;
+   async function fromExchange(method,upstream,body){
+    const result=await upstreamRequest({method,upstream,body,actor});
+    if(result.status!==200)throw Object.assign(new Error(result.data.message),{rollingIssue:true,status:result.status});
+    return result.data;
+   }
+   try{
+    const data=await booking({id,method,actor,body,key:idempotencyKey,
+     readTerms:async()=>{
+      const [exported,registry,treasury]=await Promise.all([fromExchange('GET',recordPath+'/nautilus.json'),fromExchange('GET',CONVERTER_ADMIN_PREFIX+'/assets'),readTreasury(actor)]);
+      const record=exported.token;
+      return {record,metadata:registry.metadata,bookingId:treasury.find(t=>portfolioKey(t.booking_id)===record?.assetKey)?.booking_id};
+     },
+     publish:receipt=>fromExchange('POST',recordPath+'/receipt',receipt)});
+    return {status:200,data};
+   }catch(error){
+    if(error.rollingIssue)return invalid(error.status,error.message);
+    if(error.code==='CRYPTO_CONNECTOR')return invalid(502,'The Solana RPC did not confirm this request. Refresh the booking to check its signature.');
+    throw error;
+   }
+  }
+  if(upstream.endsWith('/receipt')||!converterAdminRoute(method,upstream))return invalid(404,'Converter action not found.');
   if(upstream===CONVERTER_ADMIN_PREFIX+'/assets'||upstream===CONVERTER_ADMIN_PREFIX+'/records'){
    const writing=method==='POST';
    if(writing&&(!body||Object.keys(body).some(k=>!['asset','revision'].includes(k))||!/^portfolio:[0-9a-f]{64}$/.test(body.asset||'')||!/^[0-9a-f]{64}$/.test(body.revision||'')))return invalid(400,'Select a current Treasury security.');
