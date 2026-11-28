@@ -223,9 +223,10 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
    ${isAdmin()?`<section class="crypto-section"><div class="crypto-section-heading"><div><span class="crypto-section-number">V</span><h2>Accepted currencies & blockchains</h2></div><button data-market-refresh>Refresh market prices</button></div><p class="form-error" role="alert" data-catalogue-error>${firstError('cryptocatalogue','cryptonetworks')}</p><div class="crypto-admin-filter"><input type="search" data-catalogue-search aria-label="Search accepted currencies" placeholder="Search ${data.cryptocatalogue.length} currencies"><span>Green switches enable customer selection on that blockchain.</span></div><div class="crypto-catalogue" data-catalogue></div><details class="crypto-connectors"><summary>Blockchain API connections</summary><div>${data.cryptonetworks.map(n=>`<p><strong>${esc(n.name)}</strong> · ${esc(n.kind)} <button data-probe="${esc(n.code)}">Check API</button><span data-probe-result="${esc(n.code)}"></span></p>`).join('')}</div></details></section>`:''}`;
   q('[data-refresh]').onclick=()=>mount(target);target.querySelectorAll('[data-add-asset]').forEach(b=>b.onclick=addAsset);q('[data-purchase]').onclick=()=>buy(null);if(isAdmin())void mountBasketPolicy(target,api,registerOffer);q('[data-sell]').onclick=sell;
   renderWallets();syncReceiveOptions();renderSecurityWallets();
-  // Back from Stripe's card page (src/crypto-basket.mjs returns here), or a purchase asked for from another page: its window.
-  const page=target.ownerDocument.defaultView,returned=new URLSearchParams(page.location.search).get('crypto_purchase');
-  if(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(returned||'')){page.history.replaceState(null,'',page.location.pathname+page.location.hash);purchaseAsked=false;buy(null,returned);}
+  // Back from Stripe's card page (src/crypto-basket.mjs returns here, its cancel link with card=cancelled), or a purchase asked
+  // for from another page: its window.
+  const page=target.ownerDocument.defaultView,query=new URLSearchParams(page.location.search),returned=query.get('crypto_purchase');
+  if(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(returned||'')){page.history.replaceState(null,'',page.location.pathname+page.location.hash);purchaseAsked=false;buy(null,returned,query.get('card')==='cancelled');}
   else if(purchaseAsked){purchaseAsked=false;buy(null);}
   if(legacyInactive()&&isAdmin())rollingConverter=mountRollingConverterAdmin({host:q('[data-rolling-converter]'),api,isCurrent:()=>isAdmin()&&serial===epoch&&currentContext(context,who)});
   q('[data-market-filter]').onchange=markets;markets();if(isAdmin()){q('[data-channel]').onclick=channel;q('[data-catalogue-search]').oninput=catalogue;catalogue();q('[data-market-refresh]').onclick=async e=>{
@@ -336,8 +337,9 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
  // showing up the checkout in a full web page that is a totally bug. Must be as shown in the pdf example in 4 different horizontal
  // scroller steps". It runs the bank's own purchase (src/crypto-basket.mjs): its price and treasury quote, then payment from an
  // AVISPay account or a crypto wallet, on Stripe's own card page (which returns here, migration 068), or by transfer.
- // returned: the order a card payment came back for (?crypto_purchase=), shown at Pay until its payment is confirmed.
- function buy(holding,returned){
+ // returned: the order a card payment came back for (?crypto_purchase=), shown at Pay until its payment is confirmed;
+ // cancelled: it came back by Stripe's cancel link unpaid, so the window offers Stripe's page again or a new purchase.
+ function buy(holding,returned,cancelled=false){
   const steps=['Currency','Payment method','Quote','Pay'];
   let step=returned?3:0,busy=false,token=null,state=null,order=null,requestKey=crypto.randomUUID(),priceRead=0,priceTimer=null,pollTimer=null;
   const el=modal('Purchase crypto',`<form class="crypto-withdraw crypto-purchase" data-purchase-window novalidate><ol class="crypto-withdraw-steps">${steps.map((s,i)=>`<li data-purchase-step="${i}"><span>${i+1}</span>${esc(s)}</li>`).join('')}</ol>
@@ -360,6 +362,9 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
   const status=r=>r.status==='PAID'?'Payment received · '+amount(r.quantity)+' '+r.asset+' credited to your wallet.':r.status==='AWAITING_TRANSFER'?'Send the exact amount with this reference by '+new Date(r.expiresAt).toLocaleString()+'.'
    :['CARD_OPEN','RESERVED','PROCESSING'].includes(r.status)?'Awaiting card payment confirmation.':r.status==='REVIEW'?'This payment is in review.':r.status==='SOURCING'?'Treasury quote requested.'
    :['EXPIRED','FAILED'].includes(r.status)?'Request a fresh quote.':r.status==='QUOTED'?'Quote valid until '+new Date(r.expiresAt).toLocaleTimeString()+'.':'';
+  // Back by Stripe's cancel link unpaid: Stripe's page of the same order once more (retry), or a new purchase (again).
+  const again=()=>Boolean(returned&&cancelled&&order&&!['PAID','PROCESSING','REVIEW'].includes(order.status)),retry=()=>again()&&['RESERVED','CARD_OPEN'].includes(order.status);
+  const stripePage=url=>{const target=new URL(url);if(target.origin!=='https://checkout.stripe.com')throw new Error('The card payment could not be opened.');el.ownerDocument.defaultView.location.assign(target.href);};
   // The purchase session's own calls, as the AVIS.Land checkout makes them (/api/basket-bridge); its token stays in this window.
   async function bridge(action,body={}){
    let response,answer;
@@ -377,14 +382,14 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
    const r=order;if(!r)return;
    if(r.status==='AWAITING_TRANSFER'&&r.transfer)rows(at('[data-purchase-pay]'),[['Beneficiary',r.transfer.beneficiary],['IBAN',r.transfer.account],['BIC',r.transfer.bic],['Reference',r.id.replaceAll('-','').toUpperCase()],['Amount',r.fiat+' '+r.total]]);
    else summary(at('[data-purchase-pay]'));
-   at('[data-purchase-status]').textContent=status(r);
+   at('[data-purchase-status]').textContent=retry()?'Card payment not completed.':status(r);
   }
   function paint(){
    const s=order?.status;
    panels.forEach((p,i)=>p.hidden=i!==step);
    el.querySelectorAll('[data-purchase-step]').forEach((li,i)=>{li.classList.toggle('current',i===step);li.classList.toggle('done',i<step||s==='PAID');if(i===step)li.setAttribute('aria-current','step');else li.removeAttribute('aria-current');});
-   at('[data-purchase-back]').hidden=step===0||Boolean(returned)||step===3&&s!=='QUOTED';at('[data-purchase-refresh]').hidden=step!==2;
-   next.hidden=step===3&&s!=='QUOTED';next.disabled=busy||step===2&&s!=='QUOTED';
+   at('[data-purchase-back]').hidden=step===0||!again()&&(Boolean(returned)||step===3&&s!=='QUOTED');at('[data-purchase-refresh]').hidden=step!==2;
+   next.hidden=step===3&&s!=='QUOTED'&&!retry();next.disabled=busy||step===2&&s!=='QUOTED';
    next.textContent=step===2?'Pay':step===3?purchasePay[order?.method]||'Pay':'Next';
   }
   function fields(){
@@ -429,18 +434,26 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
     }
     if(order.method==='CARD'){
      const r=await bridge('card',{id:order.id});if(!el.isConnected)return;
-     if(r.checkoutUrl){const target=new URL(r.checkoutUrl);if(target.origin!=='https://checkout.stripe.com')throw new Error('The card payment could not be opened.');el.ownerDocument.defaultView.location.assign(target.href);return;}
+     if(r.checkoutUrl)return stripePage(r.checkoutUrl);
      if(!r.status)throw new Error('The card payment could not be opened.');
      order={...order,status:r.status};showPay();return;
     }
     const r=await bridge('transfer',{id:order.id});if(!el.isConnected)return;order=r;showPay();
    }catch(err){if(el.isConnected)error(err,slot);}finally{busy=false;if(el.isConnected)paint();}
   }
+  // Stripe's page of the same order once more (src/crypto-basket.mjs cardForBuyer); one Stripe has completed meanwhile is booked.
+  async function reopen(){
+   busy=true;paint();
+   try{
+    const r=await api('crypto/basket/card',{id:order.id});if(!el.isConnected)return;if(r.checkoutUrl)return stripePage(r.checkoutUrl);
+    order={...order,status:r.status};showPay();if(r.status==='PAID')await refreshWallets();
+   }catch(err){if(el.isConnected)error(err,slot);}finally{busy=false;if(el.isConnected)paint();}
+  }
   // Back from Stripe's card page: the bank books the payment on Stripe's notice; the window shows it once it is booked.
   async function track(id,tries=0){
    try{
     const r=await api('crypto/basket/orders/'+encodeURIComponent(id));if(!el.isConnected)return;order=r;showPay();paint();
-    if(['CARD_OPEN','RESERVED','PROCESSING'].includes(r.status)&&tries<20)pollTimer=setTimeout(()=>void track(id,tries+1),3000);
+    if(!cancelled&&['CARD_OPEN','RESERVED','PROCESSING'].includes(r.status)&&tries<20)pollTimer=setTimeout(()=>void track(id,tries+1),3000);
     else if(r.status==='PAID')await refreshWallets();
    }catch(err){if(el.isConnected)error(err,slot);}
   }
@@ -459,14 +472,16 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
   wallet.onchange=()=>{order=null;requestKey=crypto.randomUUID();};
   quantity.oninput=()=>{order=null;requestKey=crypto.randomUUID();clearTimeout(priceTimer);priceTimer=setTimeout(()=>void price(),350);};
   el.addEventListener('close',()=>{clearTimeout(priceTimer);clearTimeout(pollTimer);});
-  at('[data-purchase-back]').onclick=()=>{if(busy)return;slot.textContent='';step=Math.max(0,step-1);fields();paint();};
+  at('[data-purchase-back]').onclick=()=>{if(busy)return;slot.textContent='';
+   if(returned){returned=null;cancelled=false;order=null;step=0;requestKey=crypto.randomUUID();clearTimeout(pollTimer);void load();return;}
+   step=Math.max(0,step-1);fields();paint();};
   at('[data-purchase-refresh]').onclick=()=>{if(busy)return;slot.textContent='';void quote(true);};
   at('[data-purchase-window]').onsubmit=async e=>{
    e.preventDefault();if(busy)return;slot.textContent='';
    if(step===0){if(!state)return;if(!valid(quantity.value.trim())){slot.textContent='Enter the quantity to purchase.';return;}step=1;fields();paint();return;}
    if(step===1){if(method()==='CRYPTO'&&!wallet.value){slot.textContent='Choose the wallet to pay from.';return;}step=2;paint();await quote(false);return;}
    if(step===2){if(order?.status!=='QUOTED')return;step=3;showPay();paint();return;}
-   if(order?.status==='QUOTED')await pay();
+   if(order?.status==='QUOTED')await pay();else if(retry())await reopen();
   };
   paint();
   if(returned)void track(returned);else void load();

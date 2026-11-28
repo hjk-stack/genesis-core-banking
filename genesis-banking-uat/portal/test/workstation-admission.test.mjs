@@ -287,5 +287,7 @@ test('the Purchase window names its bank page for a card payment to return to; t
   const window=await start({window:true}),checkout=await start({});
   assert.equal(window.status,200);assert.equal(checkout.status,200);
   assert.equal(await returnOf(window),WORKSTATION_BANK_ORIGIN);assert.equal(await returnOf(checkout),null);
+  const reopen=await bank.request('/api/crypto/basket/card',{method:'POST',headers:{cookie,origin:WORKSTATION_BANK_ORIGIN,'content-type':'application/json','sec-fetch-site':'same-origin','x-csrf-token':json(login).csrf},body:JSON.stringify({id:'00000000-0000-4000-8000-000000000099'})});
+  assert.deepEqual([reopen.status,json(reopen).code],[404,'BASKET_ORDER'],'Stripe\'s page opens again only for the buyer\'s own open card order');
  }finally{await bank.close();}
 });

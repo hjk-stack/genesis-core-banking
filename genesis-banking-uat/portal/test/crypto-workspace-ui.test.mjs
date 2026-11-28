@@ -576,3 +576,28 @@ test('back from Stripe\'s card page, the window shows the order at Pay until the
   assert.equal(calls.some(c=>c.path==='crypto/basket/start'),false,'no new purchase is started');
  }finally{mock.timers.reset();}
 });
+
+test('back by Stripe\'s cancel link, the window offers Stripe\'s page of the same order again or a new purchase',async()=>{
+ const id='77777777-7777-4777-8777-777777777777',calls=[];
+ const bridge=purchaseBridge((action,body)=>priced(action,body)||[404,{message:'Unexpected '+action}]);
+ await mount({cryptowallets:[usdcHolding('ETHEREUM')],cryptocatalogue:[usdcAsset()],cryptonetworks:networkRows},()=>{},async(path,input)=>{
+  calls.push({path,input});
+  if(path==='crypto/basket/orders/'+id)return {id,status:'CARD_OPEN',asset:'USDC',network:'ETHEREUM',quantity:'10',fiat:'EUR',method:'CARD',principal:'9.20',fee:'0.30',total:'9.50',expiresAt:'2026-11-28T23:30:00.000Z'};
+  if(path==='crypto/basket/card')return {id:input.id,status:'EXPIRED'};
+  if(path==='crypto/basket/start')return {token:'d'.repeat(64)};
+  throw new Error('Unexpected '+path);
+ },undefined,'https://bank.invalid/?crypto_purchase='+id+'&card=cancelled#wallets');
+ await settle();
+ const box=document.querySelector('dialog [data-purchase-window]'),submit=()=>box.onsubmit({preventDefault(){}}),next=box.querySelector('[data-purchase-next]'),back=box.querySelector('[data-purchase-back]');
+ assert.equal(dom.window.location.search,'','the return address is not kept');
+ assert.equal(steps(box),3);assert.equal(box.querySelector('[data-purchase-status]').textContent,'Card payment not completed.');
+ assert.deepEqual([next.hidden,next.textContent,back.hidden],[false,'Pay by card',false],'Stripe\'s page again, or a new purchase');
+ assert.equal(calls.filter(c=>c.path==='crypto/basket/orders/'+id).length,1,'no waiting for a payment that was cancelled');
+ await submit();
+ assert.deepEqual(calls.filter(c=>c.path==='crypto/basket/card').map(c=>c.input),[{id}],'Stripe\'s page of the same order');
+ assert.equal(box.querySelector('[data-purchase-status]').textContent,'Request a fresh quote.','a page Stripe has closed meanwhile');
+ assert.deepEqual([next.hidden,back.hidden],[true,false]);
+ back.click();await settle();
+ assert.equal(steps(box),0);assert.deepEqual(calls.filter(c=>c.path==='crypto/basket/start').map(c=>c.input),[{window:true}],'a new purchase');
+ assert.ok(bridge.some(c=>c.action==='state'));assert.equal(box.querySelector('[data-purchase-asset]').options.length,3);
+});
