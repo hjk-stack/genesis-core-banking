@@ -42,6 +42,7 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
  ${numberField('issuingPrice','Issuing price')}${numberField('marketPrice','Market price')}
  ${numberField('portfolioValue','Portfolio value')}${field('availableValue','Available holding value','inputmode="decimal"')}
  ${field('haircut','Haircut (%)','inputmode="decimal"')}${field('sourceReference','Custody / source reference','maxlength="128"')}
+ ${field('deliveryTerms','Delivery terms','maxlength="256"')}${field('sellingTerms','Selling terms','maxlength="256"')}
  </div>${field('reference','Revision reference','maxlength="128"')}</fieldset></div>
  <p class="payment-error" role="alert"></p><div class="payment-footer"><button type="button" data-remove>Delete register entry</button><button type="submit" class="primary">Save holding</button></div></form>`);
  const form=dialog.querySelector('form'),e=form.elements,remove=form.querySelector('[data-remove]'),error=form.querySelector('[role=alert]');
@@ -70,7 +71,7 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
   const s=securities.find(x=>x.security_id===e.securityId.value);
   position=original||positions.find(p=>p.security_id===s?.security_id&&String(p.user_id)===String(source?.owner_user_id||e.userId.value));
   const terms={...identityByBooking.get(source?.booking_id),...position?.register_terms};
-  for(const [k,v] of Object.entries({name:s?.name??source?.asset_name,shortName:s?.short_name,kind:s?.kind||(source?.asset_code==='AVISPAY-PLC-SHARES'?'share':source?.isin?'bond':'share'),isin:s?.isin??source?.isin,cusip:s?.cusip,currency:s?.currency_code,denomination:trim(s?.denomination||'1'),quoteBasis:s?.quote_basis||'UNIT',quantity:trim(position?.quantity??source?.quantity),reserved:trim(position?.reserved_quantity||'0'),issuingPrice:trim(position?.issuing_price??s?.reference_price),marketPrice:trim(position?.market_price??s?.reference_price),issuerName:terms.issuerName,issuerId:terms.issuerId,dateOfIssue:terms.dateOfIssue,haircut:terms.haircut,wkn:terms.wkn,assetClass:terms.assetClass,sourceReference:terms.sourceReference??source?.source_reference,abiq:position?.portfolio_abiq_iban||source?.portfolio_abiq_iban||positions.find(p=>String(p.user_id)===e.userId.value&&p.portfolio_abiq_iban)?.portfolio_abiq_iban}))set(k,v);
+  for(const [k,v] of Object.entries({name:s?.name??source?.asset_name,shortName:s?.short_name,kind:s?.kind||(source?.asset_code==='AVISPAY-PLC-SHARES'?'share':source?.isin?'bond':'share'),isin:s?.isin??source?.isin,cusip:s?.cusip,currency:s?.currency_code,denomination:trim(s?.denomination||'1'),quoteBasis:s?.quote_basis||'UNIT',quantity:trim(position?.quantity??source?.quantity),reserved:trim(position?.reserved_quantity||'0'),issuingPrice:trim(position?.issuing_price??s?.reference_price),marketPrice:trim(position?.market_price??s?.reference_price),deliveryTerms:terms.deliveryTerms,sellingTerms:terms.sellingTerms,issuerName:terms.issuerName,issuerId:terms.issuerId,dateOfIssue:terms.dateOfIssue,haircut:terms.haircut,wkn:terms.wkn,assetClass:terms.assetClass,sourceReference:terms.sourceReference??source?.source_reference,abiq:position?.portfolio_abiq_iban||source?.portfolio_abiq_iban||positions.find(p=>String(p.user_id)===e.userId.value&&p.portfolio_abiq_iban)?.portfolio_abiq_iban}))set(k,v);
   if(!terms.assetClass)set('assetClass',defaultClass[e.kind.value]||'');
   e.haircut.placeholder=({'corporate-stock':'15',bond:'10',cds:'5'})[e.assetClass.value]||'';
   remove.hidden=!(position||source);removeConfirm=false;remove.textContent='Delete register entry';error.textContent='';accounts();valuation();
@@ -117,7 +118,7 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
    if(original&&!original.treasury_booking_id)payload.bookingId='';
    payload.assignedUserId=payload.userId;
   }
-  if(action==='save')for(const k of ['name','shortName','kind','assetClass','issuerName','issuerId','isin','wkn','cusip','dateOfIssue','currency','denomination','quoteBasis','quantity','issuingPrice','marketPrice','portfolioValue','haircut','sourceReference'])payload[k]=e[k].value;
+  if(action==='save')for(const k of ['name','shortName','kind','assetClass','issuerName','issuerId','isin','wkn','cusip','dateOfIssue','currency','denomination','quoteBasis','quantity','issuingPrice','marketPrice','portfolioValue','haircut','sourceReference','deliveryTerms','sellingTerms'])payload[k]=e[k].value;
   const hash=JSON.stringify(payload);if(hash!==previous){previous=hash;key=crypto.randomUUID();}
   busy=true;const fs=form.querySelector('fieldset');fs.disabled=true;for(const b of form.querySelectorAll('button'))b.disabled=true;
   try{await api('portfolio/register',payload,key);if(active())await onSaved(action);}

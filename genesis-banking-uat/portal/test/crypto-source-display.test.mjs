@@ -101,3 +101,16 @@ test('a linked source position retains its identity when a second registered sec
  assert.equal(result.sourceHolding.assetType,'BOND');
  assert.equal(result.sourceHolding.quantity,'11.000000000000000000');
 });
+
+test('Solana QR follows the registered owner and a primary or uniquely selected receiving address',async()=>{
+ const {Keypair}=await import('@solana/web3.js');
+ const address=()=>Keypair.generate().publicKey.toBase58();
+ const first=address(),second=address(),foreign=address(),fixture=fixtures[0];
+ await pool.query("INSERT INTO avis_core_v2.user_deposit_addresses(user_id,network,public_address,is_primary) VALUES(1,'SOLANA',$1,false),(1,'SOLANA',$2,false),(2,'SOLANA',$3,false)",[first,second,foreign]);
+ const read=async()=> (await core.cryptoSecurityDetails(admin,{cardId:fixture.cardId})).solanaWallets;
+ const options=await read();
+ assert.deepEqual(options.map(w=>w.address),[first,second]);assert.ok(options.every(w=>w.userId==='1'&&!w.qr));
+ await pool.query("UPDATE avis_core_v2.user_deposit_addresses SET is_primary=true WHERE public_address=$1",[second]);
+ const [wallet]=await read();assert.equal(wallet.address,second);assert.match(wallet.qr,/^data:image\/png;base64,/);
+ await assert.rejects(core.cryptoSecurityDetails({...admin,customerUserId:'2'},{cardId:fixture.cardId}),e=>e.code==='FORBIDDEN');
+});
