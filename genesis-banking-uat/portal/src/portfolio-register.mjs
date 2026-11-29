@@ -10,13 +10,14 @@ const number=(value,field)=>{
  return /^0+(?:\.0+)?$/.test(value)?0n:money(String(value));
 };
 const optional=(value,field,size)=>value?text(value,field,size):'';
+// "for holdings Haircut must be off from treasury as this is not applicable for a treasury operation about 100value holding":
+// a holding's terms carry no haircut; the converter takes one with each conversion.
 function terms(input){
- const {assetClass='',haircut='',dateOfIssue='',wkn=''}=input;
+ const {assetClass='',dateOfIssue='',wkn=''}=input;
  if(assetClass&&!classes.includes(assetClass))fault('INVALID_FIELD','assetClass');
- if(haircut!==''&&(!/^\d{1,2}(?:\.\d{1,2})?$/.test(haircut)||Number(haircut)>95))fault('INVALID_FIELD','haircut');
  if(dateOfIssue&&(!/^\d{4}-\d\d-\d\d$/.test(dateOfIssue)||!Number.isFinite(Date.parse(dateOfIssue))||new Date(dateOfIssue).toISOString().slice(0,10)!==dateOfIssue))fault('INVALID_FIELD','dateOfIssue');
  if(wkn&&!/^[A-Z0-9]{6}$/.test(wkn))fault('INVALID_FIELD','wkn');
- return {assetClass,haircut,dateOfIssue,wkn,issuerName:optional(input.issuerName,'issuerName',200),issuerId:optional(input.issuerId,'issuerId',40),sourceReference:optional(input.sourceReference,'sourceReference',128)};
+ return {assetClass,dateOfIssue,wkn,issuerName:optional(input.issuerName,'issuerName',200),issuerId:optional(input.issuerId,'issuerId',40),sourceReference:optional(input.sourceReference,'sourceReference',128)};
 }
 export async function ratifyPortfolioRegister(core,actor,input,key){
  if(!actor?.admin||actor.customerUserId)fault('FORBIDDEN',null,403);
@@ -49,6 +50,10 @@ export async function ratifyPortfolioRegister(core,actor,input,key){
    if(previous)p=previous;
   }
   const reserved=number(p?.reserved_quantity||'0','quantity');
+  // The bank owner: "should be called dedicated converter amount and in the treasury should be going to register the dedicated
+  // amount", "Calls 'reserved units'": the dedicated amount sits inside the reserved units; the rest of them is locked by
+  // conversions and open orders.
+  const dedicatedBefore=number(p?.converter_quantity||'0','dedicated'),locked=reserved-dedicatedBefore;
   const activeOrders=()=>one("SELECT 1 FROM avis_core_v2.securities_orders WHERE security_id=$1 AND user_id=$2 AND (status='OPEN' OR status='REVIEW' AND expires_at>now()) LIMIT 1",[id,originalOwner]);
   const movement=async(pid,qty,prior)=>db.query('INSERT INTO avis_core_v2.portfolio_movements(position_id,quantity_delta,resulting_quantity,reference,actor_id) VALUES($1,$2,$3,$4,$5)',[pid,decimal(qty-prior),decimal(qty),reference,actor.id]);
   if(input.action==='remove'){
@@ -68,12 +73,22 @@ export async function ratifyPortfolioRegister(core,actor,input,key){
   if(!['share','bond','note','cd','fund','other','token','crypto'].includes(input.kind)||registered&&(['token','crypto'].includes(registered.kind)!==['token','crypto'].includes(meta.kind)))fault('INVALID_FIELD','kind');
   if(source?.asset_code==='AVISPAY-PLC-SHARES'&&meta.kind!=='share')fault('TREASURY_SECURITY_IDENTITY','kind');
   const qty=number(input.quantity,'quantity'),issue=number(input.issuingPrice,'issuingPrice'),market=number(input.marketPrice,'marketPrice');
-  if(qty<reserved)fault('SECURITY_QUANTITY_RESERVED','quantity');
+  const dedicated=input.dedicated===undefined?dedicatedBefore:number(input.dedicated,'dedicated');
+  if(qty<locked)fault('SECURITY_QUANTITY_RESERVED','quantity');
   if(qty%10n**BigInt(18-meta.quantityDecimals))fault('SECURITY_QUANTITY_PRECISION','quantity');
+  if(dedicated%10n**BigInt(18-meta.quantityDecimals))fault('SECURITY_QUANTITY_PRECISION','dedicated');
+  if(dedicated&&['token','crypto'].includes(meta.kind))fault('INVALID_FIELD','dedicated');
+  if(locked+dedicated>qty)fault('CONVERTER_AMOUNT_TOO_HIGH','dedicated');
   if(input.portfolioIban){
    const custody=await one('SELECT identifier FROM avis_core_v2.portfolio_abiq_accounts WHERE user_id=$1',[owner]);
    if(custody?.identifier!==input.portfolioIban||['token','crypto'].includes(meta.kind))fault('INVALID_FIELD','abiq');
   }
+  // The bank owner: "In account selector must be 'Portfolio Account' as the account number is wrong (Yellow marked is the security
+  // account)": the Correspondent Bank Register account that keeps the holding in custody.
+  // An account picked before stays with the holding even if the register closed it since.
+  const custodyAccount=input.custodyAccountId===undefined?p?.custody_cash_account_id??null:input.custodyAccountId||null;
+  if(custodyAccount&&(['token','crypto'].includes(meta.kind)||String(custodyAccount)!==String(p?.custody_cash_account_id)&&(!uuid.test(String(custodyAccount))||
+   !await one('SELECT 1 FROM avis_core_v2.external_cash_accounts WHERE cash_account_id=$1 AND is_active',[custodyAccount]))))fault('INVALID_FIELD','custodyAccountId');
   const extra=terms(input);
   const walletTerms={};
   for(const field of ['deliveryTerms','sellingTerms']){
@@ -89,7 +104,7 @@ export async function ratifyPortfolioRegister(core,actor,input,key){
   if(registered){
    const changed=registered.name!==meta.name||registered.short_name!==meta.shortName||registered.currency_code!==meta.currency||registered.isin!==meta.isin||registered.cusip!==meta.cusip||number(registered.denomination,'denomination')!==number(meta.denomination,'denomination')||registered.quote_basis!==meta.quoteBasis||registered.kind!==meta.kind;
    if(changed){
-    if(reserved||await one("SELECT 1 FROM avis_core_v2.portfolio_positions WHERE security_id=$1 AND position_id IS DISTINCT FROM $2 AND NOT register_removed UNION ALL SELECT 1 FROM avis_core_v2.securities_orders WHERE security_id=$1 AND (status='OPEN' OR status='REVIEW' AND expires_at>now()) LIMIT 1",[id,positionId||null]))fault('TREASURY_SECURITY_SHARED','name',409);
+    if(locked||await one("SELECT 1 FROM avis_core_v2.portfolio_positions WHERE security_id=$1 AND position_id IS DISTINCT FROM $2 AND NOT register_removed UNION ALL SELECT 1 FROM avis_core_v2.securities_orders WHERE security_id=$1 AND (status='OPEN' OR status='REVIEW' AND expires_at>now()) LIMIT 1",[id,positionId||null]))fault('TREASURY_SECURITY_SHARED','name',409);
     await db.query('UPDATE avis_core_v2.portfolio_securities SET name=$2,short_name=$3,currency_code=$4,isin=$5,cusip=$6,denomination=$7,quote_basis=$8,kind=$9,manually_ratified=true WHERE security_id=$1',args);
    }
   }else await db.query("INSERT INTO avis_core_v2.portfolio_securities(security_id,name,short_name,currency_code,isin,cusip,denomination,quote_basis,kind,quantity_decimals,created_by,source,manually_ratified) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'MANUAL',true)",[...args,meta.quantityDecimals,actor.id]);
@@ -128,9 +143,10 @@ export async function ratifyPortfolioRegister(core,actor,input,key){
     await db.query("INSERT INTO avis_core_v2.treasury_opening_positions(booking_id,source_system,source_reference,owner_user_id,asset_class,asset_code,asset_name,isin,quantity,destination,booking_reference,booked_by) VALUES($1,$10,$2,$3,'SECURITY',$4,$5,$6,$7,'TREASURY_PORTFOLIO',$8,$9)",[booking,extra.sourceReference,owner,meta.isin||id,meta.name,meta.isin,decimal(qty),'TREASURY:'+booking,actor.id,'REGISTER:'+owner]);
    }
   }
-  const pid=p?.position_id||randomUUID(),values=[pid,id,owner,decimal(qty),decimal(issue),decimal(market),booking,JSON.stringify({...extra,...walletTerms})];
-  if(p)await db.query('UPDATE avis_core_v2.portfolio_positions SET register_removed=false,quantity=$4,issuing_price=$5,market_price=$6,treasury_booking_id=$7,register_terms=$8,version=version+1,updated_at=now() WHERE position_id=$1 AND security_id=$2 AND user_id=$3',values);
-  else await db.query('INSERT INTO avis_core_v2.portfolio_positions(position_id,security_id,user_id,quantity,issuing_price,market_price,treasury_booking_id,register_terms) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',values);
+  const pid=p?.position_id||randomUUID(),values=[pid,id,owner,decimal(qty),decimal(issue),decimal(market),booking,JSON.stringify({...extra,...walletTerms}),
+   decimal(locked+dedicated),decimal(dedicated),custodyAccount];
+  if(p)await db.query('UPDATE avis_core_v2.portfolio_positions SET register_removed=false,quantity=$4,issuing_price=$5,market_price=$6,treasury_booking_id=$7,register_terms=$8,reserved_quantity=$9,converter_quantity=$10,custody_cash_account_id=$11,version=version+1,updated_at=now() WHERE position_id=$1 AND security_id=$2 AND user_id=$3',values);
+  else await db.query('INSERT INTO avis_core_v2.portfolio_positions(position_id,security_id,user_id,quantity,issuing_price,market_price,treasury_booking_id,register_terms,reserved_quantity,converter_quantity,custody_cash_account_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',values);
   await movement(pid,qty,number(p?.quantity||'0','quantity'));
   return {id:pid,positionId:pid,bookingId:booking,securityId:id,portfolioValue:total};
  });

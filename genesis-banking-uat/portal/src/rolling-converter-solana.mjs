@@ -28,7 +28,7 @@ export function validateCollateralQuantity(asset,record){
 }
 async function source(db,record,bookingId,positionId,metadata,lock=false){
  const row=(await db.query(`SELECT p.position_id,p.user_id,p.security_id,p.treasury_booking_id,p.version,p.register_terms,u.account_role,
-   p.quantity::text,(p.quantity-p.reserved_quantity)::text AS available_quantity,p.issuing_price::text,p.market_price::text,
+   p.quantity::text,(p.quantity-p.reserved_quantity)::text AS available_quantity,p.converter_quantity::text,p.issuing_price::text,p.market_price::text,
    s.name,s.short_name,s.kind,s.currency_code,s.isin,s.cusip,s.denomination::text,s.quote_basis,
    t.booking_id,t.owner_user_id,t.asset_class,t.asset_name,t.asset_code,t.source_reference,t.destination
    FROM avis_core_v2.portfolio_positions p LEFT JOIN avis_core_v2.treasury_opening_positions t ON p.treasury_booking_id=t.booking_id
@@ -38,6 +38,8 @@ async function source(db,record,bookingId,positionId,metadata,lock=false){
      AND NOT p.register_removed AND NOT EXISTS(SELECT 1 FROM avis_core_v2.treasury_register_retirements rr WHERE rr.booking_id=t.booking_id)`+(lock?' FOR UPDATE OF p FOR SHARE OF s,u':''),[bookingId||null,positionId||null])).rows[0];
  const asset=row&&portfolioConverterAssets([row],metadata,[row])[0];
  const snap=record.treasurySnapshot;
+ // The haircut was typed in the converter for this conversion and prepared with it; the Treasury holding has none.
+ if(asset&&snap?.haircut!==undefined)asset.haircut=snap.haircut;
  if(!asset?.linked||asset.key!==record.assetKey||!asset.amount||asset.amount!==record.amount||asset.currency!==record.currency||
    (asset.isinOrWkn||'SPV-PRIVATE-PLACEMENT')!==record.isinOrWkn||asset.issuerName!==record.issuerName||asset.issuerId!==record.issuerId||asset.dateOfIssue!==record.dateOfIssue||
    (asset.haircut!==undefined&&Number(asset.haircut)!==Number(record.haircutPct))||
@@ -94,7 +96,9 @@ export function solanaBooking(core){
      if(prior)await tx.query('DELETE FROM '+table+" WHERE record_id=$1 AND status='FAILED'",[id]);
      await tx.query('INSERT INTO '+table+`(record_id,token_name,position_id,source_quantity,address_id,wallet_address,mint,token_account,signature,transaction_base64,last_valid_height,status)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'SIGNED')`,[id,record.artId?record.tokenName:record.solana.name,row.position_id,asset.availableQuantity,wallet.address_id,wallet.public_address,signed.mint,signed.account,signed.signature,signed.wire,signed.height]);
-     await tx.query('UPDATE avis_core_v2.portfolio_positions SET reserved_quantity=reserved_quantity+$2,version=version+1 WHERE position_id=$1',[row.position_id,asset.availableQuantity]);
+     // The dedicated units are already reserved in the Treasury; signing hands them from the converter amount to this issuance.
+     const taken=await tx.query('UPDATE avis_core_v2.portfolio_positions SET converter_quantity=converter_quantity-$2,version=version+1 WHERE position_id=$1 AND converter_quantity>=$2 RETURNING position_id',[row.position_id,asset.availableQuantity]);
+     if(!taken.rows.length)issueError('Refresh the Treasury holding before signing.',409);
      return {id,mint:signed.mint,signature:signed.signature};
     });
     r=await readAttempt(db,id);
@@ -128,7 +132,8 @@ export function solanaBooking(core){
      const locked=await readAttempt(tx,id,true);
      if(locked.status!=='SIGNED'||locked.signature!==observed.signature)return {id};
      if(failed){
-      await tx.query('UPDATE avis_core_v2.portfolio_positions SET reserved_quantity=reserved_quantity-$2,version=version+1 WHERE position_id=$1',[locked.position_id,locked.source_quantity]);
+      // A failed issuance hands its units back to the dedicated converter amount; they stay reserved in the Treasury.
+      await tx.query('UPDATE avis_core_v2.portfolio_positions SET converter_quantity=converter_quantity+$2,version=version+1 WHERE position_id=$1',[locked.position_id,locked.source_quantity]);
       await tx.query('UPDATE '+table+" SET status='FAILED' WHERE record_id=$1",[id]);
      }else await book(core,tx,actor,locked,receipt);
      return {id};

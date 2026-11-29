@@ -29,11 +29,54 @@ test('the security editor is compact: smaller text and fields, half the spacing,
  // The editor's own markup carries what the compact styles address: its form, the inputs' grid and the revision line last.
  const dom=new JSDOM('<!doctype html><body></body>',{url:'https://bank.invalid'});windows.push(dom);
  const document=dom.window.document,dialog=document.createElement('dialog');dialog.className='payment-dialog portfolio-dialog';document.body.append(dialog);
- const rows={'views/treasurypositions':[],'views/securitypositions':[],'views/securities':[],'views/customers':[{user_id:'1',full_name:'Example Treasury',account_role:'INSTITUTION'}]};
+ const rows={'views/treasurypositions':[],'views/securitypositions':[],'views/securities':[],'views/customers':[{user_id:'1',full_name:'Example Treasury',account_role:'INSTITUTION'}],'views/nostroclearing':[]};
  await openPortfolioRegister({api:async path=>path in rows?{rows:rows[path]}:{assets:[]},isCurrent:()=>true,onSaved:async()=>{},
   modal:(title,body)=>{dialog.innerHTML='<div class="payment-heading"><h2>'+title+'</h2></div>'+body;return dialog;}});
  const inputs=dialog.querySelector('form.portfolio-register fieldset.portfolio-register-inputs');
  assert.ok(inputs.querySelector(':scope>.payment-grid'));
  assert.equal(inputs.lastElementChild.querySelector('[name]').name,'reference');
- assert.equal(dialog.querySelectorAll('.payment-grid label').length,24);
+ assert.equal(dialog.querySelectorAll('.payment-grid label').length,23);
+});
+
+// The bank owner: "In account selector must be 'Portfolio Account' as the account number is wrong (Yellow marked is the security
+// account)", "for holdings Haircut must be off from treasury", and "should be called dedicated converter amount and in the treasury
+// should be going to register the dedicated amount", "Calls 'reserved units'".
+test('the holding editor picks its Portfolio Account from the Correspondent Bank Register and dedicates a converter amount inside the reserved units',async()=>{
+ const dom=new JSDOM('<!doctype html><body></body>',{url:'https://bank.invalid'});windows.push(dom);
+ const {window}=dom,document=window.document,dialog=document.createElement('dialog');dialog.className='payment-dialog portfolio-dialog';dialog.setAttribute('open','');document.body.append(dialog);
+ const [custody,closed,other]=['31111111-1111-4111-8111-111111111111','32222222-2222-4222-8222-222222222222','33333333-3333-4333-8333-333333333333'];
+ const position={position_id:'11111111-1111-4111-8111-111111111111',security_id:'22222222-2222-4222-8222-222222222222',user_id:'1',version:4,treasury_booking_id:null,
+  quantity:'100.000000000000000000',reserved_quantity:'50.000000000000000000',converter_quantity:'30.000000000000000000',issuing_price:'1',market_price:'2',
+  custody_cash_account_id:closed,register_terms:{haircut:'7.25',sourceReference:'EXAMPLE-REF'}};
+ const rows={'views/treasurypositions':[],'views/securitypositions':[position],'views/customers':[{user_id:'1',full_name:'Example Treasury',account_role:'INSTITUTION'}],
+  'views/securities':[{security_id:position.security_id,name:'Example holding',short_name:'EXH',kind:'share',currency_code:'CHF',denomination:'1',quote_basis:'UNIT',source:'MANUAL'}],
+  'views/nostroclearing':[{cash_account_id:custody,institution_name:'Example Custody Bank',bank_reference:'Securities Custodial',currency_code:'CHF',iban_or_account_no:'EXAMPLE-001',is_active:true},
+   {cash_account_id:closed,institution_name:'Example Closed Bank',bank_reference:'Old custody',currency_code:'USD',iban_or_account_no:'EXAMPLE-002',is_active:false},
+   {cash_account_id:other,institution_name:'Example Other Bank',bank_reference:'Settlement',currency_code:'EUR',iban_or_account_no:'EXAMPLE-003',is_active:false}]};
+ const posted=[];let saved;const done=new Promise(resolve=>{saved=resolve;});
+ await openPortfolioRegister({api:async(path,body)=>{if(body!==undefined){posted.push([path,body]);return {};}return path in rows?{rows:rows[path]}:{assets:[]};},
+  isCurrent:()=>true,onSaved:async action=>saved(action),positionId:position.position_id,
+  modal:(title,body)=>{dialog.innerHTML='<div class="payment-heading"><h2>'+title+'</h2></div>'+body;return dialog;}});
+ const form=dialog.querySelector('form'),e=form.elements,type=(name,value)=>{e[name].value=value;e[name].dispatchEvent(new window.Event('input',{bubbles:true}));};
+ const label=name=>e[name].closest('label').firstChild.textContent;
+ assert.equal(label('custodyAccountId'),'Portfolio Account');
+ assert.deepEqual([...e.custodyAccountId.options].map(o=>[o.value,o.textContent]),[['','—'],[custody,'Example Custody Bank · Securities Custodial · CHF · EXAMPLE-001'],
+  [closed,'Example Closed Bank · Old custody · USD · EXAMPLE-002']]);
+ assert.equal(e.custodyAccountId.value,closed);
+ for(const gone of ['abiq','haircut','available','availableValue'])assert.equal(e.namedItem(gone),null);
+ assert.deepEqual(['reserved','dedicated','dedicatedValue'].map(label),['Reserved units','Dedicated converter amount','Dedicated converter value']);
+ assert.deepEqual(['quantity','reserved','dedicated','dedicatedValue','portfolioValue'].map(k=>e[k].value),['100','50','30','60.00','200.00']);
+ assert.equal(e.dedicatedValue.readOnly,true);assert.equal(e.reserved.readOnly,true);
+ type('dedicated','45');
+ assert.deepEqual(['quantity','reserved','dedicated','dedicatedValue'].map(k=>e[k].value),['100','65','45','90.00']);
+ e.custodyAccountId.value=custody;
+ form.dispatchEvent(new window.Event('submit',{cancelable:true}));
+ assert.equal(await done,'save');
+ const [[path,payload]]=posted;
+ assert.equal(path,'portfolio/register');
+ assert.deepEqual([payload.dedicated,payload.custodyAccountId,payload.quantity,payload.version],['45',custody,'100',4]);
+ for(const gone of ['haircut','portfolioIban','available'])assert.equal(gone in payload,false);
+ // Coins have no converter amount and no Portfolio Account.
+ e.kind.value='token';e.kind.dispatchEvent(new window.Event('change'));
+ assert.deepEqual([e.custodyAccountId.value,e.custodyAccountId.disabled,e.dedicated.value,e.dedicated.readOnly,e.reserved.value],['',true,'0',true,'20']);
 });

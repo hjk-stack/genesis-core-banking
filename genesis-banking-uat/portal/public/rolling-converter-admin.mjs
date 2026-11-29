@@ -10,9 +10,16 @@ export function allowedConverterMessage(path,body){
  if(typeof path!=='string')return false;
  if(body===undefined)return path==='/assets'||/^\/wallet\/portfolio:[0-9a-f]{64}$/.test(path)||new RegExp('^/records/'+RECORD+'/nautilus\\.json$').test(path);
  if(!body||typeof body!=='object'||Array.isArray(body))return false;
- const keys=path==='/records'?['asset','revision']:new RegExp('^/records/'+RECORD+'/loop$').test(path)?['legs','channels','legValue']:null;
+ const keys=path==='/records'?['asset','revision','haircut']:new RegExp('^/records/'+RECORD+'/loop$').test(path)?['legs','channels','legValue']:null;
  return !!keys&&Object.keys(body).every(k=>keys.includes(k)&&['string','number'].includes(typeof body[k])&&String(body[k]).length<=256)&&
  (path!=='/records'||typeof body.asset==='string'&&/^portfolio:[0-9a-f]{64}$/.test(body.asset)&&typeof body.revision==='string'&&/^[0-9a-f]{64}$/.test(body.revision));
+}
+// The converter's Convert for the holding selected in it. The haircut typed on the converter's left side ("The haircut is to
+// be registered in the left side of the converter") travels with this one conversion.
+export function conversionRequest(message,selectedAsset){
+ if(message?.type!=='avis-rolling-convert'||message.asset!==selectedAsset||!/^portfolio:[0-9a-f]{64}$/.test(message.asset)||!/^[0-9a-f]{64}$/.test(message.revision))return null;
+ if(message.haircut!==undefined&&!(typeof message.haircut==='string'&&/^\d{1,2}(?:[.,]\d{1,2})?$/.test(message.haircut)))return null;
+ return {asset:message.asset,revision:message.revision,...(message.haircut===undefined?{}:{haircut:message.haircut})};
 }
 export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
  if(!host||!isRollingConverterHost(host.ownerDocument)||!isCurrent())return {close(){}};
@@ -83,7 +90,7 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
    preview&&['SIGNED','BOOKED'].includes(preview.status)?{action:'refresh'}:undefined);
   void update();
  }
- async function confirmConversion(asset,revision){
+ async function confirmConversion(asset,revision,haircut){
   if(bookingDialog?.open)return;
   const dialog=doc.createElement('dialog');bookingDialog=dialog;dialog.className='abiq-generator';
   dialog.setAttribute('aria-label','Confirm Solana conversion');
@@ -101,14 +108,14 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
    if(!holding||asset!==selectedAsset)throw Error('The selected holding changed. Refresh the portfolio.');
    const address=wallet.wallets?.[0]?.address;
    if(!address)throw Error('Register the institutional Solana receiving wallet for this holding.');
-   dialog.querySelector('[data-security]').textContent=holding.name+' · '+holding.availableQuantity+' units · '+holding.amount+' '+holding.currency;
+   dialog.querySelector('[data-security]').textContent=holding.name+' · '+holding.availableQuantity+' units · '+holding.amount+' '+holding.currency+(haircut===undefined?'':' · haircut '+haircut+' %');
    dialog.querySelector('code').textContent=address;status.textContent='Issue one security token. The receiving wallet pays the Solana network fee and account rent.';
    button.disabled=false;
    button.onclick=async()=>{
     if(button.disabled||!current()||asset!==selectedAsset)return;
     button.disabled=true;status.textContent='Submitting conversion…';optic('submitting');reportStage(asset,'submitting');
     try{
-     const booked=await api('crypto/rolling-converter/convert',{asset,revision,address});
+     const booked=await api('crypto/rolling-converter/convert',{asset,revision,address,...(haircut===undefined?{}:{haircut})});
      reportStage(asset,receiptStage(booked.status));notify();
      if(!current()||!dialog.open)return;
      dialog.close();openBooking(booked.id,asset);
@@ -135,9 +142,8 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
    finally{pending.delete('wallet-action');}
    return;
   }
-  if(message.type==='avis-rolling-convert'&&message.asset===selectedAsset&&/^portfolio:[0-9a-f]{64}$/.test(message.asset)&&/^[0-9a-f]{64}$/.test(message.revision)){
-   void confirmConversion(message.asset,message.revision);return;
-  }
+  const conversion=conversionRequest(message,selectedAsset);
+  if(conversion){void confirmConversion(conversion.asset,conversion.revision,conversion.haircut);return;}
   if(message.type==='avis-rolling-wallet-booking'&&new RegExp('^'+RECORD+'$').test(message.record)){openBooking(message.record,selectedAsset);return;}
   if(message.type==='avis-rolling-converter-resize'){
    if(Number.isFinite(message.height))frame.height=String(Math.min(18000,Math.max(300,Math.ceil(message.height))));

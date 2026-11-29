@@ -78,6 +78,7 @@ export async function greenBondCatalogue(fetcher=fetch){
 const securitySelect=`SELECT security_id,name,short_name,currency_code,isin,cusip,denomination::text,quote_basis,quantity_decimals,kind,source,exchange_symbol,reference_price::text,source_updated_at FROM avis_core_v2.portfolio_securities`;
 const positionSelect=`SELECT p.position_id,p.user_id,u.full_name,u.account_role,s.security_id,s.name,s.short_name,s.currency_code,s.isin,s.cusip,s.denomination::text,s.quote_basis,s.kind,s.source,s.exchange_symbol,
  p.quantity::text,p.reserved_quantity::text,(p.quantity-p.reserved_quantity)::text AS available_quantity,p.issuing_price::text,p.market_price::text,p.version,p.updated_at,p.register_terms,
+ p.converter_quantity::text,p.custody_cash_account_id,
  pa.identifier AS portfolio_abiq_iban,p.treasury_booking_id,t.source_reference AS treasury_source_reference,
  (t.owner_user_id=p.user_id AND t.asset_class='SECURITY' AND t.destination='TREASURY_PORTFOLIO'
   AND NOT EXISTS(SELECT 1 FROM avis_core_v2.treasury_register_retirements rr WHERE rr.booking_id=t.booking_id)) AS current_treasury_receipt

@@ -13,9 +13,9 @@ const classes=[['corporate-stock','Corporate stock'],['bond','Bond'],['cds','Cer
 const kinds=[['share','Share'],['bond','Bond'],['note','Note'],['cd','Certificate of deposit'],['fund','Fund'],['other','Other'],['token','Token'],['crypto','Crypto']];
 const defaultClass={share:'corporate-stock',bond:'bond',note:'bond',cd:'cds'};
 export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positionId='',bookingId=''}){
- const reads=await Promise.all(['treasurypositions','securitypositions','securities','customers'].map(v=>api('views/'+v)));
+ const reads=await Promise.all(['treasurypositions','securitypositions','securities','customers','nostroclearing'].map(v=>api('views/'+v)));
  if(!isCurrent())return;
- const [receipts,positions,securities,customers]=reads.map(v=>v.rows);
+ const [receipts,positions,securities,customers,nostros]=reads.map(v=>v.rows);
  const {assets=[]}=await api('crypto/rolling-converter/assets').catch(()=>({}));
  if(!isCurrent())return;
  const identityByBooking=new Map(await Promise.all(receipts.filter(t=>t.asset_class==='SECURITY').map(async t=>{
@@ -28,9 +28,12 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
  const original=positions.find(p=>p.position_id===positionId);
  if(positionId&&!original||bookingId&&!sources.some(t=>t.booking_id===bookingId))throw Error('Refresh the register and select the holding again.');
  const initialBooking=bookingId||original?.treasury_booking_id||'';
+ // The bank owner: "In account selector must be 'Portfolio Account' as the account number is wrong (Yellow marked is the
+ // security account)": the holding's custody account is picked from the Correspondent Bank Register.
+ const account=c=>option(c.cash_account_id,[c.institution_name,c.bank_reference,c.currency_code,c.iban_or_account_no].filter(Boolean).join(' · '));
  const dialog=modal(positionId||bookingId?'Edit registered holding':'Book security holding',`<form class="portfolio-register"><div class="portfolio-fields"><fieldset class="portfolio-register-inputs">
  ${select('bookingId','Treasury booking',option('','New or unlinked holding')+sources.map(t=>option(t.booking_id,t.asset_name+' · '+t.source_reference)).join(''))}
- ${select('userId','Portfolio holder','')}${select('abiq','Portfolio ABIQ IBAN','')}
+ ${select('userId','Portfolio holder','')}${select('custodyAccountId','Portfolio Account',option('','—')+nostros.filter(c=>c.is_active).map(account).join(''))}
  ${select('securityId','Registered security','')}
  <div class="payment-grid">${field('name','Name of security','required maxlength="200"')}${field('shortName','Short name','required maxlength="80"')}
  ${select('kind','Security type',choices(kinds))}${select('assetClass','Converter asset class',option('','Use security type')+choices(classes))}
@@ -38,43 +41,48 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
  ${field('isin','ISIN','maxlength="12"')}${field('wkn','WKN','maxlength="6"')}${field('cusip','CUSIP','maxlength="9"')}${field('dateOfIssue','Date of issue','type="date"')}
  ${field('currency','Currency','required maxlength="3"')}${numberField('denomination','Denomination')}
  ${select('quoteBasis','Price basis',choices([['UNIT','Price per unit'],['PERCENT','% of denomination']]))}${numberField('quantity','Registered units')}
- ${field('reserved','Reserved units','readonly')}${numberField('available','Available units')}
+ ${field('reserved','Reserved units','readonly')}${numberField('dedicated','Dedicated converter amount')}
  ${numberField('issuingPrice','Issuing price')}${numberField('marketPrice','Market price')}
- ${numberField('portfolioValue','Portfolio value')}${field('availableValue','Available holding value','inputmode="decimal"')}
- ${field('haircut','Haircut (%)','inputmode="decimal"')}${field('sourceReference','Custody / source reference','maxlength="128"')}
+ ${numberField('portfolioValue','Portfolio value')}${field('dedicatedValue','Dedicated converter value','readonly')}
+ ${field('sourceReference','Custody / source reference','maxlength="128"')}
  ${field('deliveryTerms','Delivery terms','maxlength="256"')}${field('sellingTerms','Selling terms','maxlength="256"')}
  </div>${field('reference','Revision reference','maxlength="128"')}</fieldset></div>
  <p class="payment-error" role="alert"></p><div class="payment-footer"><button type="button" data-remove>Delete register entry</button><button type="submit" class="primary">Save holding</button></div></form>`);
  const form=dialog.querySelector('form'),e=form.elements,remove=form.querySelector('[data-remove]'),error=form.querySelector('[role=alert]');
- let busy=false,removeConfirm=false,previous='',key='',source=null,position=null;
+ let busy=false,removeConfirm=false,previous='',key='',source=null,position=null,locked=0n;
  const set=(k,v)=>{e[k].value=v??'';};
- const custody=new Map([...receipts.filter(t=>t.asset_class==='SECURITY').map(t=>[String(t.owner_user_id),t.portfolio_abiq_iban]),...positions.filter(p=>p.portfolio_abiq_iban).map(p=>[String(p.user_id),p.portfolio_abiq_iban])].filter(([,iban])=>iban));
+ // Coins have no custody account and no converter amount.
  function accounts(){
   const token=['token','crypto'].includes(e.kind.value);
-  e.abiq.innerHTML=option('',token?'—':'Assigned to holder on save')+(token?'':[...e.userId.options].filter(o=>custody.has(o.value)).map(o=>option(custody.get(o.value),custody.get(o.value)+' · '+o.textContent)).join(''));
-  set('abiq',token?'':custody.get(e.userId.value)||'');e.abiq.disabled=token;
+  if(token){set('custodyAccountId','');set('dedicated','0');}
+  e.custodyAccountId.disabled=token;e.dedicated.readOnly=token;valuation();
  }
  const matched=(p,t)=>p&&t&&String(p.user_id)===String(t.owner_user_id)&&!p.treasury_booking_id&&
   (t.isin?p.isin===t.isin:t.asset_code==='AVISPAY-PLC-SHARES'?p.kind==='share'&&['avispay plc','avispay plc shares'].includes(p.name?.toLowerCase()):p.name===t.asset_name);
  const suggest=original?sources.filter(t=>matched(original,t)&&!t.position_id):[];
  set('bookingId',initialBooking||(suggest.length===1?suggest[0].booking_id:''));
  e.bookingId.disabled=Boolean(initialBooking);
+ // The bank owner: "should be called dedicated converter amount and in the treasury should be going to register the dedicated
+ // amount", "Calls 'reserved units'": the dedicated amount joins the units already reserved; the registered units stay.
  function valuation(){
-  try{
-   const held=fixed(e.quantity.value),reserved=fixed(e.reserved.value);
-   set('available',held>=reserved?display(held-reserved):'');
-   const amount=q=>portfolioValue(q,e.denomination.value,e.marketPrice.value,e.quoteBasis.value,e.currency.value);
-   set('portfolioValue',amount(e.quantity.value));set('availableValue',amount(e.available.value));
-  }catch{set('portfolioValue','');set('availableValue','');}
+  let dedicated=0n;try{dedicated=fixed(e.dedicated.value);}catch{}
+  set('reserved',display(locked+dedicated));
+  const amount=q=>portfolioValue(q,e.denomination.value,e.marketPrice.value,e.quoteBasis.value,e.currency.value);
+  try{set('portfolioValue',amount(e.quantity.value));}catch{set('portfolioValue','');}
+  try{set('dedicatedValue',amount(e.dedicated.value));}catch{set('dedicatedValue','');}
  }
  function holding(){
   const s=securities.find(x=>x.security_id===e.securityId.value);
   position=original||positions.find(p=>p.security_id===s?.security_id&&String(p.user_id)===String(source?.owner_user_id||e.userId.value));
   const terms={...identityByBooking.get(source?.booking_id),...position?.register_terms};
-  for(const [k,v] of Object.entries({name:s?.name??source?.asset_name,shortName:s?.short_name,kind:s?.kind||(source?.asset_code==='AVISPAY-PLC-SHARES'?'share':source?.isin?'bond':'share'),isin:s?.isin??source?.isin,cusip:s?.cusip,currency:s?.currency_code,denomination:trim(s?.denomination||'1'),quoteBasis:s?.quote_basis||'UNIT',quantity:trim(position?.quantity??source?.quantity),reserved:trim(position?.reserved_quantity||'0'),issuingPrice:trim(position?.issuing_price??s?.reference_price),marketPrice:trim(position?.market_price??s?.reference_price),deliveryTerms:terms.deliveryTerms,sellingTerms:terms.sellingTerms,issuerName:terms.issuerName,issuerId:terms.issuerId,dateOfIssue:terms.dateOfIssue,haircut:terms.haircut,wkn:terms.wkn,assetClass:terms.assetClass,sourceReference:terms.sourceReference??source?.source_reference,abiq:position?.portfolio_abiq_iban||source?.portfolio_abiq_iban||positions.find(p=>String(p.user_id)===e.userId.value&&p.portfolio_abiq_iban)?.portfolio_abiq_iban}))set(k,v);
+  for(const [k,v] of Object.entries({name:s?.name??source?.asset_name,shortName:s?.short_name,kind:s?.kind||(source?.asset_code==='AVISPAY-PLC-SHARES'?'share':source?.isin?'bond':'share'),isin:s?.isin??source?.isin,cusip:s?.cusip,currency:s?.currency_code,denomination:trim(s?.denomination||'1'),quoteBasis:s?.quote_basis||'UNIT',quantity:trim(position?.quantity??source?.quantity),dedicated:trim(position?.converter_quantity||'0'),issuingPrice:trim(position?.issuing_price??s?.reference_price),marketPrice:trim(position?.market_price??s?.reference_price),deliveryTerms:terms.deliveryTerms,sellingTerms:terms.sellingTerms,issuerName:terms.issuerName,issuerId:terms.issuerId,dateOfIssue:terms.dateOfIssue,wkn:terms.wkn,assetClass:terms.assetClass,sourceReference:terms.sourceReference??source?.source_reference}))set(k,v);
   if(!terms.assetClass)set('assetClass',defaultClass[e.kind.value]||'');
-  e.haircut.placeholder=({'corporate-stock':'15',bond:'10',cds:'5'})[e.assetClass.value]||'';
-  remove.hidden=!(position||source);removeConfirm=false;remove.textContent='Delete register entry';error.textContent='';accounts();valuation();
+  // Units held by conversions and open orders stay reserved; the dedicated amount is what the editor changes.
+  locked=position?fixed(trim(position.reserved_quantity||'0'))-fixed(trim(position.converter_quantity||'0')):0n;
+  const saved=position?.custody_cash_account_id||'',kept=nostros.find(c=>c.cash_account_id===saved);
+  if(kept&&![...e.custodyAccountId.options].some(o=>o.value===saved))e.custodyAccountId.insertAdjacentHTML('beforeend',account(kept));
+  set('custodyAccountId',saved);
+  remove.hidden=!(position||source);removeConfirm=false;remove.textContent='Delete register entry';error.textContent='';accounts();
  }
  function instruments(){
   const options=securities.filter(s=>original?s.security_id===original.security_id:source?.security_id?s.security_id===source.security_id:!['token','crypto'].includes(s.kind));
@@ -90,13 +98,12 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
   e.userId.innerHTML=holders.map(c=>option(c.user_id,c.full_name)).join('');
   if(original||source)set('userId',original?.user_id||source.owner_user_id);instruments();
  }
- booking();e.bookingId.onchange=booking;e.userId.onchange=()=>{if(position||source)accounts();else instruments();};e.abiq.onchange=()=>{const owner=[...custody].find(([,iban])=>iban===e.abiq.value)?.[0];if(owner)set('userId',owner);accounts();};e.securityId.onchange=()=>{
+ booking();e.bookingId.onchange=booking;e.userId.onchange=()=>{if(!position&&!source)instruments();};e.securityId.onchange=()=>{
   const selected=positions.find(p=>p.security_id===e.securityId.value&&String(p.user_id)===e.userId.value);
   if(!source&&selected?.treasury_booking_id){set('bookingId',selected.treasury_booking_id);booking();}else holding();
  };
  e.kind.onchange=()=>{set('assetClass',defaultClass[e.kind.value]||'');accounts();};
- for(const k of ['quantity','denomination','marketPrice','currency','quoteBasis'])e[k].addEventListener('input',valuation);
- e.available.oninput=()=>{try{set('quantity',display(fixed(e.available.value)+fixed(e.reserved.value)));valuation();}catch{set('quantity','');}};
+ for(const k of ['quantity','denomination','marketPrice','currency','quoteBasis','dedicated'])e[k].addEventListener('input',valuation);
  function priceFromValue(field,units,other,otherUnits){
   try{
    const percent=e.quoteBasis.value==='PERCENT';
@@ -106,19 +113,18 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
    set(other,portfolioValue(e[otherUnits].value,e.denomination.value,e.marketPrice.value,e.quoteBasis.value,e.currency.value));
   }catch{set('marketPrice','');set(other,'');}
  }
- e.portfolioValue.oninput=()=>priceFromValue('portfolioValue','quantity','availableValue','available');
- e.availableValue.oninput=()=>priceFromValue('availableValue','available','portfolioValue','quantity');
+ e.portfolioValue.oninput=()=>priceFromValue('portfolioValue','quantity','dedicatedValue','dedicated');
  const active=()=>dialog.open&&isCurrent();
  async function submit(action){
   if(busy||!active())return;
   if(action==='save'&&!form.reportValidity()||action==='remove'&&!e.reference.reportValidity())return;
-  const payload={action,reference:e.reference.value,bookingId:e.bookingId.value,positionId:position?.position_id||'',securityId:e.securityId.value,userId:String(position?.user_id||source?.owner_user_id||e.userId.value),assignedUserId:e.userId.value,portfolioIban:e.abiq.value,version:position?.version};
+  const payload={action,reference:e.reference.value,bookingId:e.bookingId.value,positionId:position?.position_id||'',securityId:e.securityId.value,userId:String(position?.user_id||source?.owner_user_id||e.userId.value),assignedUserId:e.userId.value,version:position?.version};
   if(action==='remove'){
    if(source&&!original&&!source.position_id){payload.positionId='';payload.securityId='';}
    if(original&&!original.treasury_booking_id)payload.bookingId='';
    payload.assignedUserId=payload.userId;
   }
-  if(action==='save')for(const k of ['name','shortName','kind','assetClass','issuerName','issuerId','isin','wkn','cusip','dateOfIssue','currency','denomination','quoteBasis','quantity','issuingPrice','marketPrice','portfolioValue','haircut','sourceReference','deliveryTerms','sellingTerms'])payload[k]=e[k].value;
+  if(action==='save')for(const k of ['name','shortName','kind','assetClass','issuerName','issuerId','isin','wkn','cusip','dateOfIssue','currency','denomination','quoteBasis','quantity','issuingPrice','marketPrice','portfolioValue','sourceReference','deliveryTerms','sellingTerms','dedicated','custodyAccountId'])payload[k]=e[k].value;
   const hash=JSON.stringify(payload);if(hash!==previous){previous=hash;key=crypto.randomUUID();}
   busy=true;const fs=form.querySelector('fieldset');fs.disabled=true;for(const b of form.querySelectorAll('button'))b.disabled=true;
   try{await api('portfolio/register',payload,key);if(active())await onSaved(action);}
