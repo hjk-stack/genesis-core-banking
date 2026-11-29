@@ -155,7 +155,7 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   const currency=normalizeForm(form).currency,lists={
    bookingAccountId:accounts.bookingAccounts.filter(account=>account.currency===currency).map(account=>[account.accountId,[account.label,account.iban,account.currency].join(' · ')]),
    nostroAccountId:usable().filter(account=>account.currency===currency).map(account=>[account.accountId,[account.institution,account.account,account.currency].join(' · ')+(account.active?'':' · inactive'),account.active]),
-   tokenWalletId:accounts.tokenWallets.map(wallet=>[wallet.accountId,[wallet.holder,wallet.currency,wallet.network].join(' · ')])};
+   tokenWalletId:accounts.tokenWallets.map(wallet=>[wallet.accountId,[wallet.holder,wallet.currency,wallet.network].filter(Boolean).join(' · ')])};
   for(const select of choices){
    const name=select.dataset.finChoice,items=lists[name];
    select.replaceChildren(option('',name==='tokenWalletId'?'+ Wallet':'—'),...items.map(([value,text,enabled])=>option(value,text,enabled!==false)));

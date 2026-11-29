@@ -5,6 +5,7 @@ import {fault,text,money,decimal} from './core.mjs';
 import {NETWORKS,PLATFORM_NETWORKS,ChainAPI,newWallet,encryptKey,networkInfo,validAddress} from './crypto/networks.mjs';
 import QRCode from 'qrcode';
 import {assetReceivingWallet,existingFundingAccount,cryptoWalletRows} from './crypto-asset-routing.mjs';
+import {defaultSuspenseWallet,suspenseAccount,suspenseRows} from './crypto-suspense.mjs';
 const securityArtId=id=>id?createHash('sha256').update('AVISPay security art v1:'+String(id).toLowerCase()).digest('hex'):null;
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const actualAdmin=a=>{if(!a?.admin||a.customerUserId)fault('FORBIDDEN',null,403);};
@@ -30,7 +31,9 @@ export const CRYPTO_MESSAGES={
  CRYPTO_CHANNEL:'Select a rolling channel with valid security quantity and settlement amount.',
  CRYPTO_TRADING_CONSENT:'Confirm the amount and trading authorization before allocating funds.',
  CRYPTO_TRADING_POSITION:'Close the active robot position and pending orders before releasing these funds.',
- CRYPTO_SUSPENSE_REQUIRED:'Select a Suspense wallet.',CRYPTO_SUSPENSE_EMPTY:'This Suspense wallet holds nothing to move.'
+ CRYPTO_SUSPENSE_REQUIRED:'Select a Suspense wallet.',CRYPTO_SUSPENSE_EXISTS:'A Suspense wallet with this name already holds this currency.',
+ CRYPTO_SUSPENSE_BOOKING:'This booking is no longer open in the Suspense wallet.',CRYPTO_SUSPENSE_CLIENT:'Select the client’s account holder.',
+ CRYPTO_SUSPENSE_CARRIED:'A booking carried over from a client’s Suspense wallet is moved into the wallet, not taken back.'
 };
 export class CryptoWorkspace extends SecuritiesPortfolio {
  constructor(pool,options={}){super(pool,options);this.chain=options.chain||new ChainAPI({env:this.secretEnv,fetcher:options.cryptoFetch||fetch});this.cryptoFetch=options.cryptoFetch||fetch;}
@@ -59,6 +62,9 @@ export class CryptoWorkspace extends SecuritiesPortfolio {
     let wallet=await assetReceivingWallet(db,userId,network,input.assetId);
     if(!wallet){const created=newWallet(network);const encrypted=encryptKey(created.key,'wallet:'+userId+':'+network,this.secretEnv);wallet=(await db.query('INSERT INTO avis_core_v2.user_deposit_addresses(user_id,network,public_address) VALUES($1,$2,$3) RETURNING *',[userId,network,created.address])).rows[0];await db.query('INSERT INTO avis_core_v2.crypto_wallet_keys(address_id,encrypted_key) VALUES($1,$2)',[wallet.address_id,JSON.stringify(encrypted)]);}
     const accountId=await existingFundingAccount(this,db,userId,asset);
+    // The coin's Suspense wallet on this chain, as the wallet scroller has it (the bank owner: "In suspense are all the same as in
+    // the main scroller").
+    await suspenseAccount(db,{currency:asset.currency_code,network});
     await db.query('INSERT INTO avis_core_v2.crypto_activations(user_id,asset_id,network,account_id) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,asset_id,network) DO UPDATE SET account_id=EXCLUDED.account_id',[userId,input.assetId,network,accountId]);
     wallets.push({addressId:String(wallet.address_id),accountId,address:wallet.public_address,network,assetId:input.assetId});
    }
@@ -80,25 +86,79 @@ export class CryptoWorkspace extends SecuritiesPortfolio {
    return {accountId:row.account_id,currency:row.currency_code,network:row.network,visible:input.visible};
   });
  }
- // A Suspense wallet's holding moved by hand into the holder's wallet for the same coin on the same chain once its clearing is done
- // (the bank owner: "The conversion is another step and will be done probably manually"): all it holds, by a bank administrator.
+ // "＋ Add currency" on the Suspense row: a Suspense wallet for an accepted coin, named by hand in its Reference field (the bank owner:
+ // "We should a reference field adding for manually a name") - unnamed, the coin's own - on each blockchain the coin is accepted on.
+ async createSuspenseWallet(actor,input,key){
+  actualAdmin(actor);
+  if(typeof input?.assetId!=='string'||!input.assetId)fault('INVALID_FIELD','assetId');
+  const reference=input.reference==null||String(input.reference).trim()===''?null:text(String(input.reference),'reference',80);
+  return this.operation(actor,'CRYPTO_SUSPENSE_WALLET',{assetId:input.assetId,reference},key,async db=>{
+   const networks=(await db.query(`SELECT a.currency_code,n.network FROM avis_core_v2.crypto_assets a JOIN avis_core_v2.crypto_asset_networks n USING(asset_id)
+    WHERE a.asset_id=$1 AND n.approved AND n.verified_at IS NOT NULL AND n.network=ANY($2::varchar[]) ORDER BY n.network`,[input.assetId,Object.keys(NETWORKS)])).rows;
+   if(!networks.length)fault('CRYPTO_APPROVAL_REQUIRED','assetId');
+   const currency=networks[0].currency_code;
+   let walletId;
+   if(reference===null)walletId=await defaultSuspenseWallet(db,currency,String(actor.id));
+   else{
+    const created=(await db.query(`INSERT INTO avis_core_v2.crypto_suspense_wallets(currency_code,reference,created_by) VALUES($1,$2,$3)
+     ON CONFLICT DO NOTHING RETURNING wallet_id`,[currency,reference,String(actor.id)])).rows[0];
+    if(!created)fault('CRYPTO_SUSPENSE_EXISTS','reference',409);
+    walletId=created.wallet_id;
+   }
+   const accounts=[];
+   for(const {network} of networks){
+    const accountId=await suspenseAccount(db,{currency,network,walletId});
+    await db.query('UPDATE avis_core_v2.ledger_accounts SET wallet_visible=true WHERE account_id=$1',[accountId]);
+    accounts.push({accountId,network});
+   }
+   return {walletId,currency,reference,accounts};
+  });
+ }
+ // An open booking of a Suspense wallet, with its coin and chain, locked with the wallet's account.
+ async #openBooking(db,bookingId){
+  const b=(await db.query(`SELECT b.booking_id,b.account_id,b.client_user_id,b.quantity::text AS quantity,b.journal_id,b.state,b.source,
+    l.currency_code,l.network,(SELECT a.asset_id FROM avis_core_v2.crypto_assets a JOIN avis_core_v2.crypto_asset_networks n USING(asset_id)
+     WHERE a.currency_code=l.currency_code AND n.network=l.network ORDER BY a.asset_id LIMIT 1) AS asset_id
+   FROM avis_core_v2.crypto_suspense_bookings b JOIN avis_core_v2.ledger_accounts l ON l.account_id=b.account_id
+   WHERE b.booking_id=$1 FOR UPDATE OF b,l`,[bookingId])).rows[0];
+  if(!b)fault('CRYPTO_SUSPENSE_BOOKING','bookingId',404);
+  if(b.state!=='OPEN')fault('CRYPTO_SUSPENSE_BOOKING','bookingId',409);
+  return b;
+ }
+ // A booking's coins moved into the client's wallet for the same coin on the same chain once its clearing has come (the bank owner:
+ // "until we get clearing"): into the account holder's it was booked for, or the one a bank administrator names (a transfer booked
+ // by name).
  async releaseSuspense(actor,input,key){
   actualAdmin(actor);
-  if(!uuid(input?.accountId))fault('INVALID_FIELD','accountId');
-  return this.operation(actor,'CRYPTO_SUSPENSE_RELEASE',{accountId:input.accountId},key,async(db,operationKey)=>{
-   const row=(await db.query(`SELECT l.account_id,l.user_id,l.currency_code,l.network,l.available_balance::text AS held,l.locked_balance::text AS locked,
-     (SELECT a.asset_id FROM avis_core_v2.crypto_assets a JOIN avis_core_v2.crypto_asset_networks n USING(asset_id)
-      WHERE a.currency_code=l.currency_code AND n.network=l.network ORDER BY a.asset_id LIMIT 1) AS asset_id
-     FROM avis_core_v2.ledger_accounts l WHERE l.account_id=$1 AND l.owner_type='USER' AND l.network IS NOT NULL
-      AND l.wallet_scope='SUSPENSE' AND l.account_category='LIABILITY' FOR UPDATE`,[input.accountId])).rows[0];
-   if(!row)fault('CRYPTO_SUSPENSE_REQUIRED','accountId',404);
-   const free=units(row.held)-units(row.locked);
-   if(free<=0n)fault('CRYPTO_SUSPENSE_EMPTY','accountId',409);
-   const target=await existingFundingAccount(this,db,String(row.user_id),{currency_code:row.currency_code,network:row.network,asset_id:row.asset_id});
-   const quantity=decimal(free);
-   const journalId=await this.post(db,actor,'suspense-release:'+operationKey,'CRYPTO_SUSPENSE_RELEASE',row.account_id,
-    [{accountId:row.account_id,direction:'DEBIT',amount:quantity},{accountId:target,direction:'CREDIT',amount:quantity}]);
-   return {journalId,accountId:target,currency:row.currency_code,network:row.network,quantity};
+  if(!uuid(input?.bookingId))fault('INVALID_FIELD','bookingId');
+  if(input.userId!=null&&!/^\d{1,18}$/.test(String(input.userId)))fault('INVALID_FIELD','userId');
+  const intent={bookingId:input.bookingId,userId:input.userId==null?null:String(input.userId)};
+  return this.operation(actor,'CRYPTO_SUSPENSE_RELEASE',intent,key,async db=>{
+   const b=await this.#openBooking(db,intent.bookingId),userId=intent.userId||(b.client_user_id==null?null:String(b.client_user_id));
+   if(!userId)fault('CRYPTO_SUSPENSE_CLIENT','userId',409);
+   if(!(await db.query('SELECT 1 FROM avis_core_v2.sovereign_users WHERE user_id=$1',[userId])).rows.length)fault('ABIQ_CUSTOMER_NOT_FOUND','userId',404);
+   const target=await existingFundingAccount(this,db,userId,{currency_code:b.currency_code,network:b.network,asset_id:b.asset_id});
+   const journalId=await this.post(db,actor,'suspense-release:'+b.booking_id,'CRYPTO_SUSPENSE_RELEASE',b.booking_id,
+    [{accountId:b.account_id,direction:'DEBIT',amount:b.quantity},{accountId:target,direction:'CREDIT',amount:b.quantity}]);
+   await db.query(`UPDATE avis_core_v2.crypto_suspense_bookings SET state='CLEARED',closed_journal_id=$2,target_account_id=$3,closed_by=$4,closed_at=now()
+    WHERE booking_id=$1`,[b.booking_id,journalId,target,String(actor.id)]);
+   return {bookingId:b.booking_id,journalId,accountId:target,userId,currency:b.currency_code,network:b.network,quantity:b.quantity};
+  });
+ }
+ // A booking taken back when its clearing does not come (the bank owner: "when finally the settlement on NOSTRO not can completed then
+ // we take it back"): all its journal booked is booked back - out of the Suspense wallet, back to the bank's common it came from.
+ async returnSuspense(actor,input,key){
+  actualAdmin(actor);
+  if(!uuid(input?.bookingId))fault('INVALID_FIELD','bookingId');
+  return this.operation(actor,'CRYPTO_SUSPENSE_RETURN',{bookingId:input.bookingId},key,async db=>{
+   const b=await this.#openBooking(db,input.bookingId);
+   if(b.source==='CARRIED')fault('CRYPTO_SUSPENSE_CARRIED','bookingId',409);
+   const lines=(await db.query('SELECT account_id,direction,amount::text AS amount FROM avis_core_v2.ledger_entries WHERE journal_id=$1 ORDER BY entry_id',[b.journal_id])).rows;
+   const journalId=await this.post(db,actor,'suspense-return:'+b.booking_id,'CRYPTO_SUSPENSE_RETURN',b.booking_id,
+    lines.map(line=>({accountId:line.account_id,direction:line.direction==='DEBIT'?'CREDIT':'DEBIT',amount:line.amount})),b.journal_id);
+   await db.query(`UPDATE avis_core_v2.crypto_suspense_bookings SET state='RETURNED',closed_journal_id=$2,closed_by=$3,closed_at=now() WHERE booking_id=$1`,
+    [b.booking_id,journalId,String(actor.id)]);
+   return {bookingId:b.booking_id,journalId,currency:b.currency_code,network:b.network,quantity:b.quantity};
   });
  }
  async selectWalletTrading(actor,input,key){return setWalletTradingSelection(this,actor,input,key);}
@@ -289,7 +349,8 @@ export class CryptoWorkspace extends SecuritiesPortfolio {
   if(view==='cryptomarkets')return (await this.pool.query('SELECT * FROM avis_core_v2.crypto_assets WHERE market_rank IS NOT NULL ORDER BY market_rank LIMIT 200')).rows;
   if(view==='cryptocatalogue')return (await this.pool.query(`SELECT a.*,COALESCE(jsonb_agg(jsonb_build_object('network',n.network,'contractAddress',n.contract_address,'decimals',n.decimals,'approved',n.approved,'verifiedAt',n.verified_at) ORDER BY n.network) FILTER(WHERE n.network IS NOT NULL),'[]'::jsonb) AS networks FROM avis_core_v2.crypto_assets a LEFT JOIN avis_core_v2.crypto_asset_networks n ON n.asset_id=a.asset_id AND ($1::boolean OR n.approved) WHERE $1::boolean OR n.approved GROUP BY a.asset_id ORDER BY a.market_rank NULLS LAST,a.name`,[!actor.customerUserId])).rows;
   if(view==='cryptowallets')return cryptoWalletRows(this.pool,actor);
-  if(view==='cryptosuspense')return cryptoWalletRows(this.pool,actor,['SUSPENSE']);
+  // The Suspense wallets are the bank's own: a customer has none (src/crypto-suspense.mjs).
+  if(view==='cryptosuspense')return actor.customerUserId?[]:suspenseRows(this.pool);
   if(view==='cryptosecurities')return (await this.pool.query(`SELECT c.*,d.public_address AS wallet_public_address,
    p.security_id AS position_security,sw.public_address AS institutional_address,p.register_terms->>'deliveryTerms' AS delivery_terms,p.register_terms->>'sellingTerms' AS selling_terms
    FROM avis_core_v2.crypto_security_cards c LEFT JOIN avis_core_v2.user_deposit_addresses d ON d.address_id=c.wallet_address_id

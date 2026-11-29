@@ -538,9 +538,10 @@ const eurcWallet=async()=>{
  await pool.query("INSERT INTO avis_core_v2.user_deposit_addresses(user_id,network,public_address,is_primary) VALUES($1,'SOLANA','ExampleSolanaDebitAddress3333333333333333',true)",[holder]);
  return eurc;
 };
-// What the holder of a "+" wallet holds in its Suspense wallet for the same coin on the same chain: a conversion is booked there.
-const suspended=async wallet=>(await pool.query(`SELECT COALESCE(sum(s.available_balance),0)::numeric(38,4)::text AS b FROM avis_core_v2.ledger_accounts w
- LEFT JOIN avis_core_v2.ledger_accounts s ON s.user_id=w.user_id AND s.currency_code=w.currency_code AND s.network=w.network AND s.wallet_scope='SUSPENSE'
+// What waits in Suspense for the holder of a "+" wallet, in the same coin on the same chain: a conversion is booked there for them.
+const suspended=async wallet=>(await pool.query(`SELECT COALESCE(sum(b.quantity),0)::numeric(38,4)::text AS b FROM avis_core_v2.ledger_accounts w
+ LEFT JOIN avis_core_v2.crypto_suspense_bookings b ON b.client_user_id=w.user_id AND b.state='OPEN' AND b.account_id IN (SELECT s.account_id
+  FROM avis_core_v2.ledger_accounts s WHERE s.currency_code=w.currency_code AND s.network=w.network AND s.wallet_scope='SUSPENSE')
  WHERE w.account_id=$1`,[wallet])).rows[0].b;
 
 test('Debit: the direct debit goes to the debtor\'s bank\'s Peer Server under the mandate; settled, its money is booked to the Common or Suspense account with the clearing on the NOSTRO; closed, pressed again it is refused',async()=>{

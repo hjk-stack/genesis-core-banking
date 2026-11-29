@@ -123,7 +123,8 @@ export class EvmWalletTransfers extends CryptoChainActions {
     const managedRows=(await db.query('SELECT user_id FROM avis_core_v2.user_deposit_addresses WHERE network=$1 AND lower(public_address)=lower($2)',[source.network,recipient])).rows;
     if(managedRows.length>1)fault('CRYPTO_WALLET_REQUIRED','cryptoAddress');
     const managed=managedRows[0];
-    if(managed){recipientUserId=String(managed.user_id);recipientScope=source.wallet_scope;}
+    // From the bank's Suspense wallet a managed holder receives into their own wallet: no client has a Suspense wallet.
+    if(managed){recipientUserId=String(managed.user_id);recipientScope=source.wallet_scope==='SUSPENSE'?'FUNDING':source.wallet_scope;}
    }
    const from=address(wallet.public_address,'cryptoAccount');
    if(sameAddress(from,recipient))fault('SAME_ACCOUNT','cryptoAddress');

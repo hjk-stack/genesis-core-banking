@@ -25,8 +25,10 @@ const daiWallets=[
  holding('wallet-dai-polygon','DAI','asset-dai','Dai','POLYGON','3','0')
 ];
 let wallets=[];
-// Coins bought or converted, held in their holder's Suspense wallets until cleared (src/crypto-workspace.mjs).
-const suspenseRows=[{...holding('suspense-ag','AG','asset-0','AVIS Green','ETHEREUM','1','935.3'),wallet_scope:'SUSPENSE'},{...holding('suspense-usdc','USDC','asset-usdc','USD Coin','SOLANA','2','12.5'),wallet_scope:'SUSPENSE'}];
+// The bank's Suspense wallets (src/crypto-suspense.mjs): the coins bought or converted, each a booking for its client until cleared.
+const suspenseRows=[{...holding('suspense-ag','AG','asset-0','AVIS Green','ETHEREUM','1','935.3'),wallet_scope:'SUSPENSE',full_name:'SUSPENSE',wallet_id:'wallet-ag',reference:null,
+ bookings:[{bookingId:'booking-1',client:'Example Coin Holder',clientUserId:'2',quantity:'900',source:'CONVERSION'},{bookingId:'booking-2',client:'Example Debtor GmbH with a long registered name',clientUserId:null,quantity:'35.3',source:'CONVERSION'}]},
+ {...holding('suspense-usdc','USDC','asset-usdc','USD Coin','SOLANA','1','12.5'),wallet_scope:'SUSPENSE',full_name:'SUSPENSE',wallet_id:'wallet-usdc',reference:'Client Mandate 7',bookings:[]}];
 const robotId='10000000-0000-4000-8000-000000000001',configurationHash='a'.repeat(64),purchaseOrder='55555555-5555-4555-8555-555555555555';
 const replayDataset={ticks:[{tsMicros:1000000,bid:99,ask:100,bidSize:5,askSize:5,sellVolume:0},{tsMicros:2000000,bid:100,ask:101,bidSize:5,askSize:5,sellVolume:1}],indices:[]};
 let testRuns=[],testReads=0,reviewedRunId=null;
@@ -464,9 +466,9 @@ test('a card purchase from the Purchase window goes to Stripe\'s own card page a
 });
 
 // The bank owner: "All purchase or conversion into crypto goes to suspense wallets into a new scroller below Convert "portfolio
-// securities" There you creat the new scroller exactly like the principal scroller but these are Suspense Wallets", and "the fees
-// are a % scroller selection".
-for(const width of [2560,1440,834,390])test('the Suspense wallets in their own row below the converter, cards like the main scroller, and the purchase fee scroller, inside the window at '+width,async()=>{
+// securities"", "Account holders are SUSPENSE", "There is no settlement then we book the common to suspense until we get clearing", and
+// "the fees are a % scroller selection".
+for(const width of [2560,1440,834,390])test('the Suspense wallets in their own row below the converter, cards like the main scroller with their bookings, and the purchase fee scroller, inside the window at '+width,async()=>{
  const page=await browser.newPage({viewport:{width,height:1000}}),errors=[];page.on('pageerror',error=>errors.push(error.message));
  try{
   await page.goto(base+'/');await page.locator('[data-suspense-wallets] .crypto-wallet').first().waitFor();
@@ -475,30 +477,35 @@ for(const width of [2560,1440,834,390])test('the Suspense wallets in their own r
   const look=await page.evaluate(()=>{
    const box=element=>element.getBoundingClientRect().toJSON(),order=[...document.querySelector('#view').children].map(element=>element.id);
    const main=document.querySelector('[data-wallets] .crypto-wallet'),cards=[...document.querySelectorAll('[data-suspense-wallets] .crypto-wallet')];
-   return {order,sideways:document.documentElement.scrollWidth>innerWidth,main:box(main),cards:cards.map(card=>({card:box(card),icon:box(card.querySelector('[data-release-suspense]')),
+   return {order,sideways:document.documentElement.scrollWidth>innerWidth,main:box(main),add:box(document.querySelector('[data-add-suspense]')),cards:cards.map(card=>({card:box(card),
     tools:[...card.querySelectorAll('.crypto-wallet-actions button')].map(button=>({text:button.textContent,box:box(button)})),
-    label:card.querySelector('.crypto-wallet-title div span').textContent,style:getComputedStyle(card).backgroundColor})),mainStyle:getComputedStyle(main).backgroundColor,
+    bookings:[...card.querySelectorAll('.crypto-suspense-bookings li')].map(li=>({box:box(li),buttons:[...li.querySelectorAll('button')].map(button=>({text:button.textContent,box:box(button)}))})),
+    holder:card.querySelector('.crypto-holder').textContent,label:card.querySelector('.crypto-wallet-title div span').textContent,style:getComputedStyle(card).backgroundColor})),mainStyle:getComputedStyle(main).backgroundColor,
     fee:box(document.querySelector('[data-basket-policy] select[name="markup"]')),feeOptions:document.querySelector('[data-basket-policy] select[name="markup"]').options.length};
   });
   assert.equal(look.order.indexOf('crypto-suspense-desk'),look.order.indexOf('crypto-security-desk')+1,'directly below the converter');
   assert.equal(look.sideways,false);
-  assert.deepEqual(look.cards.map(card=>card.label),['AG · Suspense','USDC · Suspense']);
+  assert.deepEqual(look.cards.map(card=>[card.label,card.holder]),[['AG · Suspense','SUSPENSE'],['USDC · Suspense','SUSPENSE · Client Mandate 7']]);
+  assert.ok(look.add.left>=0&&look.add.right<=width,'＋ Add currency inside the window, '+width);
   for(const card of look.cards){
-   // As wide and as coloured as the main scroller's cards, inside the window; the move icon at the card's foot, never in a top corner.
+   // As wide and as coloured as the main scroller's cards, inside the window.
    assert.ok(Math.abs(card.card.width-look.main.width)<=1,JSON.stringify(card.card)+' '+JSON.stringify(look.main));assert.equal(card.style,look.mainStyle);
-   assert.ok(card.icon.top>card.card.top+card.card.height/2,'the icon at the foot, '+width);
    // "Suspense account are having all the standard tools": each one on the card, none cut off.
-   assert.deepEqual(card.tools.map(tool=>tool.text),['◈','⇄','▦','×','↗','⇥']);
+   assert.deepEqual(card.tools.map(tool=>tool.text),['◈','⇄','▦','×','↗']);
    for(const tool of card.tools)assert.ok(tool.box.left>=card.card.left&&tool.box.right<=card.card.right&&tool.box.bottom<=card.card.bottom,tool.text+' inside the card, '+width);
+   // Each booking's ⇥ and ↩ inside the card, below its top - never in its upper corners.
+   for(const line of card.bookings)for(const button of line.buttons)
+    assert.ok(button.box.left>=card.card.left&&button.box.right<=card.card.right&&button.box.top>card.card.top+card.card.height/3,button.text+' inside the card, '+width);
   }
+  assert.deepEqual(look.cards[0].bookings.map(line=>line.buttons.map(button=>button.text)),[['⇥','↩'],['⇥','↩']]);
   assert.ok(look.cards[0].card.left>=0&&look.cards[0].card.right<=width,'the first card inside the window, '+width);
   assert.deepEqual([look.feeOptions,look.fee.left>=0&&look.fee.right<=width],[201,true]);
   await page.locator('#crypto-suspense-desk').scrollIntoViewIfNeeded();await page.screenshot({path:'test-results/crypto-suspense-'+width+'.png'});
-  // The icon moves the holding into the wallet, by the administrator, once per press.
-  const before=calls.length;await page.locator('[data-release-suspense="suspense-ag"]').click();
+  // ⇥ moves a booking into its client's wallet, by the administrator, once per press.
+  const before=calls.length;await page.locator('[data-booking-release="booking-1"]').click();
   const deadline=Date.now()+5000;while(!calls.slice(before).some(call=>call.url==='/api/crypto/suspense/release')){if(Date.now()>deadline)assert.fail('the move sent');await new Promise(resolve=>setTimeout(resolve,25));}
   const moved=calls.slice(before).filter(call=>call.url==='/api/crypto/suspense/release');
-  assert.deepEqual(moved.map(call=>call.body),[{accountId:'suspense-ag'}]);assert.match(moved[0].key,/^[0-9a-f-]{36}$/);
+  assert.deepEqual(moved.map(call=>call.body),[{bookingId:'booking-1'}]);assert.match(moved[0].key,/^[0-9a-f-]{36}$/);
   assert.deepEqual(errors,[]);
  }finally{await page.close();}
 });

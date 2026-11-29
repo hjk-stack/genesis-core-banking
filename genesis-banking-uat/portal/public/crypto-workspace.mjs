@@ -245,34 +245,70 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
   host.querySelectorAll('[data-archive-wallet]').forEach(b=>b.onclick=()=>changeWalletVisibility(b.dataset.archiveWallet,false,b));
   host.querySelectorAll('[data-add-asset]').forEach(button=>button.onclick=addAsset);
  }
- // The Suspense wallets, a scroller of their own below the converter (the bank owner: "All purchase or conversion into crypto goes to
- // suspense wallets into a new scroller below Convert "portfolio securities" ... exactly like the principal scroller but these are
- // Suspense Wallets"): each coin bought or converted, held until cleared, when a bank administrator moves it into the holder's wallet
- // by hand ("The conversion is another step and will be done probably manually").
- const suspenseGroup=key=>walletGroups(data.cryptosuspense).find(group=>group.key===key);
- // The holder's own wallet card for the same coin (the wallet scroller's key).
+ // The Suspense wallets, a scroller of their own below the converter (src/crypto-suspense.mjs; the bank owner: "Account holders are
+ // SUSPENSE", "A suspense account has not owner", "In suspense are all the same as in the main scroller"): the bank's own, a card for
+ // each - each coin's, and any named by hand (its Reference) - over its blockchains, with the bookings it holds ("There is no
+ // settlement then we book the common to suspense until we get clearing"): each moved into the client's wallet once cleared (⇥), or
+ // taken back to the bank's common when not ("when finally the settlement on NOSTRO not can completed then we take it back", ↩).
+ function suspenseGroups(){
+  const groups=new Map();
+  for(const w of data.cryptosuspense||[]){
+   if(w.wallet_visible===false)continue;
+   const key=JSON.stringify(['SUSPENSE',w.wallet_id]),asset=(data.cryptocatalogue||[]).find(a=>w.asset_id?a.asset_id===w.asset_id:a.currency_code===w.currency_code);
+   if(!groups.has(key))groups.set(key,{key,userId:String(w.user_id),assetId:w.asset_id||asset?.asset_id||w.currency_code,scope:'SUSPENSE',asset,rows:[],currency:w.currency_code,name:w.name||asset?.name||w.currency_code,icon:w,reference:w.reference||''});
+   groups.get(key).rows.push(w);
+  }
+  return [...groups.values()].map(group=>{
+   group.networks=[...new Set(group.rows.map(w=>w.network))];
+   if(!group.networks.includes(selectedNetworks.get(group.key)))selectedNetworks.set(group.key,group.rows[0].network);
+   group.network=selectedNetworks.get(group.key);group.holding=holdingAt(group,group.network);return group;
+  });
+ }
+ const suspenseGroup=key=>suspenseGroups().find(group=>group.key===key);
+ // AVISPay PLC's own wallet card for the same coin: a Suspense wallet receives at the bank's address (the wallet scroller's key).
  const fundingKey=group=>JSON.stringify([group.userId,group.assetId,'FUNDING']);
+ // A booking: its client and the amount; ⇥ into the client's wallet, ↩ back to the common (one carried over from a client's own
+ // Suspense wallet only into the wallet).
+ const bookingLine=(b,currency)=>`<li data-booking="${esc(b.bookingId)}"><span>${esc(b.client||'—')}</span><span>${fmt(b.quantity)} ${esc(currency)}</span><button type="button" data-booking-release="${esc(b.bookingId)}" aria-label="Move ${esc(currency)} of ${esc(b.client||'the client')} into the client's wallet">⇥</button>${b.source==='CARRIED'?'':`<button type="button" data-booking-return="${esc(b.bookingId)}" aria-label="Take ${esc(currency)} of ${esc(b.client||'the client')} back to the common account">↩</button>`}</li>`;
  function renderSuspense(){
   const host=q('[data-suspense-wallets]');if(!host)return;
-  host.innerHTML=walletGroups(data.cryptosuspense).map(group=>{const w=group.holding,free=allocationUnits(w?.available_balance)!==null&&allocationUnits(w?.locked_balance)!==null?allocationUnits(w.available_balance)-allocationUnits(w.locked_balance):0n;return `<article class="crypto-wallet" data-suspense-group="${esc(group.key)}" data-wallet-scope="SUSPENSE"><div class="crypto-wallet-title">${icon(group.icon)}<div><strong>${esc(group.name)}</strong><span>${esc(group.currency)} · Suspense</span></div></div>${isAdmin()?`<p class="crypto-holder">${esc(group.holder)}</p>`:''}<label class="crypto-wallet-network">Blockchain<select data-suspense-network aria-label="Blockchain for ${esc(group.name)} in suspense">${networkOptions(group)}</select></label><dl><dt>Available</dt><dd>${w?.available_balance==null?'—':fmt(unitsText(free))}</dd><dt>Reserved</dt><dd>${w?.locked_balance==null?'—':fmt(w.locked_balance)}</dd></dl><p class="wallet-robot-frozen">Trade allowance: ${tradeAllowance(w)}</p><div class="crypto-wallet-actions">${isAdmin()?`<button type="button" data-delegate ${w?.account_id?'':'disabled'} aria-label="Allocate ${esc(group.currency)} for robot trading" title="Allocate to trading robot">◈</button>`:''}<button data-buy aria-label="Buy ${esc(group.currency)}">⇄</button><button data-receive ${walletGroup(fundingKey(group))?'':'disabled'} aria-label="Receive ${esc(group.currency)}">▦</button>${isAdmin()&&w?.account_id?`<button type="button" data-archive-wallet="${esc(w.account_id)}" aria-label="Remove ${esc(group.currency)} from the Suspense scroller" title="Remove wallet card">×</button><button data-send="${esc(w.account_id)}" aria-label="Send ${esc(group.currency)}">↗</button><button type="button" data-release-suspense="${esc(w.account_id)}" ${free>0n?'':'disabled'} aria-label="Move ${esc(group.currency)} into the wallet" title="Move into the wallet">⇥</button>`:''}</div><p class="form-error" role="alert" data-suspense-error></p></article>`;}).join('');
+  host.innerHTML=suspenseGroups().map(group=>{const w=group.holding,free=allocationUnits(w?.available_balance)!==null&&allocationUnits(w?.locked_balance)!==null?allocationUnits(w.available_balance)-allocationUnits(w.locked_balance):0n,bookings=w?.bookings||[];return `<article class="crypto-wallet" data-suspense-group="${esc(group.key)}" data-wallet-scope="SUSPENSE"><div class="crypto-wallet-title">${icon(group.icon)}<div><strong>${esc(group.name)}</strong><span>${esc(group.currency)} · Suspense</span></div></div><p class="crypto-holder">SUSPENSE${group.reference?' · '+esc(group.reference):''}</p><label class="crypto-wallet-network">Blockchain<select data-suspense-network aria-label="Blockchain for ${esc(group.name)} in suspense">${networkOptions(group)}</select></label><dl><dt>Available</dt><dd>${w?.available_balance==null?'—':fmt(unitsText(free))}</dd><dt>Reserved</dt><dd>${w?.locked_balance==null?'—':fmt(w.locked_balance)}</dd></dl><p class="wallet-robot-frozen">Trade allowance: ${tradeAllowance(w)}</p>${bookings.length?`<ul class="crypto-suspense-bookings" aria-label="Bookings in ${esc(group.currency)}">${bookings.map(b=>bookingLine(b,group.currency)).join('')}</ul>`:''}<div class="crypto-wallet-actions"><button type="button" data-delegate ${w?.account_id?'':'disabled'} aria-label="Allocate ${esc(group.currency)} for robot trading" title="Allocate to trading robot">◈</button><button data-buy aria-label="Buy ${esc(group.currency)}">⇄</button><button data-receive ${walletGroup(fundingKey(group))?'':'disabled'} aria-label="Receive ${esc(group.currency)}">▦</button>${w?.account_id?`<button type="button" data-archive-wallet="${esc(w.account_id)}" aria-label="Remove ${esc(group.currency)} from the Suspense scroller" title="Remove wallet card">×</button><button data-send="${esc(w.account_id)}" aria-label="Send ${esc(group.currency)}">↗</button>`:''}</div><p class="form-error" role="alert" data-suspense-error></p></article>`;}).join('');
   host.querySelectorAll('[data-suspense-group]').forEach(card=>{
    const group=suspenseGroup(card.dataset.suspenseGroup),chooser=card.querySelector('[data-suspense-network]');chooser.value=group.network;
    chooser.onchange=()=>{selectedNetworks.set(group.key,chooser.value);renderSuspense();};
    // The card's standard tools, as the wallet scroller's (the bank owner: "Suspense account are having all the standard tools", "Add
-   // standard tools as the minting must have liberty"): allocate to the trading robot, Buy this coin, Receive it at the holder's
-   // address on the chosen chain (the holder's wallet for it), remove the card, Send. Allocating and sending are the bank's alone.
+   // standard tools as the minting must have liberty"): allocate to the trading robot, Buy this coin, Receive it at AVISPay PLC's
+   // address on the chosen chain, remove the card, Send from AVISPay PLC's address.
    const delegate=card.querySelector('[data-delegate]');
-   if(delegate){delegate.onclick=()=>openTradingDelegation(card,suspenseGroup(group.key)?.holding);
-    card.oncontextmenu=e=>{if(e.target.closest('select,input,button'))return;e.preventDefault();if(!delegate.disabled)openTradingDelegation(card,suspenseGroup(group.key)?.holding);};}
-   card.querySelector('[data-buy]').onclick=()=>{const active=suspenseGroup(group.key);if(active)buy({currency_code:active.currency,network:active.network});};
+   delegate.onclick=()=>openTradingDelegation(card,suspenseGroup(group.key)?.holding);
+   card.oncontextmenu=e=>{if(e.target.closest('select,input,button'))return;e.preventDefault();if(!delegate.disabled)openTradingDelegation(card,suspenseGroup(group.key)?.holding);};
+   card.querySelector('[data-buy]').onclick=()=>{const active=suspenseGroup(group.key);if(active)buy({currency_code:active.currency,network:active.network,suspenseWallet:active.reference?active.holding?.wallet_id:''});};
    card.querySelector('[data-receive]').onclick=()=>{const active=suspenseGroup(group.key),key=active&&fundingKey(active);if(key&&walletGroup(key)){if(walletGroup(key).networks.includes(active.network))selectedNetworks.set(key,active.network);receive(key);}};
    const archive=card.querySelector('[data-archive-wallet]');if(archive)archive.onclick=()=>changeWalletVisibility(archive.dataset.archiveWallet,false,archive);
    const sender=card.querySelector('[data-send]');if(sender)sender.onclick=()=>{const active=suspenseGroup(group.key);if(active?.holding?.account_id===sender.dataset.send)send(active.holding);};
-   const move=card.querySelector('[data-release-suspense]');
-   if(move)move.onclick=async()=>{if(move.disabled)return;move.disabled=true;
-    try{await api('crypto/suspense/release',{accountId:move.dataset.releaseSuspense},crypto.randomUUID());if(root)await mount(root);}
-    catch(e){if(move.isConnected){error(e,card.querySelector('[data-suspense-error]'));move.disabled=false;}}};
+   card.querySelectorAll('[data-booking-release]').forEach(button=>button.onclick=()=>releaseBooking(button,card,suspenseGroup(group.key)));
+   card.querySelectorAll('[data-booking-return]').forEach(button=>button.onclick=()=>booked(button,card,'crypto/suspense/return',{bookingId:button.dataset.bookingReturn}));
   });
+ }
+ // A booking moved or taken back by the administrator; the Suspense row and the wallets read again.
+ async function booked(button,card,path,body){
+  if(button.disabled)return;card.querySelectorAll('[data-booking] button').forEach(b=>b.disabled=true);
+  try{await api(path,body,crypto.randomUUID());if(root)await mount(root);}
+  catch(e){if(card.isConnected){error(e,card.querySelector('[data-suspense-error]'));card.querySelectorAll('[data-booking] button').forEach(b=>b.disabled=false);}}
+ }
+ // ⇥: into the wallet of the account holder it was booked for; booked by a transfer's name alone, into the one the administrator
+ // names.
+ function releaseBooking(button,card,group){
+  const bookingId=button.dataset.bookingRelease,b=(group?.holding?.bookings||[]).find(x=>x.bookingId===bookingId);if(!b)return;
+  if(b.clientUserId)return booked(button,card,'crypto/suspense/release',{bookingId});
+  form('Into the client\'s wallet',select('userId','Account holder',(data.customers||[]).map(u=>[u.user_id,u.full_name]),'required'),(v,k)=>api('crypto/suspense/release',{bookingId,userId:v.userId},k),'Move');
+ }
+ // "＋ Add currency" on the Suspense row (the bank owner: "We should a reference field adding for manually a name"): a Suspense wallet
+ // for an accepted coin, its name typed in the Reference field.
+ function addSuspense(){
+  const accepted=data.cryptocatalogue.filter(a=>eligibleNetworks(a).length);
+  form('Add currency',select('assetId','Currency',accepted.map(a=>[a.asset_id,a.name+' · '+a.currency_code]),'required')+field('reference','Reference','text','maxlength="80" autocomplete="off" required'),
+   (v,k)=>api('crypto/suspense/wallets',{assetId:v.assetId,reference:v.reference},k),'Add');
  }
  async function ensureWallet(key,network){
   const group=walletGroup(key);if(!group)return null;const existing=holdingAt(group,network);if(existing?.address_id||group.scope!=='FUNDING')return existing;
@@ -292,7 +328,7 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
  async function form(title,html,submit,label='Save'){
   const el=modal(title,`<form><div class="crypto-form-grid">${html}</div><p class="form-error" role="alert"></p><div class="dialog-actions"><button type="button" data-cancel>Cancel</button><button class="primary" type="submit">${esc(label)}</button></div></form>`),f=el.querySelector('form');el.querySelector('[data-cancel]').onclick=()=>el.close();let busy=false;f.onsubmit=async e=>{e.preventDefault();if(busy)return;busy=true;const b=f.querySelector('[type=submit]');b.disabled=true;const key=crypto.randomUUID();try{await submit(Object.fromEntries(new FormData(f)),key);el.close();if(root)await mount(root);}catch(e){error(e,f.querySelector('.form-error'));}finally{busy=false;b.disabled=false;}};return f;
  }
- async function mount(target){clearTimeout(issuancePoll);stopOptic?.();stopOptic=null;rollingConverter?.close();rollingConverter=null;allowanceScroller?.close();allowanceScroller=null;delegation?.remove();delegation=null;const who=actor();if(actorKey!==who||root&&root!==target){lifecycle++;receiveState=null;delegation?.remove();delegation=null;dialog?.close();dialog=null;selectedNetworks.clear();activationJobs.clear();walletIssues.clear();selectionVersions.clear();data={};}actorKey=who;root=target;const serial=++epoch,context=lifecycle,walletSerial=++walletRead,catalogueSerial=++catalogueRead;const names=['cryptocatalogue','cryptowallets','cryptosuspense','walletdelegations','cryptosecurities','cryptonetworks',...(isAdmin()?['cryptorobots','customers','securitypositions','treasurypositions',...(!legacyInactive()?['portfoliosecuritywallets']:[])]:[])];
+ async function mount(target){clearTimeout(issuancePoll);stopOptic?.();stopOptic=null;rollingConverter?.close();rollingConverter=null;allowanceScroller?.close();allowanceScroller=null;delegation?.remove();delegation=null;const who=actor();if(actorKey!==who||root&&root!==target){lifecycle++;receiveState=null;delegation?.remove();delegation=null;dialog?.close();dialog=null;selectedNetworks.clear();activationJobs.clear();walletIssues.clear();selectionVersions.clear();data={};}actorKey=who;root=target;const serial=++epoch,context=lifecycle,walletSerial=++walletRead,catalogueSerial=++catalogueRead;const names=['cryptocatalogue','cryptowallets','walletdelegations','cryptosecurities','cryptonetworks',...(isAdmin()?['cryptosuspense','cryptorobots','customers','securitypositions','treasurypositions',...(!legacyInactive()?['portfoliosecuritywallets']:[])]:[])];
   target.innerHTML='<div class="crypto-loading" role="status">Loading your wallets…</div>';
   // Market data can arrive independently while the operator uses the wallets.
   const marketRead=api('views/cryptomarkets').then(({rows})=>({rows}),error=>({error}));
@@ -325,10 +361,10 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
    ${legacyInactive()&&isAdmin()?`<section class="crypto-section" id="crypto-rolling-desk"><div class="crypto-section-heading"><div><span class="crypto-section-number">III</span><h2>Rolling-token converter</h2></div></div><div data-rolling-converter></div></section>`:''}
    ${legacyInactive()?'':`<section class="crypto-section" id="crypto-security-desk"><div class="crypto-section-heading"><div><span class="crypto-section-number">III</span><h2>Stock → Blockchain asset converter</h2></div><span>Security register · tokenisation · custody</span></div>
     <p class="form-error" role="alert" data-securities-read-error>${firstError('cryptosecurities','portfoliosecuritywallets','securitypositions','treasurypositions')}</p>${isAdmin()?'<div data-institution-wallet hidden><strong>AVISPay PLC · Institutional Solana wallet</strong><br><code></code></div>':''}<div class="crypto-scroller" role="list" aria-label="Security wallets" data-security-wallets></div><div data-security-detail></div></section>`}
-   <section class="crypto-section" id="crypto-suspense-desk"><div class="crypto-section-heading"><div><h2>Suspense wallets</h2></div></div><p class="form-error" role="alert" data-suspense-read-error>${firstError('cryptosuspense')}</p><div class="crypto-scroller" aria-label="Suspense wallets" data-suspense-wallets></div></section>
+   ${isAdmin()?`<section class="crypto-section" id="crypto-suspense-desk"><div class="crypto-section-heading"><div><h2>Suspense wallets</h2></div><button class="primary" data-add-suspense aria-label="Add a Suspense wallet">＋ Add currency</button></div><p class="form-error" role="alert" data-suspense-read-error>${firstError('cryptosuspense')}</p><div class="crypto-scroller" aria-label="Suspense wallets" data-suspense-wallets></div></section>`:''}
    <section class="crypto-section" id="crypto-market-desk"><div class="crypto-section-heading"><div><span class="crypto-section-number">IV</span><h2>Market performance</h2></div><select aria-label="Market selection" data-market-filter><option value="top">Top 100 currencies</option><option value="performance">Top 10 performers</option></select></div><p class="form-error" role="alert" data-market-read-error></p><div class="crypto-scroller" data-markets></div><p class="crypto-source">Market data: CoinGecko · observation time shown per currency</p></section>
    ${isAdmin()?`<section class="crypto-section"><div class="crypto-section-heading"><div><span class="crypto-section-number">V</span><h2>Accepted currencies & blockchains</h2></div><button data-market-refresh>Refresh market prices</button></div><p class="form-error" role="alert" data-catalogue-error>${firstError('cryptocatalogue','cryptonetworks')}</p><div class="crypto-admin-filter"><input type="search" data-catalogue-search aria-label="Search accepted currencies" placeholder="Search ${data.cryptocatalogue.length} currencies"><span>Green switches enable customer selection on that blockchain.</span></div><div class="crypto-catalogue" data-catalogue></div><details class="crypto-connectors"><summary>Blockchain API connections</summary><div>${data.cryptonetworks.map(n=>`<p><strong>${esc(n.name)}</strong> · ${esc(n.kind)} <button data-probe="${esc(n.code)}">Check API</button><span data-probe-result="${esc(n.code)}"></span></p>`).join('')}</div></details></section>`:''}`;
-  q('[data-refresh]').onclick=()=>mount(target);target.querySelectorAll('[data-add-asset]').forEach(b=>b.onclick=addAsset);q('[data-purchase]').onclick=()=>buy(null);if(isAdmin())void mountBasketPolicy(target,api,registerOffer);q('[data-sell]').onclick=sell;
+  q('[data-refresh]').onclick=()=>mount(target);target.querySelectorAll('[data-add-asset]').forEach(b=>b.onclick=addAsset);q('[data-purchase]').onclick=()=>buy(null);q('[data-add-suspense]')?.addEventListener('click',addSuspense);if(isAdmin())void mountBasketPolicy(target,api,registerOffer);q('[data-sell]').onclick=sell;
   renderWallets();syncReceiveOptions();renderSecurityWallets();renderSuspense();
   // Back from Stripe's card page (src/crypto-basket.mjs returns here, its cancel link with card=cancelled), or a purchase asked
   // for from another page: its window.
@@ -423,7 +459,7 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
   }
  }
  function send(holding,fixed=false){
-  const group=[...walletGroups(),...walletGroups(data.cryptosuspense)].find(g=>g.rows.some(r=>r.account_id===holding.account_id)),choices=(fixed?[holding]:(group?.rows||[holding])).filter(r=>r.account_id);
+  const group=[...walletGroups(),...suspenseGroups()].find(g=>g.rows.some(r=>r.account_id===holding.account_id)),choices=(fixed?[holding]:(group?.rows||[holding])).filter(r=>r.account_id);
   let chosen=holding,step=0,review=null,busy=false,sent=false,confirmKey='';
   const steps=['Payment data','Beneficiary','Amount','Verification code'];
   const balances='<dl class="crypto-withdraw-balances"><dt>Available balance</dt><dd data-withdraw-available></dd><dt>Current balance</dt><dd data-withdraw-current></dd></dl>';
@@ -501,9 +537,10 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
  function buy(holding,returned,cancelled=false){
   const destination=holding?.wallet_scope==='CUSTODY'&&holding.network==='SOLANA'&&holding.asset_id==='rolling:'+holding.currency_code?holding.account_id:null;
   const steps=['Currency','Payment method','Quote','Pay'];
-  let step=returned?3:0,busy=false,token=null,state=null,order=null,requestKey=crypto.randomUUID(),priceRead=0,priceTimer=null,pollTimer=null;
+  let step=returned?3:0,busy=false,token=null,state=null,order=null,requestKey=crypto.randomUUID(),priceRead=0,priceTimer=null,pollTimer=null,pick=holding?.suspenseWallet||'';
   const el=modal('Purchase crypto',`<form class="crypto-withdraw crypto-purchase" data-purchase-window novalidate><ol class="crypto-withdraw-steps">${steps.map((s,i)=>`<li data-purchase-step="${i}"><span>${i+1}</span>${esc(s)}</li>`).join('')}</ol>
    <section data-purchase-panel><label>Currency and blockchain<select data-purchase-asset aria-label="Currency and blockchain"></select></label>
+    <label data-purchase-suspense-field hidden>Suspense wallet<select data-purchase-suspense aria-label="Suspense wallet"></select></label>
     <div class="crypto-purchase-amount"><label>Quantity<input data-purchase-quantity inputmode="decimal" autocomplete="off" maxlength="37" aria-label="Quantity"></label><label>Pay in<select data-purchase-fiat aria-label="Pay in">${['EUR','USD','GBP','CHF'].map(f=>`<option>${f}</option>`).join('')}</select></label></div>
     <p class="crypto-purchase-price" data-purchase-price></p></section>
    <section data-purchase-panel hidden><fieldset class="crypto-purchase-methods"><legend>Payment method</legend>${purchaseMethods.map(([value,label],i)=>`<label><input type="radio" name="purchase-method" value="${value}"${i?'':' checked'}>${esc(label)}</label>`).join('')}</fieldset>
@@ -513,7 +550,7 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
    <p class="form-error" role="alert" data-purchase-error></p>
    <div class="crypto-inline-actions crypto-withdraw-actions"><button type="button" data-purchase-back>Back</button><button type="button" data-purchase-refresh hidden>Refresh quote</button><button type="submit" class="primary" data-purchase-next>Next</button></div></form>`);
   const at=s=>el.querySelector(s),panels=[...el.querySelectorAll('[data-purchase-panel]')],slot=at('[data-purchase-error]'),next=at('[data-purchase-next]');
-  const asset=at('[data-purchase-asset]'),quantity=at('[data-purchase-quantity]'),fiat=at('[data-purchase-fiat]'),wallet=at('[data-purchase-wallet]');
+  const asset=at('[data-purchase-asset]'),quantity=at('[data-purchase-quantity]'),fiat=at('[data-purchase-fiat]'),wallet=at('[data-purchase-wallet]'),suspense=at('[data-purchase-suspense]');
   const method=()=>el.querySelector('input[name=purchase-method]:checked')?.value||'ACCOUNT',selected=()=>state?.assets?.[(asset.value===''?-1:Number(asset.value))];
   const amount=n=>String(n??'').replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,''),valid=v=>/^\d{1,18}(\.\d{1,18})?$/.test(v)&&/[1-9]/.test(v);
   const option=(value,text)=>{const o=document.createElement('option');o.value=value;o.textContent=text;return o;};
@@ -563,6 +600,11 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
    wallet.replaceChildren(...list.map(w=>option(w.id,w.asset+' · '+networkName(w.network)+' · '+amount(w.available))));
    if(list.some(w=>w.id===previous))wallet.value=previous;
    at('[data-purchase-wallet-field]').hidden=method()!=='CRYPTO';
+   // The bank's own Purchase window (the bank owner: "The FinTerminal '+ Wallet' and the Purchase window list these wallets"): the
+   // Suspense wallet the coins are booked into - the coin's own (SUSPENSE), or one named by hand.
+   const named=(state.suspenseWallets||[]).filter(w=>w.asset===selected()?.asset&&w.reference);
+   suspense.replaceChildren(option('','SUSPENSE'),...named.map(w=>option(w.id,w.reference)));suspense.value=named.some(w=>w.id===pick)?pick:'';
+   at('[data-purchase-suspense-field]').hidden=!(state.suspenseWallets||[]).length;
   }
   async function price(){
    const a=selected(),serial=++priceRead,input=quantity.value.trim();if(!a)return;
@@ -579,12 +621,12 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
    const a=selected();if(!a)return;if(fresh&&order?.status!=='SOURCING')requestKey=crypto.randomUUID();
    busy=true;paint();
    try{
-    const r=await bridge('quote',{asset:a.asset,network:a.network,quantity:quantity.value.trim(),fiat:fiat.value,method:method(),requestKey,...(method()==='CRYPTO'?{walletId:wallet.value}:{})});
+    const r=await bridge('quote',{asset:a.asset,network:a.network,quantity:quantity.value.trim(),fiat:fiat.value,method:method(),requestKey,...(method()==='CRYPTO'?{walletId:wallet.value}:{}),...(suspense.value?{suspenseWallet:suspense.value}:{})});
     if(!el.isConnected)return;order=r;summary(at('[data-purchase-summary]'));at('[data-purchase-quote]').textContent=status(r);
    }catch(err){if(el.isConnected)error(err,slot);}finally{busy=false;if(el.isConnected)paint();}
   }
-  // Paid, the coins are in the buyer's Suspense wallet: both scrollers read again.
-  const refreshWallets=async()=>{try{const [fresh,held]=await Promise.all([api('views/cryptowallets'),api('views/cryptosuspense')]);data.cryptowallets=fresh.rows||[];data.cryptosuspense=held.rows||[];renderWallets();renderSuspense();}catch{}};
+  // Paid, the coins wait in a Suspense wallet: the wallets and, for the bank, the Suspense row read again.
+  const refreshWallets=async()=>{try{const [fresh,held]=await Promise.all([api('views/cryptowallets'),isAdmin()?api('views/cryptosuspense'):{rows:[]}]);data.cryptowallets=fresh.rows||[];data.cryptosuspense=held.rows||[];renderWallets();renderSuspense();}catch{}};
   async function pay(){
    busy=true;paint();
    try{
@@ -632,6 +674,7 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
   const changed=()=>{order=null;requestKey=crypto.randomUUID();fields();void price();};
   asset.onchange=changed;fiat.onchange=changed;el.querySelectorAll('input[name=purchase-method]').forEach(input=>input.onchange=changed);
   wallet.onchange=()=>{order=null;requestKey=crypto.randomUUID();};
+  suspense.onchange=()=>{pick=suspense.value;order=null;requestKey=crypto.randomUUID();};
   quantity.oninput=()=>{order=null;requestKey=crypto.randomUUID();clearTimeout(priceTimer);priceTimer=setTimeout(()=>void price(),350);};
   el.addEventListener('close',()=>{clearTimeout(priceTimer);clearTimeout(pollTimer);});
   at('[data-purchase-back]').onclick=()=>{if(busy)return;slot.textContent='';

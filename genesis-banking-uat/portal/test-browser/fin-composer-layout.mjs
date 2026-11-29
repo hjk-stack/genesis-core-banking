@@ -6,7 +6,7 @@ import {chromium} from 'playwright';
 import {PGlite} from '@electric-sql/pglite';
 import {migrate} from '../src/migrate.mjs';
 import {AccountManagement} from '../src/account-management.mjs';
-import {cryptoLedgerAccount} from '../src/crypto/rolling-ledger.mjs';
+import {suspenseAccount} from '../src/crypto-suspense.mjs';
 import {createBankServer} from '../server.mjs';
 import {exampleForm,finTerminalOwner} from '../test/helpers/fin-example.mjs';
 
@@ -22,15 +22,14 @@ before(async()=>{
   return {query:(...args)=>db.query(...args),exec:(...args)=>db.exec(...args),release};
  }};
  const connection=await pool.connect();try{await migrate(connection)}finally{connection.release()}
- // Step 3's accounts: a Common account and a NOSTRO account in euros, and "+" wallets of a holder (AG without a receiving address on
- // its chain, so not offered).
+ // Step 3's accounts: a Common account and a NOSTRO account in euros, and the bank's Suspense wallets as "+" wallets (AG without the
+ // bank's receiving address on its chain, so not offered).
  const bank=new AccountManagement(pool,{directory:{env:{}}});
  common=(await bank.openAccount(admin,{accountType:'COMMON',fullName:'Example Common',currencies:['EUR']},randomUUID())).managedAccounts[0];
  nostro=await bank.registerCashAccount(admin,{institutionType:'CORRESPONDENT_BANK',institutionName:'Example NOSTRO',bic:'EXMPCHZZXXX',accountNumber:'NOSTRO-EXAMPLE-1',currency:'EUR'},randomUUID());
- const holder=(await bank.openCustomer(admin,{fullName:'Example Holder',accountType:'PERSONAL',currencies:['EUR']},randomUUID())).userId;
- wallet=await cryptoLedgerAccount(pool,{userId:holder,currency:'EURC',network:'SOLANA'});await cryptoLedgerAccount(pool,{userId:holder,currency:'AG',network:'ETHEREUM'});
+ wallet=await suspenseAccount(pool,{currency:'EURC',network:'SOLANA'});await suspenseAccount(pool,{currency:'AG',network:'ETHEREUM'});
  // The FIAT Converter loads a "+" wallet with a receiving address on its chain.
- await pool.query("INSERT INTO avis_core_v2.user_deposit_addresses(user_id,network,public_address,is_primary) VALUES($1,'SOLANA','ExampleSolanaBrowserAddress555555555555555',true)",[holder]);
+ await pool.query("INSERT INTO avis_core_v2.user_deposit_addresses(user_id,network,public_address,is_primary) VALUES(1,'SOLANA','ExampleSolanaBrowserAddress555555555555555',true)");
  server=createBankServer({pool,authenticate:async()=>admin,finTerminalAccess:async()=>finTerminalOwner,secureCookies:false});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));base='http://127.0.0.1:'+server.address().port;
  browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});
