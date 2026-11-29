@@ -108,6 +108,12 @@ def state():
     if len(members) != 1:
         raise Refused('The scale set must hold exactly one machine; it holds ' + str(len(members)) + '.')
     vm = az('vm', 'show', '-d', '-g', RG, '-n', members[0]['name'])
+    # Azure can leave an attached disk's size out of the machine's own description: after the first apply attached the
+    # node's Premium SSD v2 disk, plan still said "none", and apply would have made it again. Its size is read from the
+    # disk itself.
+    for disk in vm['storageProfile'].get('dataDisks') or []:
+        if not disk.get('diskSizeGb') and (disk.get('managedDisk') or {}).get('id'):
+            disk['diskSizeGb'] = (az('disk', 'show', '--ids', disk['managedDisk']['id']) or {}).get('diskSizeGB')
     nic = az('network', 'nic', 'show', '--ids', vm['networkProfile']['networkInterfaces'][0]['id'])
     subnet_id = nic['ipConfigurations'][0]['subnet']['id']
     node_vnet = az('network', 'vnet', 'show', '--ids', subnet_id.split('/subnets/')[0])
@@ -240,6 +246,9 @@ def plan(found):
 
 def add_disk(vm):
     """The 1 TiB data disk, in the machine's own zone, where the scale set gave it none."""
+    # Never a second one: a disk of that name that the machine does not list is looked at in Azure first.
+    if any(disk.get('name') == DISK['name'] for disk in az('disk', 'list', '-g', RG) or []):
+        raise Refused('The disk ' + DISK['name'] + ' exists already, but the machine does not list it; check it in Azure.')
     zone = (vm.get('zones') or [None])[0]
     if not zone:
         raise Refused('The machine has no zone; a Premium SSD v2 disk needs one.')
