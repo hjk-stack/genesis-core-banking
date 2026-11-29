@@ -63,7 +63,7 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
    const [positions,treasury]=await Promise.all([readPositions(actor),openingReceipts(actor)]);
    const source=portfolioSources(positions,treasury).find(s=>s.key===wallet[1]);
    if(!source?.p)return invalid(404,'Select a current Portfolio Management holding.');
-   return {status:200,data:method==='POST'?await createWallet(actor,source.p,idempotencyKey):{...await readWallet(source.p),asset:source.key}};
+   return {status:200,data:method==='POST'?await createWallet(actor,source.p,idempotencyKey):{...await readWallet(source.p),asset:source.key,name:source.p.name}};
   }
   const issue=/^\/solana\/(AVRT-\d{8}-[0-9A-F]{6})$/.exec(path.slice(BANK_CONVERTER_PREFIX.length));
   if(issue&&booking&&['GET','POST'].includes(method)){
@@ -113,7 +113,7 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
       for(const asset of assets){
        const p=sources.get(asset.key);if(!p)continue;
        const balance=byPosition.get(p.position_id);
-       asset.wallet=balance?{currency:balance.currency,allowance:balance.allowance,spendable:balance.spendable}:null;
+       asset.wallet=balance?{currency:balance.currency,allowance:balance.allowance,spendable:balance.spendable,...(balance.visible===false?{visible:false}:{})}:null;
        asset.deliveryTerms=p.register_terms?.deliveryTerms||'';
        asset.sellingTerms=p.register_terms?.sellingTerms||'';
       }

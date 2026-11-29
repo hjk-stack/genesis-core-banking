@@ -1,3 +1,4 @@
+import {mountSecurityOptic} from './security-optic.mjs';
 // Mount the canonical AVIS converter in the bank administration row.
 // The isolated frame never receives the bank session, CSRF token or service key.
 const SITE='https://avis.land';
@@ -21,13 +22,30 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
  frame.setAttribute('sandbox','allow-scripts allow-same-origin allow-downloads');
  frame.setAttribute('referrerpolicy','origin');
  let closed=false,bookingDialog=null,selectedAsset=null;
- function openBooking(id){
+ function reportStage(asset,state){
+  if(current()&&asset)frame.contentWindow.postMessage({type:'avis-security-conversion-stage',asset,state},SITE);
+ }
+ function dialogOptic(dialog){
+  const host=doc.createElement('div');host.className='booking-conversion-optic';host.hidden=true;
+  host.innerHTML='<canvas width="560" height="480" tabindex="0" title="Drag to rotate" aria-label="Conversion optic"></canvas><span data-optic-status role="status" hidden></span><button type="button" data-optic-pause aria-pressed="false">Pause motion</button>';
+  dialog.querySelector('header').after(host);
+  let stop;
+  dialog.addEventListener('close',()=>stop?.(),{once:true});
+  return state=>{
+   host.hidden=!['submitting','finalizing','booked'].includes(state);
+   if(!host.hidden&&!stop)stop=mountSecurityOptic(host.firstChild);
+   host.firstChild.dispatchEvent(new win.CustomEvent('security-optic-state',{detail:{state}}));
+  };
+ }
+ const receiptStage=status=>({SIGNED:'finalizing',BOOKED:'booked',FAILED:'failed'})[status]||'idle';
+ function openBooking(id,asset){
   if(bookingDialog?.open)return;
   const dialog=doc.createElement('dialog');
   bookingDialog=dialog;dialog.className='abiq-generator';dialog.setAttribute('aria-label','Solana wallet booking');
   dialog.innerHTML='<header><h2>Solana wallet booking</h2><button type="button" data-close aria-label="Close">×</button></header><p data-terms></p><div data-receiver hidden>Solana receiving wallet<br><code></code></div><p role="status"></p><button type="button" data-action disabled>Loading…</button>';
   const status=dialog.querySelector('[role=status]'),action=dialog.querySelector('[data-action]'),receiver=dialog.querySelector('[data-receiver]');
   const path='crypto/rolling-converter/solana/'+id;
+  const optic=dialogOptic(dialog);
   let preview,timer;
   function active(){return current()&&dialog.open;}
   dialog.querySelector('[data-close]').onclick=()=>dialog.close();
@@ -37,7 +55,9 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
    if(!active())return;
    clearTimeout(timer);action.disabled=true;
    try{
-    const result=await api(path,body);if(!active())return;
+    if(body?.action==='issue'){optic('submitting');reportStage(asset,'submitting');}
+    const result=await api(path,body);if(!current())return;
+    reportStage(asset,receiptStage(result.status));if(!active())return;optic(receiptStage(result.status));
     preview=result;
     receiver.hidden=result.status!=='PREPARED';
     dialog.querySelector('[data-terms]').textContent=result.status==='PREPARED'
@@ -57,7 +77,7 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
      status.textContent='The issuance did not settle. The Treasury reservation was released.';
      action.textContent='Review booking';action.disabled=false;
     }
-   }catch(error){if(active()){status.textContent=error.message;preview=null;action.textContent='Refresh booking';action.disabled=false;}}
+   }catch(error){if(active()){if(preview?.status!=='SIGNED'){optic('idle');reportStage(asset,'idle');}status.textContent=error.message;preview=null;action.textContent='Refresh booking';action.disabled=false;}}
   }
   action.onclick=()=>update(preview?.status==='PREPARED'?{action:'issue',addressId:preview.wallets[0].id,revision:preview.revision}:
    preview&&['SIGNED','BOOKED'].includes(preview.status)?{action:'refresh'}:undefined);
@@ -71,6 +91,7 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
   dialog.onclose=()=>{dialog.remove();if(bookingDialog===dialog)bookingDialog=null;};
   dialog.querySelector('[data-close]').onclick=()=>dialog.close();
   doc.body.append(dialog);dialog.showModal();
+  const optic=dialogOptic(dialog);
   const status=dialog.querySelector('[role=status]'),button=dialog.querySelector('[data-confirm]');
   const notify=()=>{if(current())frame.contentWindow.postMessage({type:'avis-portfolio-wallet-updated'},SITE);};
   try{
@@ -85,13 +106,13 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
    button.disabled=false;
    button.onclick=async()=>{
     if(button.disabled||!current()||asset!==selectedAsset)return;
-    button.disabled=true;status.textContent='Submitting conversion…';
+    button.disabled=true;status.textContent='Submitting conversion…';optic('submitting');reportStage(asset,'submitting');
     try{
      const booked=await api('crypto/rolling-converter/convert',{asset,revision,address});
-     notify();
+     reportStage(asset,receiptStage(booked.status));notify();
      if(!current()||!dialog.open)return;
-     dialog.close();openBooking(booked.id);
-    }catch(error){notify();if(dialog.open)status.textContent=error.message;}
+     dialog.close();openBooking(booked.id,asset);
+    }catch(error){reportStage(asset,'idle');notify();if(dialog.open){optic('idle');status.textContent=error.message;button.disabled=false;}}
    };
   }catch(error){if(dialog.open)status.textContent=error.message;}
  }
@@ -104,7 +125,7 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
   if(message.type==='avis-portfolio-selection'){
    selectedAsset=/^portfolio:[0-9a-f]{64}$/.test(message.asset)?message.asset:null;return;
   }
-  if(message.type==='avis-portfolio-wallet-action'&&onWalletAction&&/^portfolio:[0-9a-f]{64}$/.test(message.asset)&&['edit','allowance','send','create'].includes(message.action)){
+  if(message.type==='avis-portfolio-wallet-action'&&onWalletAction&&/^portfolio:[0-9a-f]{64}$/.test(message.asset)&&['edit','allowance','send','create','receive','buy','hide','restore'].includes(message.action)){
    if(pending.has('wallet-action'))return;
    pending.add('wallet-action');
    try{
@@ -117,7 +138,7 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
   if(message.type==='avis-rolling-convert'&&message.asset===selectedAsset&&/^portfolio:[0-9a-f]{64}$/.test(message.asset)&&/^[0-9a-f]{64}$/.test(message.revision)){
    void confirmConversion(message.asset,message.revision);return;
   }
-  if(message.type==='avis-rolling-wallet-booking'&&new RegExp('^'+RECORD+'$').test(message.record)){openBooking(message.record);return;}
+  if(message.type==='avis-rolling-wallet-booking'&&new RegExp('^'+RECORD+'$').test(message.record)){openBooking(message.record,selectedAsset);return;}
   if(message.type==='avis-rolling-converter-resize'){
    if(Number.isFinite(message.height))frame.height=String(Math.min(18000,Math.max(300,Math.ceil(message.height))));
    return;

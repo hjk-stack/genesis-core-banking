@@ -202,3 +202,23 @@ test('AG and AGi are purchased from the AVIS treasury at 1 Swiss franc each, in 
  }
  assert.deepEqual([await balance(cash.CHF),await balance(cash.EUR)],[41,44.68],'paid from the buyer\'s AVISPay accounts');
 });
+
+test('a security wallet purchase session binds the quote and settlement to its Solana custody account',async()=>{
+ const {cryptoLedgerAccount}=await import('../src/crypto/rolling-ledger.mjs');
+ const currency='AVRT-20261129-123ABC',assetId='rolling:'+currency;
+ await db.query("INSERT INTO avis_core_v2.crypto_assets(asset_id,currency_code,name,source) VALUES($1,$2,'Test security','SECURITY')",[assetId,currency]);
+ await db.query("INSERT INTO avis_core_v2.crypto_asset_networks(asset_id,network,decimals,approved,verified_at) VALUES($1,'SOLANA',6,true,now())",[assetId]);
+ const account=await cryptoLedgerAccount(db,{userId:buyer.customerUserId,currency,network:'SOLANA',scope:'CUSTODY'});
+ await assert.rejects(engine.start(other,null,account),/CRYPTO_WALLET_REQUIRED/);
+ const {token}=await engine.start(buyer,null,account);
+ assert.deepEqual((await engine.state(token)).assets.map(a=>[a.asset,a.network]),[[currency,'SOLANA']]);
+ await assert.rejects(order(token),/BASKET_WALLET/);
+ const inquiry=await engine.quote(token,{requestKey:key(),asset:currency,network:'SOLANA',quantity:'1',fiat:'EUR',method:'ACCOUNT'});
+ assert.equal(inquiry.status,'SOURCING');
+ const escrow=await core.networkAccount(db,'MARKETPLACE_ESCROW',currency,'SOLANA','CRYPTO_BASKET');
+ await core.post(db,admin,key(),'TEST_SECURITY_RESERVE',currency,[entry(await core.networkAccount(db,'HOT_WALLET',currency,'SOLANA','TEST'),'DEBIT','1'),entry(escrow,'CREDIT','1')]);
+ const saved=(await db.query('SELECT * FROM avis_core_v2.crypto_basket_orders WHERE order_id=$1',[inquiry.id])).rows[0];
+ const result=await engine.settle(db,{...saved,terms:{source:'TREASURY'}},null);
+ assert.equal(result.status,'PAID');
+ assert.equal((await db.query("SELECT account_id FROM avis_core_v2.ledger_entries WHERE journal_id=$1 AND direction='CREDIT'",[result.journalId])).rows[0].account_id,account);
+});

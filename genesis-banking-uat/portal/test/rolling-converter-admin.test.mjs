@@ -176,7 +176,7 @@ test('a directly registered Portfolio Management position feeds the selector, wa
  const call=(suffix,options)=>request({method:'GET',path:BANK_CONVERTER_PREFIX+suffix,actor,privateDesk:true,...options});
  const {data:{assets}}=await call('/assets');assert.equal(assets.length,1);
  const [a]=assets;assert.deepEqual([a.key,a.amount,a.totalValue,a.unitValue,a.currency,a.haircut],[key,'10000000000.00','10000000000.00','100','CHF','15']);
- assert.deepEqual((await call('/wallet/'+key)).data,{positionId:manual.position_id,asset:key});
+ assert.deepEqual((await call('/wallet/'+key)).data,{positionId:manual.position_id,asset:key,name:manual.name});
  assert.equal((await call('/wallet/'+key,{privateDesk:false})).status,403);
  assert.equal((await call('/records',{method:'POST',idempotencyKey:randomUUID(),body:{asset:key,revision:a.revision}})).status,201);
  assert.equal(snapshots[0].portfolio.amount,a.amount);assert.equal(snapshots[0].portfolio.key,key);
