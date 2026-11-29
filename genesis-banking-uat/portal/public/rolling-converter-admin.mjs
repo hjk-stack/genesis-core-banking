@@ -42,8 +42,8 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
   if(bookingDialog?.open)return;
   const dialog=doc.createElement('dialog');
   bookingDialog=dialog;dialog.className='abiq-generator';dialog.setAttribute('aria-label','Solana wallet booking');
-  dialog.innerHTML='<header><h2>Solana wallet booking</h2><button type="button" data-close aria-label="Close">×</button></header><p data-terms></p><div data-receiver hidden>Solana receiving wallet<br><code></code></div><p role="status"></p><button type="button" data-action disabled>Loading…</button>';
-  const status=dialog.querySelector('[role=status]'),action=dialog.querySelector('[data-action]'),receiver=dialog.querySelector('[data-receiver]');
+  dialog.innerHTML='<header><h2>Solana wallet booking</h2><button type="button" data-close aria-label="Close">×</button></header><p data-terms></p><div data-receiver hidden>Solana receiving wallet<br><code></code></div><p data-booking-status role="status"></p><button type="button" data-action disabled>Loading…</button>';
+  const status=dialog.querySelector('[data-booking-status]'),action=dialog.querySelector('[data-action]'),receiver=dialog.querySelector('[data-receiver]');
   const path='crypto/rolling-converter/solana/'+id;
   const optic=dialogOptic(dialog);
   let preview,timer;
@@ -87,12 +87,12 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
   if(bookingDialog?.open)return;
   const dialog=doc.createElement('dialog');bookingDialog=dialog;dialog.className='abiq-generator';
   dialog.setAttribute('aria-label','Confirm Solana conversion');
-  dialog.innerHTML='<header><h2>Convert and book on Solana</h2><button type="button" data-close aria-label="Close">×</button></header><p data-security></p><p>Solana receiving wallet<br><code></code></p><p role="status">Reading registered holding…</p><button type="button" data-confirm disabled>Convert and book</button>';
+  dialog.innerHTML='<header><h2>Convert and book on Solana</h2><button type="button" data-close aria-label="Close">×</button></header><p data-security></p><p>Solana receiving wallet<br><code></code></p><p data-booking-status role="status">Reading registered holding…</p><button type="button" data-confirm disabled>Convert and book</button>';
   dialog.onclose=()=>{dialog.remove();if(bookingDialog===dialog)bookingDialog=null;};
   dialog.querySelector('[data-close]').onclick=()=>dialog.close();
   doc.body.append(dialog);dialog.showModal();
   const optic=dialogOptic(dialog);
-  const status=dialog.querySelector('[role=status]'),button=dialog.querySelector('[data-confirm]');
+  const status=dialog.querySelector('[data-booking-status]'),button=dialog.querySelector('[data-confirm]');
   const notify=()=>{if(current())frame.contentWindow.postMessage({type:'avis-portfolio-wallet-updated'},SITE);};
   try{
    const [portfolio,wallet]=await Promise.all([api('crypto/rolling-converter/assets'),api('crypto/rolling-converter/wallet/'+asset)]);
