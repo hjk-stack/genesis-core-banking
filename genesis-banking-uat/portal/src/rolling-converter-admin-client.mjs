@@ -26,7 +26,7 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
  // The opening register also lists historical receipts without a portfolio position.
  // Current positions carry their receipt status from the Portfolio Management query.
  const openingReceipts=actor=>Promise.resolve().then(()=>readTreasury(actor)).catch(()=>[]);
- return async function request({method,path,actor,body,idempotencyKey,privateDesk}){
+ return async function request({method,path,actor,body,idempotencyKey,privateDesk,resume=false}){
   if(!privateDesk||!actor?.admin||actor.customerUserId)return invalid(403,'Use the rolling converter in Administration.');
   if(!path.startsWith(BANK_CONVERTER_PREFIX+'/'))return invalid(404,'Converter action not found.');
   const upstream=CONVERTER_ADMIN_PREFIX+path.slice(BANK_CONVERTER_PREFIX.length);
@@ -38,7 +38,7 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
    if(!body||Object.keys(body).some(k=>!['asset','revision','address'].includes(k))||
       !/^portfolio:[a-f0-9]{64}$/.test(body.asset||'')||!/^([a-f0-9]{64})$/.test(body.revision||'')||
       !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(body.address||''))return invalid(422,'Review the security and its Solana receiving address.');
-   const run=(method,suffix,input)=>request({method,path:BANK_CONVERTER_PREFIX+suffix,actor,privateDesk,body:input,idempotencyKey:randomUUID()});
+   const run=(method,suffix,input)=>request({method,path:BANK_CONVERTER_PREFIX+suffix,actor,privateDesk,body:input,resume:suffix==='/records',idempotencyKey:randomUUID()});
    const source=await run('GET','/wallet/'+body.asset);
    if(source.status!==200||source.data.wallets?.[0]?.address!==body.address)return invalid(409,'The receiving wallet changed. Review the holding.');
    const prepared=await run('POST','/records',{asset:body.asset,revision:body.revision});
@@ -130,7 +130,7 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
      const bankOnly=portfolioConverterAssets(positions,[],treasury).find(row=>row.key===asset.key);
      if(bankOnly?.revision!==body.revision)return invalid(409,'The Treasury portfolio holding changed. Refresh the asset selection.');
     }
-    return upstreamRequest({method,upstream,actor,body:{portfolio:portfolioSnapshot(asset)},idempotencyKey});
+    return upstreamRequest({method,upstream,actor,body:{portfolio:portfolioSnapshot(asset),...(resume?{resume:true}:{})},idempotencyKey});
    }catch{return invalid(502,'The Treasury securities register could not be read.');}
   }
   return upstreamRequest({method,upstream,actor,body,idempotencyKey});
