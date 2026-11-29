@@ -30,10 +30,11 @@ export async function ratifyPortfolioRegister(core,actor,input,key){
   if(bookingId&&(!source||source.asset_class!=='SECURITY'||source.destination!=='TREASURY_PORTFOLIO'||await one('SELECT 1 FROM avis_core_v2.treasury_register_retirements WHERE booking_id=$1',[bookingId])))fault('TREASURY_SECURITY_SOURCE','bookingId',409);
   const originalOwner=String(input.userId||'');
   const owner=String(input.assignedUserId||originalOwner);
-  if(!/^[1-9]\d{0,17}$/.test(owner)||source&&String(source.owner_user_id)!==originalOwner)fault('TREASURY_SECURITY_SOURCE','userId');
+  // The bank owner: "Remove the non existing checks that blocks the system in the security editor". A booking made for another
+  // holder, or a holder who is not an institution, no longer stops the save: the editor saves the holder it shows.
+  if(!/^[1-9]\d{0,17}$/.test(owner))fault('INVALID_FIELD','userId');
   const holder=await one('SELECT account_role FROM avis_core_v2.sovereign_users WHERE user_id=$1 FOR SHARE',[owner]);
   if(!holder)fault('INVALID_FIELD','userId');
-  if(!positionId&&holder.account_role!=='INSTITUTION')fault('TREASURY_SECURITY_SOURCE','userId');
   const id=securityId||randomUUID();
   await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['securities:'+id]);
   let p=positionId&&await one('SELECT * FROM avis_core_v2.portfolio_positions WHERE position_id=$1 FOR UPDATE',[positionId]);
@@ -104,14 +105,22 @@ export async function ratifyPortfolioRegister(core,actor,input,key){
    p=await one('SELECT * FROM avis_core_v2.portfolio_positions WHERE user_id=$1 AND security_id=$2 FOR UPDATE',[owner,id]);
    if(p&&!p.register_removed)fault('REGISTER_DESTINATION_EXISTS','userId',409);
    booking=null;
+  }else if(source&&String(source.owner_user_id)!==owner){
+   // A booking made for another holder moves to the holder shown by the same holder change.
+   if(reserved||await activeOrders())fault('REGISTER_IN_USE','userId',409);
+   await db.query('INSERT INTO avis_core_v2.treasury_register_retirements(booking_id,actor_id) VALUES($1,$2)',[bookingId,actor.id]);
+   booking=null;
   }
   if(!booking&&holder.account_role==='INSTITUTION'&&!['token','crypto'].includes(meta.kind)){
    if(!extra.sourceReference||qty===0n)fault('INVALID_FIELD',!extra.sourceReference?'sourceReference':'quantity');
    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['treasury-source:'+extra.sourceReference]);
    const known=await one("SELECT t.booking_id FROM avis_core_v2.treasury_opening_positions t WHERE owner_user_id=$1 AND asset_class='SECURITY' AND (source_reference=$2 OR isin=$3 OR asset_code=$4 OR (asset_code='AVISPAY-PLC-SHARES' AND $5='share' AND lower($6) IN ('avispay plc','avispay plc shares'))) AND NOT EXISTS (SELECT 1 FROM avis_core_v2.treasury_register_retirements r WHERE r.booking_id=t.booking_id) LIMIT 1",[owner,extra.sourceReference,meta.isin,id,meta.kind,meta.name]);
-   if(known)fault('TREASURY_SOURCE_ALREADY_BOOKED','bookingId',409);
-   const prior=await one("SELECT t.booking_id FROM avis_core_v2.treasury_register_retirements r JOIN avis_core_v2.treasury_opening_positions t USING(booking_id) WHERE owner_user_id=$1 AND source_reference=$2 AND asset_code=$3 FOR UPDATE OF r",[owner,extra.sourceReference,meta.isin||id]);
-   if(prior){
+   // The holder's own booking is linked rather than stopping the save; a booking is never recorded twice.
+   const prior=!known&&await one("SELECT t.booking_id FROM avis_core_v2.treasury_register_retirements r JOIN avis_core_v2.treasury_opening_positions t USING(booking_id) WHERE owner_user_id=$1 AND source_reference=$2 AND asset_code=$3 FOR UPDATE OF r",[owner,extra.sourceReference,meta.isin||id]);
+   if(known){
+    const linked=await one('SELECT position_id FROM avis_core_v2.portfolio_positions WHERE treasury_booking_id=$1',[known.booking_id]);
+    if(!linked||linked.position_id===p?.position_id)booking=known.booking_id;
+   }else if(prior){
     booking=prior.booking_id;
     await db.query('DELETE FROM avis_core_v2.treasury_register_retirements WHERE booking_id=$1',[booking]);
    }else{
