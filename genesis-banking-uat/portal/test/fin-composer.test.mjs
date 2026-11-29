@@ -374,9 +374,9 @@ test('the NOSTRO by default: the currency\'s only one, or of several the one at 
 });
 
 // The bank owner: "missing the button with clear statement for "FIAT Converter" activation and then the wallet selector is active and
-// calls the wallets they are in the crypto section wallet scroller operative", and "install a second row below the selected accounts
-// the live change rate".
-test('FIAT Converter: for an incoming transfer and a Debit, off at first with the Bank fee; switched on, the operative "+" wallets and the live rate under the accounts, and no fee',async()=>{
+// calls the wallets they are in the crypto section wallet scroller operative", "install a second row below the selected accounts
+// the live change rate", ""+Wallet" add AG and AGi", and on the Bank Fee: "Her must be set the % fee".
+test('FIAT Converter: for an incoming transfer and a Debit, off at first with the Bank fee in percent; switched on, the operative "+" wallets, AG among them, and the live rate under the accounts, the fee kept',async()=>{
  const page=await composer();try{
   const $=page.$,turn=$('[data-fin-direction]'),row=$('[data-fin-converter-row]'),button=$('[data-fin-convert-switch]'),wallet=$('[data-fin-choice="tokenWalletId"]');
   const rate=$('[data-fin-rate]'),feeRow=$('[data-fin-fee-row]'),fee=$('[data-fin-fee]');
@@ -385,17 +385,19 @@ test('FIAT Converter: for an incoming transfer and a Debit, off at first with th
   await until(()=>wallet.options.length>1,'the wallets');
   // Outgoing, the money leaves: none of it.
   assert.deepEqual(seen(),{converter:false,pressed:'false',wallets:false,rate:null,fee:false});
-  // The wallets offered: the operative ones of the wallet scroller, never AG or AGi.
-  assert.deepEqual([...wallet.options].map(item=>item.textContent),['+ Wallet','Example Holder · EURC · SOLANA','Example Holder · USDC · ETHEREUM']);
+  // The wallets offered: the operative ones of the wallet scroller, AG among them.
+  assert.deepEqual([...wallet.options].map(item=>item.textContent),['+ Wallet','Example Holder · AG · ETHEREUM','Example Holder · EURC · SOLANA','Example Holder · USDC · ETHEREUM']);
   for(const direction of ['INCOMING','DEBIT']){
    turnTo(direction);
    assert.deepEqual(seen(),{converter:true,pressed:'false',wallets:false,rate:null,fee:true},direction);
   }
-  assert.equal($('[data-fin-fee-currency]').textContent,'EUR');
-  // Switched on: the "+" wallet beside it, no fee; the live rate under the accounts with what the amount converts to.
-  turnTo('INCOMING');fee.value='10.00';fee.dispatchEvent(new page.dom.window.Event('input',{bubbles:true}));
+  // The fee in percent: none, or 0.05% to 10% in steps of 0.05%; beside it the money it takes, once the amount is written.
+  assert.deepEqual([fee.tagName,fee.options.length,fee.options[0].textContent,fee.options[1].textContent,fee.options[200].textContent,$('[data-fin-fee-money]').textContent],
+   ['SELECT',201,'—','0.05 %','10.00 %','EUR']);
+  // Switched on: the "+" wallet beside it, the fee kept; the live rate under the accounts with what the amount converts to.
+  turnTo('INCOMING');fee.value='100';fee.dispatchEvent(new page.dom.window.Event('change',{bubbles:true}));
   button.click();
-  assert.deepEqual([seen(),fee.value],[{converter:true,pressed:'true',wallets:true,rate:null,fee:false},'']);
+  assert.deepEqual([seen(),fee.value],[{converter:true,pressed:'true',wallets:true,rate:null,fee:true},'100']);
   // On without its wallet, the transfer is not registered as cash instead: nothing is sent.
   const before=sent.length;await page.press('[data-fin-register]');
   assert.equal(page.verdict(),'Select a "+" wallet, or switch the FIAT Converter off.');
@@ -403,8 +405,10 @@ test('FIAT Converter: for an incoming transfer and a Debit, off at first with th
   page.type('amount','1000.00');page.pick('tokenWalletId',walletEurc);
   await until(()=>!rate.hidden,'the live rate');
   assert.equal(rate.textContent,'1 EUR = 1 EURC · MiCA 1:1 · 1,000.00 EUR → 999.5000 EURC');
+  assert.equal($('[data-fin-fee-money]').textContent,'10.00 EUR');
   page.type('amount','250.00');
   await until(()=>!rate.hidden&&rate.textContent.endsWith('249.8750 EURC'),'the new amount quoted');
+  assert.equal($('[data-fin-fee-money]').textContent,'2.50 EUR');
   // Switched off: no wallet and no rate; the Bank fee again. Outgoing: none of it.
   button.click();
   assert.deepEqual([seen(),wallet.value],[{converter:true,pressed:'false',wallets:false,rate:null,fee:true},'']);
@@ -412,35 +416,33 @@ test('FIAT Converter: for an incoming transfer and a Debit, off at first with th
  }finally{page.close();}
 });
 
-// The bank owner: "bank fees is taken from the amount ... and booked into the treasury wallets or account".
-test('Bank fee: typed for an incoming transfer, kept with its draft and booked - the chosen account the amount less the fee, the Treasury account the fee',async()=>{
+// The bank owner: "bank fees is taken from the amount ... and booked into the treasury wallets or account", and on the Bank Fee:
+// "Her must be set the % fee".
+test('Bank fee: chosen in percent for an incoming transfer, the money it takes beside it, kept with its draft and booked - the chosen account the amount less the fee, the Treasury account the fee',async()=>{
  const page=await composer();try{
-  const select=name=>page.$('[data-fin-choice="'+name+'"]'),turn=page.$('[data-fin-direction]'),fee=page.$('[data-fin-fee]');
-  const typeFee=value=>{fee.value=value;fee.dispatchEvent(new page.dom.window.Event('input',{bubbles:true}));};
+  const select=name=>page.$('[data-fin-choice="'+name+'"]'),turn=page.$('[data-fin-direction]'),fee=page.$('[data-fin-fee]'),money=page.$('[data-fin-fee-money]');
+  const chooseFee=value=>{fee.value=value;fee.dispatchEvent(new page.dom.window.Event('change',{bubbles:true}));};
   await until(()=>select('bookingAccountId').options.length>1,'the accounts');
   page.fill(exampleForm());page.pick('bookingAccountId',commonEur.id);page.pick('nostroAccountId',nostroEur.id);
   turn.value='INCOMING';turn.dispatchEvent(new page.dom.window.Event('change',{bubbles:true}));
-  page.fill({debtorName:'Example Debtor GmbH',debtorIban:exampleForm().debtorIban,debtorAgentBic:'EXMPDEFFXXX',amount:'2000.00'});
-  // At the amount, the fee is refused and its field marked; nothing is booked.
-  typeFee('2000');await page.press('[data-fin-register]');
-  assert.deepEqual([page.verdict(),fee.getAttribute('aria-invalid'),page.state()],
-   ['The bank fee is below the amount, for an incoming transfer or a Debit that is not converted.','true','New message · not saved']);
-  typeFee('12.50');assert.equal(fee.getAttribute('aria-invalid'),null);
+  page.fill({debtorName:'Example Debtor GmbH',debtorIban:exampleForm().debtorIban,debtorAgentBic:'EXMPDEFFXXX',amount:'2500.00'});
+  chooseFee('50');assert.deepEqual([fee.value,money.textContent,page.state()],['50','12.50 EUR','New message · not saved']);
   await page.press('[data-fin-save]');const draftId=page.$('[data-fin-drafts]').value;
-  assert.equal((await new FinTerminal(pool).draft(admin,draftId)).bankFee,'12.50');
+  assert.deepEqual((({bankFee,bankFeeBps})=>[bankFee,bankFeeBps])(await new FinTerminal(pool).draft(admin,draftId)),['12.50',50]);
   await page.press('[data-fin-new]');assert.equal(fee.value,'');
-  await page.choose(draftId);assert.equal(fee.value,'12.50');
+  await page.choose(draftId);assert.deepEqual([fee.value,money.textContent],['50','12.50 EUR']);
   await page.press('[data-fin-register]');
   assert.deepEqual([page.state(),fee.disabled],['Incoming booked · ACSC',true]);
   const booked=(await pool.query(`SELECT e.direction,e.amount::numeric(20,2)::text AS amount,a.owner_type FROM avis_core_v2.fin_terminal_drafts d
    JOIN avis_core_v2.ledger_entries e ON e.journal_id=d.registered_journal_id JOIN avis_core_v2.ledger_accounts a USING(account_id)
    WHERE d.draft_id=$1 ORDER BY e.direction DESC,e.amount DESC`,[draftId])).rows.map(row=>[row.direction,row.amount,row.owner_type]);
-  assert.deepEqual(booked,[['DEBIT','2000.00','CORRESPONDENT_NOSTRO'],['CREDIT','1987.50','COMMON_POOL'],['CREDIT','12.50','TREASURY']]);
+  assert.deepEqual(booked,[['DEBIT','2500.00','CORRESPONDENT_NOSTRO'],['CREDIT','2487.50','COMMON_POOL'],['CREDIT','12.50','TREASURY']]);
  }finally{page.close();}
 });
 
-// The bank owner: "when the crypto converter is active then nothing will arrive at the NOSTRO instead will be the wallet loaded".
-test('converted: an incoming transfer registered with the FIAT Converter on is loaded into the "+" wallet; then it shows its tokens, no live rate',async()=>{
+// The bank owner: "when the crypto converter is active then nothing will arrive at the NOSTRO instead will be the wallet loaded", and
+// "just booking into suspense. The conversion is another step and will be done probably manually".
+test('converted: an incoming transfer registered with the FIAT Converter on is booked into the Suspense wallet of the "+" wallet\'s holder; then it shows its tokens, no live rate',async()=>{
  const page=await composer();try{
   const select=name=>page.$('[data-fin-choice="'+name+'"]'),turn=page.$('[data-fin-direction]'),button=page.$('[data-fin-convert-switch]'),rate=page.$('[data-fin-rate]');
   await until(()=>select('bookingAccountId').options.length>1&&select('tokenWalletId').options.length>1,'the accounts');
@@ -453,21 +455,23 @@ test('converted: an incoming transfer registered with the FIAT Converter on is l
   await page.press('[data-fin-register]');
   assert.equal(page.state(),'Incoming converted · ACSC · 1249375.0000 EURC');
   assert.deepEqual([rate.hidden,button.getAttribute('aria-pressed'),button.disabled,select('tokenWalletId').value],[true,'true',true,walletEurc]);
-  assert.equal((await pool.query('SELECT available_balance::numeric(38,4)::text AS b FROM avis_core_v2.ledger_accounts WHERE account_id=$1',[walletEurc])).rows[0].b,'1249375.0000');
+  assert.equal((await pool.query('SELECT available_balance::numeric(38,4)::text AS b FROM avis_core_v2.ledger_accounts WHERE account_id=$1',[walletEurc])).rows[0].b,'0.0000');
+  assert.deepEqual((await pool.query(`SELECT s.available_balance::numeric(38,4)::text AS b FROM avis_core_v2.ledger_accounts w JOIN avis_core_v2.ledger_accounts s
+   ON s.user_id=w.user_id AND s.currency_code=w.currency_code AND s.network=w.network AND s.wallet_scope='SUSPENSE' WHERE w.account_id=$1`,[walletEurc])).rows.map(row=>row.b),['1249375.0000']);
  }finally{page.close();}
 });
 
-// A bank fee typed while the draft saves is not saved yet (review finding): the draft says so, and the fee typed stays.
-test('Bank fee typed while the draft saves: the draft shows its changes are not saved, and saved again it keeps the fee typed',async()=>{
+// A bank fee chosen while the draft saves is not saved yet (review finding): the draft says so, and the fee chosen stays.
+test('Bank fee chosen while the draft saves: the draft shows its changes are not saved, and saved again it keeps the fee chosen',async()=>{
  const page=await composer();try{
   const turn=page.$('[data-fin-direction]'),fee=page.$('[data-fin-fee]');
-  const typeFee=value=>{fee.value=value;fee.dispatchEvent(new page.dom.window.Event('input',{bubbles:true}));};
+  const chooseFee=value=>{fee.value=value;fee.dispatchEvent(new page.dom.window.Event('change',{bubbles:true}));};
   turn.value='INCOMING';turn.dispatchEvent(new page.dom.window.Event('change',{bubbles:true}));
-  page.type('amount','100.00');typeFee('1.00');
+  page.type('amount','100.00');chooseFee('100');
   const release=page.holdChecks('/api/fin-terminal/drafts');
   page.$('[data-fin-save]').click();await new Promise(resolve=>setTimeout(resolve,20));
-  typeFee('2.00');release();await page.idle();
-  assert.deepEqual([page.state(),fee.value],['Draft · changes not saved','2.00']);
+  chooseFee('200');release();await page.idle();
+  assert.deepEqual([page.state(),fee.value],['Draft · changes not saved','200']);
   const draftId=page.$('[data-fin-drafts]').value;
   assert.equal((await new FinTerminal(pool).draft(admin,draftId)).bankFee,'1.00');
   await page.press('[data-fin-save]');

@@ -172,9 +172,9 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
  function modal(title,body){receiveState=null;dialog?.remove();dialog=document.createElement('dialog');dialog.className='crypto-dialog';dialog.innerHTML=`<div class="dialog-heading"><h2>${esc(title)}</h2><button type="button" class="close" aria-label="Close">×</button></div>${body}`;document.body.append(dialog);const ownDialog=dialog;ownDialog.querySelector('.close').onclick=()=>ownDialog.close();ownDialog.addEventListener('close',()=>{ownDialog.remove();if(dialog===ownDialog){dialog=null;receiveState=null;renderWallets();}},{once:true});dialog.showModal();renderWallets();return dialog;}
  function eligibleNetworks(asset){const supported=new Set((data.cryptonetworks||[]).map(n=>n.code));return (asset?.networks||[]).filter(n=>n.approved&&n.verifiedAt&&supported.has(n.network));}
  const networkName=code=>(data.cryptonetworks||[]).find(n=>n.code===code)?.name||code;
- function walletGroups(){
+ function walletGroups(rows=data.cryptowallets){
   const groups=new Map(),who=identity();
-  for(const w of data.cryptowallets||[]){
+  for(const w of rows||[]){
    if(w.wallet_visible===false)continue;
    if(!who.admin&&String(w.user_id)!==String(who.customerUserId))continue;
    const asset=(data.cryptocatalogue||[]).find(a=>w.asset_id?a.asset_id===w.asset_id:a.currency_code===w.currency_code),assetId=w.asset_id||asset?.asset_id||w.currency_code,scope=w.wallet_scope||'FUNDING',key=JSON.stringify([String(w.user_id),assetId,scope]);
@@ -229,6 +229,23 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
   host.querySelectorAll('[data-archive-wallet]').forEach(b=>b.onclick=()=>changeWalletVisibility(b.dataset.archiveWallet,false,b));
   host.querySelectorAll('[data-add-asset]').forEach(button=>button.onclick=addAsset);
  }
+ // The Suspense wallets, a scroller of their own below the converter (the bank owner: "All purchase or conversion into crypto goes to
+ // suspense wallets into a new scroller below Convert "portfolio securities" ... exactly like the principal scroller but these are
+ // Suspense Wallets"): each coin bought or converted, held until cleared, when a bank administrator moves it into the holder's wallet
+ // by hand ("The conversion is another step and will be done probably manually").
+ const suspenseGroup=key=>walletGroups(data.cryptosuspense).find(group=>group.key===key);
+ function renderSuspense(){
+  const host=q('[data-suspense-wallets]');if(!host)return;
+  host.innerHTML=walletGroups(data.cryptosuspense).map(group=>{const w=group.holding,free=allocationUnits(w?.available_balance)!==null&&allocationUnits(w?.locked_balance)!==null?allocationUnits(w.available_balance)-allocationUnits(w.locked_balance):0n;return `<article class="crypto-wallet" data-suspense-group="${esc(group.key)}" data-wallet-scope="SUSPENSE"><div class="crypto-wallet-title">${icon(group.icon)}<div><strong>${esc(group.name)}</strong><span>${esc(group.currency)} · Suspense</span></div></div>${isAdmin()?`<p class="crypto-holder">${esc(group.holder)}</p>`:''}<label class="crypto-wallet-network">Blockchain<select data-suspense-network aria-label="Blockchain for ${esc(group.name)} in suspense">${networkOptions(group)}</select></label><dl><dt>Available</dt><dd>${w?.available_balance==null?'—':fmt(unitsText(free))}</dd><dt>Reserved</dt><dd>${w?.locked_balance==null?'—':fmt(w.locked_balance)}</dd></dl>${isAdmin()?`<div class="crypto-wallet-actions"><button type="button" data-release-suspense="${esc(w?.account_id||'')}" ${free>0n?'':'disabled'} aria-label="Move ${esc(group.currency)} into the wallet" title="Move into the wallet">⇥</button></div>`:''}<p class="form-error" role="alert" data-suspense-error></p></article>`;}).join('');
+  host.querySelectorAll('[data-suspense-group]').forEach(card=>{
+   const group=suspenseGroup(card.dataset.suspenseGroup),chooser=card.querySelector('[data-suspense-network]');chooser.value=group.network;
+   chooser.onchange=()=>{selectedNetworks.set(group.key,chooser.value);renderSuspense();};
+   const move=card.querySelector('[data-release-suspense]');
+   if(move)move.onclick=async()=>{if(move.disabled)return;move.disabled=true;
+    try{await api('crypto/suspense/release',{accountId:move.dataset.releaseSuspense},crypto.randomUUID());if(root)await mount(root);}
+    catch(e){if(move.isConnected){error(e,card.querySelector('[data-suspense-error]'));move.disabled=false;}}};
+  });
+ }
  async function ensureWallet(key,network){
   const group=walletGroup(key);if(!group)return null;const existing=holdingAt(group,network);if(existing?.address_id||group.scope!=='FUNDING')return existing;
   const jobKey=JSON.stringify([group.userId,group.assetId]),version=lifecycle,who=actorKey;let job=activationJobs.get(jobKey);
@@ -247,7 +264,7 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
  async function form(title,html,submit,label='Save'){
   const el=modal(title,`<form><div class="crypto-form-grid">${html}</div><p class="form-error" role="alert"></p><div class="dialog-actions"><button type="button" data-cancel>Cancel</button><button class="primary" type="submit">${esc(label)}</button></div></form>`),f=el.querySelector('form');el.querySelector('[data-cancel]').onclick=()=>el.close();let busy=false;f.onsubmit=async e=>{e.preventDefault();if(busy)return;busy=true;const b=f.querySelector('[type=submit]');b.disabled=true;const key=crypto.randomUUID();try{await submit(Object.fromEntries(new FormData(f)),key);el.close();if(root)await mount(root);}catch(e){error(e,f.querySelector('.form-error'));}finally{busy=false;b.disabled=false;}};return f;
  }
- async function mount(target){stopOptic?.();stopOptic=null;rollingConverter?.close();rollingConverter=null;allowanceScroller?.close();allowanceScroller=null;delegation?.remove();delegation=null;const who=actor();if(actorKey!==who||root&&root!==target){lifecycle++;receiveState=null;delegation?.remove();delegation=null;dialog?.close();dialog=null;selectedNetworks.clear();activationJobs.clear();walletIssues.clear();selectionVersions.clear();data={};}actorKey=who;root=target;const serial=++epoch,context=lifecycle,walletSerial=++walletRead,catalogueSerial=++catalogueRead;const names=['cryptocatalogue','cryptowallets','walletdelegations','cryptosecurities','cryptonetworks',...(isAdmin()?['cryptorobots','customers','securitypositions','treasurypositions']:[])];
+ async function mount(target){stopOptic?.();stopOptic=null;rollingConverter?.close();rollingConverter=null;allowanceScroller?.close();allowanceScroller=null;delegation?.remove();delegation=null;const who=actor();if(actorKey!==who||root&&root!==target){lifecycle++;receiveState=null;delegation?.remove();delegation=null;dialog?.close();dialog=null;selectedNetworks.clear();activationJobs.clear();walletIssues.clear();selectionVersions.clear();data={};}actorKey=who;root=target;const serial=++epoch,context=lifecycle,walletSerial=++walletRead,catalogueSerial=++catalogueRead;const names=['cryptocatalogue','cryptowallets','cryptosuspense','walletdelegations','cryptosecurities','cryptonetworks',...(isAdmin()?['cryptorobots','customers','securitypositions','treasurypositions']:[])];
   target.innerHTML='<div class="crypto-loading" role="status">Loading your wallets…</div>';
   // Market data can arrive independently while the operator uses the wallets.
   const marketRead=api('views/cryptomarkets').then(({rows})=>({rows}),error=>({error}));
@@ -280,10 +297,11 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
    ${legacyInactive()&&isAdmin()?`<section class="crypto-section" id="crypto-rolling-desk"><div class="crypto-section-heading"><div><span class="crypto-section-number">III</span><h2>Rolling-token converter</h2></div></div><div data-rolling-converter></div></section>`:''}
    ${legacyInactive()?`<details class="crypto-section crypto-spare-converter" id="crypto-security-desk"><summary class="crypto-section-heading"><span>Stock → Blockchain asset converter</span><span>Spare technology</span></summary>`:`<section class="crypto-section" id="crypto-security-desk"><div class="crypto-section-heading"><div><span class="crypto-section-number">III</span><h2>Stock → Blockchain asset converter</h2></div><span>Security register · tokenisation · custody</span></div>`}
     <p class="form-error" role="alert" data-securities-read-error>${firstError('cryptosecurities','securitypositions','treasurypositions')}</p><div class="crypto-scroller" role="list" aria-label="Security wallets" data-security-wallets></div><div data-security-detail></div>${legacyInactive()?'</details>':'</section>'}
+   <section class="crypto-section" id="crypto-suspense-desk"><div class="crypto-section-heading"><div><h2>Suspense wallets</h2></div></div><p class="form-error" role="alert" data-suspense-read-error>${firstError('cryptosuspense')}</p><div class="crypto-scroller" aria-label="Suspense wallets" data-suspense-wallets></div></section>
    <section class="crypto-section" id="crypto-market-desk"><div class="crypto-section-heading"><div><span class="crypto-section-number">IV</span><h2>Market performance</h2></div><select aria-label="Market selection" data-market-filter><option value="top">Top 100 currencies</option><option value="performance">Top 10 performers</option></select></div><p class="form-error" role="alert" data-market-read-error></p><div class="crypto-scroller" data-markets></div><p class="crypto-source">Market data: CoinGecko · observation time shown per currency</p></section>
    ${isAdmin()?`<section class="crypto-section"><div class="crypto-section-heading"><div><span class="crypto-section-number">V</span><h2>Accepted currencies & blockchains</h2></div><button data-market-refresh>Refresh market prices</button></div><p class="form-error" role="alert" data-catalogue-error>${firstError('cryptocatalogue','cryptonetworks')}</p><div class="crypto-admin-filter"><input type="search" data-catalogue-search aria-label="Search accepted currencies" placeholder="Search ${data.cryptocatalogue.length} currencies"><span>Green switches enable customer selection on that blockchain.</span></div><div class="crypto-catalogue" data-catalogue></div><details class="crypto-connectors"><summary>Blockchain API connections</summary><div>${data.cryptonetworks.map(n=>`<p><strong>${esc(n.name)}</strong> · ${esc(n.kind)} <button data-probe="${esc(n.code)}">Check API</button><span data-probe-result="${esc(n.code)}"></span></p>`).join('')}</div></details></section>`:''}`;
   q('[data-refresh]').onclick=()=>mount(target);target.querySelectorAll('[data-add-asset]').forEach(b=>b.onclick=addAsset);q('[data-purchase]').onclick=()=>buy(null);if(isAdmin())void mountBasketPolicy(target,api,registerOffer);q('[data-sell]').onclick=sell;
-  renderWallets();syncReceiveOptions();renderSecurityWallets();
+  renderWallets();syncReceiveOptions();renderSecurityWallets();renderSuspense();
   // Back from Stripe's card page (src/crypto-basket.mjs returns here, its cancel link with card=cancelled), or a purchase asked
   // for from another page: its window.
   const page=target.ownerDocument.defaultView,query=new URLSearchParams(page.location.search),returned=query.get('crypto_purchase');
@@ -484,7 +502,8 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
     if(!el.isConnected)return;order=r;summary(at('[data-purchase-summary]'));at('[data-purchase-quote]').textContent=status(r);
    }catch(err){if(el.isConnected)error(err,slot);}finally{busy=false;if(el.isConnected)paint();}
   }
-  const refreshWallets=async()=>{try{const fresh=await api('views/cryptowallets');data.cryptowallets=fresh.rows||[];renderWallets();}catch{}};
+  // Paid, the coins are in the buyer's Suspense wallet: both scrollers read again.
+  const refreshWallets=async()=>{try{const [fresh,held]=await Promise.all([api('views/cryptowallets'),api('views/cryptosuspense')]);data.cryptowallets=fresh.rows||[];data.cryptosuspense=held.rows||[];renderWallets();renderSuspense();}catch{}};
   async function pay(){
    busy=true;paint();
    try{

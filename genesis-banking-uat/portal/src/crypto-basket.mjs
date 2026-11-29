@@ -3,6 +3,7 @@ import {CheckoutTender,breakdown} from './checkout-crypto-tender.mjs';
 import {transferRoutesSql,transferMethod,matchTransfer} from './crypto-basket-transfer.mjs';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {decimal,fault,money,text} from './core.mjs';
+import {cryptoLedgerAccount} from './crypto/rolling-ledger.mjs';
 
 const S='avis_core_v2.', unit=10n**18n, bps=10000n;
 const currencies=new Set(['EUR','USD','GBP','CHF']);
@@ -182,10 +183,11 @@ export class CryptoBasket {
    const recent=await db.query("SELECT count(*)::int AS n FROM avis_core_v2.crypto_basket_orders WHERE buyer_id=$1 AND created_at>now()-interval '1 hour'",[s.buyer_id]);if(!prior&&recent.rows[0].n>=60)reject('BASKET_LIMIT');
    let terms=null;
    // AG and AGi at their fixed price, 1 Swiss franc each (checkout-crypto-tender.mjs); their sale offer names the treasury
-   // stock and the account paid.
+   // stock and the account paid. The purchase fee the administrator sets in percent applies to every coin, AG and AGi included
+   // (the bank owner: "Purchase of all the coins ... the fees are a % scroller selection", "Fees we nominate manually in %").
    if(available){const external=!own(asset),fixed=external?null:await this.tender.rate(db,{asset,network},input.fiat);
-    terms={...priceBasket({quantity:input.quantity,lotQuantity:offer.lot_quantity,lotCost:offer.cost_minor,unitPrice:fixed?fixed.rate:offer.unit_price,markup:external?policy.markup_bps:0,cardBps:card?.fee_bps||0,fixedMinor:card?.fixed_minor||0}),
-    markupBps:external?policy.markup_bps:0,participationBps:external?policy.participation_bps:0,
+    terms={...priceBasket({quantity:input.quantity,lotQuantity:offer.lot_quantity,lotCost:offer.cost_minor,unitPrice:fixed?fixed.rate:offer.unit_price,markup:policy.markup_bps,cardBps:card?.fee_bps||0,fixedMinor:card?.fixed_minor||0}),
+    markupBps:policy.markup_bps,participationBps:external?policy.participation_bps:0,
     bankRoute,publishableKey:card?.publishable_key||null,stock:offer.stock_account_id,proceeds:offer.proceeds_account_id,seller:String(offer.seller),source:external?'METAMASK':'TREASURY'};
     if(external){
      const price=await this.pricing.spot(offer,input.fiat);Object.assign(terms,breakdown(input.quantity,offer.lot_quantity,offer.cost_minor,offer.gas_minor,price.rate,policy.markup_bps,card?.fee_bps||0,card?.fixed_minor||0),{marketRate:price.rate,marketTime:price.observedAt});
@@ -230,7 +232,9 @@ export class CryptoBasket {
    if(!evidence){await db.query("UPDATE avis_core_v2.crypto_basket_orders SET status='REVIEW' WHERE order_id=$1",[r.order_id]);return {id:r.order_id,status:'REVIEW'};}
   }
   const escrow=await this.core.networkAccount(db,'MARKETPLACE_ESCROW',r.asset,r.network,'CRYPTO_BASKET');
-  const target=await this.core.networkAccount(db,'USER',r.asset,r.network,'CRYPTO',r.buyer_id);
+  // The coins bought go into the buyer's Suspense wallet for the coin on its blockchain (the bank owner: "The purchased coins must be
+  // end up in a Suspension wallet"); a bank administrator moves them into the buyer's wallet once cleared (src/crypto-workspace.mjs).
+  const target=await cryptoLedgerAccount(db,{userId:r.buyer_id,currency:r.asset,network:r.network,scope:'SUSPENSE'});
   const journal=await this.core.post(db,{id:'system:crypto-basket'},'basket-sale:'+r.order_id,'CRYPTO_BASKET_PURCHASE',r.order_id,
    [...(Array.isArray(source)?source:source?[entry(source,'DEBIT',r.terms.total),entry(r.terms.proceeds,'CREDIT',r.terms.total)]:[]),...lines(r,escrow,target)]);
   await db.query("UPDATE avis_core_v2.crypto_basket_orders SET status='PAID',settlement_journal=$2 WHERE order_id=$1",[r.order_id,journal]);
