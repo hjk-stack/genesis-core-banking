@@ -49,7 +49,7 @@ export class TransferMethods extends PaymentRegister {
     if(!sourceCard)fault('SELECT_AVIS_CARD','sourceCardId');
     bank={user_id:sourceCard.user_id,ledger_account_id:sourceCard.debit_account_id,currency_code:sourceCard.currency_code};
    }else if(input.method==='CRYPTO'&&!input.from){
-    const holding=(await db.query("SELECT * FROM avis_core_v2.ledger_accounts WHERE account_id=$1 AND owner_type='USER' AND network IS NOT NULL AND wallet_scope='FUNDING' AND account_category='LIABILITY'",[input.cryptoAccount])).rows[0];
+    const holding=(await db.query("SELECT * FROM avis_core_v2.ledger_accounts WHERE account_id=$1 AND owner_type='USER' AND network IS NOT NULL AND wallet_scope IN ('FUNDING','SUSPENSE') AND account_category='LIABILITY'",[input.cryptoAccount])).rows[0];
     if(!holding)fault('CRYPTO_HOLDING_REQUIRED','cryptoAccount');bank={user_id:holding.user_id,ledger_account_id:holding.account_id,currency_code:holding.currency_code};
    }else bank=await this.route(db,input.from,input.currency,'from');
    const currency=bank.currency_code||input.currency;
@@ -60,8 +60,11 @@ export class TransferMethods extends PaymentRegister {
    if(input.method==='CRYPTO'){
     if(!uuid(input.cryptoAccount))fault('CRYPTO_HOLDING_REQUIRED','cryptoAccount');
     const a=(await db.query(`SELECT * FROM avis_core_v2.ledger_accounts WHERE account_id=$1 AND owner_type='USER' AND user_id=$2
-     AND network IS NOT NULL AND wallet_scope='FUNDING' AND account_category='LIABILITY'`,[input.cryptoAccount,bank.user_id])).rows[0];
+     AND network IS NOT NULL AND wallet_scope IN ('FUNDING','SUSPENSE') AND account_category='LIABILITY'`,[input.cryptoAccount,bank.user_id])).rows[0];
     if(!a)fault('CRYPTO_HOLDING_REQUIRED','cryptoAccount');source=a.account_id;asset=a.currency_code;network=a.network;
+    // A Suspense wallet's coins are not yet cleared: only the bank sends them, and only out to an address.
+    if(a.wallet_scope==='SUSPENSE'&&(!actor?.admin||actor.customerUserId))fault('FORBIDDEN',null,403);
+    if(a.wallet_scope==='SUSPENSE'&&input.cryptoDestination!=='EXTERNAL')fault('INVALID_FIELD','cryptoDestination');
     if(asset==='AG'&&units(a.available_balance)<=0n)fault('AG_PURCHASE_REQUIRED','cryptoAccount');
     if(input.cryptoDestination==='INTERNAL'){
      const recipient=(await db.query('SELECT user_id,full_name FROM avis_core_v2.sovereign_users WHERE user_id=$1',[input.receiverUserId])).rows[0];
@@ -131,7 +134,7 @@ export class TransferMethods extends PaymentRegister {
    if(r.status!=='REVIEW')return {id:r.request_id};
    if(Date.now()-Date.parse(r.instruction.createdAt)>86400000)fault('PAYMENT_REVIEW_CHANGED','review',409);
    const source=(await db.query('SELECT * FROM avis_core_v2.ledger_accounts WHERE account_id=$1',[r.source_account_id])).rows[0];
-   if(source.owner_type!=='USER'||source.wallet_scope!=='FUNDING'||source.account_category!=='LIABILITY'||String(source.user_id)!==String(r.source_user_id)||source.currency_code!==r.currency_code||source.network!==r.network)fault('PAYMENT_REVIEW_CHANGED','review',409);
+   if(source.owner_type!=='USER'||!['FUNDING','SUSPENSE'].includes(source.wallet_scope)||source.account_category!=='LIABILITY'||String(source.user_id)!==String(r.source_user_id)||source.currency_code!==r.currency_code||source.network!==r.network)fault('PAYMENT_REVIEW_CHANGED','review',409);
    if(r.instruction.sourceCardId){
     const card=(await db.query(`SELECT c.card_id FROM avis_core_v2.avis_cards c WHERE c.card_id=$1 AND c.user_id=$2 AND c.status='ACTIVE' AND (c.expires_at IS NULL OR c.expires_at>now()) AND COALESCE(c.stored_value_account_id,c.funding_account_id)=$3 FOR SHARE`,[r.instruction.sourceCardId,r.source_user_id,r.source_account_id])).rows[0];
     if(!card)fault('SELECT_AVIS_CARD','sourceCardId');

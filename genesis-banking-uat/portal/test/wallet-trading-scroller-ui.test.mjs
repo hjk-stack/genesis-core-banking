@@ -65,6 +65,11 @@ test('coin and network identity remain separate and decimal allowances retain al
  assert.equal(allowanceText('123456789012345678.1'),'123,456,789,012,345,678.1');
  assert.equal(allowanceIcon({...ag,currency_code:'ETH',icon_url:'https://coin-images.coingecko.com.evil.invalid/key'}),null);
 });
+// The bank owner: "Add standard tools as the minting must have liberty": a Suspense wallet's allowance is told apart from the wallet's.
+test('an allowance of a Suspense wallet is marked Suspense beside the wallet\'s own for the same coin',async()=>{
+ const {host}=setup([ag,{...ag,account_id:'33333333-3333-4333-8333-333333333333',wallet_scope:'SUSPENSE'}]);await controller.ready;
+ assert.deepEqual([...host.querySelectorAll('.wallet-trading-holder')].map(holder=>holder.textContent),['AVISPay PLC · ETHEREUM','AVISPay PLC · ETHEREUM · Suspense']);
+});
 test('horizontal controls scroll only the authorised coin row',async()=>{
  const {host}=setup();await controller.ready;const calls=[];
  host.querySelector('[data-trading-allowance-coins]').scrollBy=options=>calls.push(options);

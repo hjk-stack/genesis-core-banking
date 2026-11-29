@@ -7,6 +7,7 @@ import {migrate} from '../src/migrate.mjs';
 import {CryptoChainActions} from '../src/crypto-chain-actions.mjs';
 import {CustomerAccess} from '../src/customer-access.mjs';
 import {cryptoLedgerAccount} from '../src/crypto/rolling-ledger.mjs';
+import {robotWalletAllowance} from '../src/robot-wallet-allowance.mjs';
 
 // Suspense wallets. The bank owner: "All purchase or conversion into crypto goes to suspense wallets into a new scroller below
 // Convert "portfolio securities" ... exactly like the principal scroller but these are Suspense Wallets", and "The conversion is
@@ -65,4 +66,45 @@ test('only a bank administrator moves a Suspense wallet, and only a Suspense wal
  await assert.rejects(core.releaseSuspense(admin,{accountId:wallet},key()),error=>error.code==='CRYPTO_SUSPENSE_REQUIRED'&&error.status===404);
  await assert.rejects(core.releaseSuspense(admin,{accountId:'suspense'},key()),error=>error.code==='INVALID_FIELD');
  assert.equal(await balance(suspense),'5.0000');
+});
+
+// The bank owner: "Suspense account are having all the standard tools" - a Suspense card is removed from its scroller as any wallet
+// card is, its account and holding kept, and shown again.
+test('a Suspense card is removed from its scroller and shown again by the administrator, its holding kept',async()=>{
+ const suspense=await held('2','EURC','SOLANA','7');
+ await core.setCryptoWalletVisibility(admin,{accountId:suspense,visible:false},key());
+ assert.equal((await core.list(admin,'cryptosuspense')).find(row=>row.account_id===suspense).wallet_visible,false);
+ await core.setCryptoWalletVisibility(admin,{accountId:suspense,visible:true},key());
+ assert.deepEqual([(await core.list(admin,'cryptosuspense')).find(row=>row.account_id===suspense).wallet_visible,await balance(suspense)],[true,'7.0000']);
+});
+
+// The bank owner: "Add standard tools as the minting must have liberty": a Suspense wallet's coins are allocated to the trading robot
+// and released from it as any wallet's, and count toward the holder's robot allowance - by the bank alone, as they are not yet cleared.
+test('the bank allocates a Suspense wallet to the trading robot and releases it; a customer neither allocates, selects nor releases it',async()=>{
+ const suspense=await held('1','SOL','SOLANA','12'),customer={id:'customer-one',admin:false,customerUserId:'1'};
+ await assert.rejects(access.invoke(customer,'delegateWalletTrading',{accountId:suspense,amount:'2',consent:true},key()),/FORBIDDEN/);
+ await assert.rejects(core.delegateWalletTrading({id:'customer-admin',admin:true,customerUserId:'1'},{accountId:suspense,amount:'2',consent:true},key()),/FORBIDDEN/);
+ const allocated=await core.delegateWalletTrading(admin,{accountId:suspense,amount:'5',consent:true},key());
+ assert.deepEqual([allocated.accountId,Number(allocated.delegated),Number(allocated.available)],[suspense,5,7]);
+ assert.ok((await core.list(admin,'tradingallowances')).some(row=>row.account_id===suspense));
+ assert.ok(!(await access.list(customer,'tradingallowances')).some(row=>row.account_id===suspense));
+ await assert.rejects(access.invoke(customer,'selectWalletTrading',{accountId:suspense,enabled:true,expectedVersion:0},key()),/FORBIDDEN/);
+ assert.equal((await core.selectWalletTrading(admin,{accountId:suspense,enabled:true,expectedVersion:0},key())).enabled,true);
+ const allowance=await robotWalletAllowance(pool,{user_id:'1',base_asset:'SOL'});
+ assert.deepEqual([allowance.governed,Number(allowance.quantity)],[true,5]);
+ await assert.rejects(access.invoke(customer,'revokeWalletTrading',{delegationId:allocated.delegationId},key()),/FORBIDDEN/);
+ const released=await core.revokeWalletTrading(admin,{delegationId:allocated.delegationId},key());
+ assert.deepEqual([released.state,Number(released.available),await balance(suspense)],['REVOKED',12,'12.0000']);
+});
+
+// Sent out on a chain the bank sends on by hand: by the bank alone, and only to an address - never into another holder's wallet.
+test('the bank sends a Suspense wallet\'s coin out to an address; a customer cannot, nor is it sent to another holder',async()=>{
+ const suspense=await held('1','EURC','SOLANA','9'),before=Number(await balance(suspense)),customer={id:'customer-one',admin:false,customerUserId:'1'};
+ const out={method:'CRYPTO',cryptoAccount:suspense,cryptoDestination:'EXTERNAL',cryptoAddress:'ExampleSolanaAddress1111111111',receiverName:'Withdrawal',amount:'4',reference:'Withdrawal'};
+ await assert.rejects(access.invoke(customer,'preparePayment',out,key()),/FORBIDDEN/);
+ await assert.rejects(core.preparePayment(admin,{...out,cryptoDestination:'INTERNAL',receiverUserId:'2'},key()),error=>error.code==='INVALID_FIELD'&&error.field==='cryptoDestination');
+ const review=await core.preparePayment(admin,out,key());
+ assert.deepEqual([review.mode,review.instruction.currency,review.instruction.network],['MANUAL','EURC','SOLANA']);
+ await core.confirmPayment(admin,{requestId:review.id,messageHash:review.messageHash},key());
+ assert.deepEqual([Number(await balance(suspense)),(await core.paymentRequest(admin,review.id)).status],[before-4,'OUTGOING']);
 });

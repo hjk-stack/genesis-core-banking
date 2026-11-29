@@ -382,7 +382,7 @@ for(const width of [2560,1440,834,390])test('real banking shell fits crypto scro
   assert.equal(await page.locator('.wallet-trading-popup').count(),0);
 
 
-  await page.getByRole('button',{name:'Receive AG',exact:true}).click();
+  await page.getByLabel('Currency wallets').getByRole('button',{name:'Receive AG',exact:true}).click();
   await page.locator('.crypto-qr').waitFor();
   const d=page.locator('dialog[open]');
   assert.equal(await d.evaluate(e=>e.parentElement.tagName),'BODY');
@@ -391,7 +391,7 @@ for(const width of [2560,1440,834,390])test('real banking shell fits crypto scro
   assert.equal(await d.locator('[data-chain-balance],[data-deposit-form]').count(),0);
   await d.getByRole('button',{name:'Close',exact:true}).click();
   assert.equal(await page.locator('[data-wallet-activity]').count(),0,'no wallet card exposes Activity');
-  await page.getByRole('button',{name:'Receive AG',exact:true}).click();
+  await page.getByLabel('Currency wallets').getByRole('button',{name:'Receive AG',exact:true}).click();
   await d.getByRole('button',{name:'Transaction details',exact:true}).click();
   const txHash='0x'+width.toString(16).padStart(64,'a'),receipt=d.locator('[data-deposit-result]');
   await d.getByRole('textbox',{name:'Transaction hash',exact:true}).fill(txHash);
@@ -476,6 +476,7 @@ for(const width of [2560,1440,834,390])test('the Suspense wallets in their own r
    const box=element=>element.getBoundingClientRect().toJSON(),order=[...document.querySelector('#view').children].map(element=>element.id);
    const main=document.querySelector('[data-wallets] .crypto-wallet'),cards=[...document.querySelectorAll('[data-suspense-wallets] .crypto-wallet')];
    return {order,sideways:document.documentElement.scrollWidth>innerWidth,main:box(main),cards:cards.map(card=>({card:box(card),icon:box(card.querySelector('[data-release-suspense]')),
+    tools:[...card.querySelectorAll('.crypto-wallet-actions button')].map(button=>({text:button.textContent,box:box(button)})),
     label:card.querySelector('.crypto-wallet-title div span').textContent,style:getComputedStyle(card).backgroundColor})),mainStyle:getComputedStyle(main).backgroundColor,
     fee:box(document.querySelector('[data-basket-policy] select[name="markup"]')),feeOptions:document.querySelector('[data-basket-policy] select[name="markup"]').options.length};
   });
@@ -486,6 +487,9 @@ for(const width of [2560,1440,834,390])test('the Suspense wallets in their own r
    // As wide and as coloured as the main scroller's cards, inside the window; the move icon at the card's foot, never in a top corner.
    assert.ok(Math.abs(card.card.width-look.main.width)<=1,JSON.stringify(card.card)+' '+JSON.stringify(look.main));assert.equal(card.style,look.mainStyle);
    assert.ok(card.icon.top>card.card.top+card.card.height/2,'the icon at the foot, '+width);
+   // "Suspense account are having all the standard tools": each one on the card, none cut off.
+   assert.deepEqual(card.tools.map(tool=>tool.text),['◈','⇄','▦','×','↗','⇥']);
+   for(const tool of card.tools)assert.ok(tool.box.left>=card.card.left&&tool.box.right<=card.card.right&&tool.box.bottom<=card.card.bottom,tool.text+' inside the card, '+width);
   }
   assert.ok(look.cards[0].card.left>=0&&look.cards[0].card.right<=width,'the first card inside the window, '+width);
   assert.deepEqual([look.feeOptions,look.fee.left>=0&&look.fee.right<=width],[201,true]);

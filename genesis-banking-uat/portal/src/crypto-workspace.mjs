@@ -72,7 +72,7 @@ export class CryptoWorkspace extends SecuritiesPortfolio {
    const row=(await db.query(`SELECT l.account_id,l.user_id,l.currency_code,l.network,l.wallet_scope,l.wallet_visible
      FROM avis_core_v2.ledger_accounts l
      WHERE l.account_id=$1 AND l.owner_type='USER' AND l.network IS NOT NULL
-       AND l.wallet_scope IN ('FUNDING','CUSTODY') AND l.account_category='LIABILITY'
+       AND l.wallet_scope IN ('FUNDING','CUSTODY','SUSPENSE') AND l.account_category='LIABILITY'
      FOR UPDATE`,[input.accountId])).rows[0];
    if(!row)fault('CRYPTO_WALLET_REQUIRED','accountId');
    if(row.wallet_visible!==input.visible)
@@ -111,9 +111,11 @@ export class CryptoWorkspace extends SecuritiesPortfolio {
   return this.operation(actor,'CRYPTO_ROBOT_DELEGATE',{accountId:input.accountId,amount,consent:true},key,async db=>{
    const wallet=(await db.query(`SELECT account_id,user_id,currency_code,network,wallet_scope,account_category,owner_type,available_balance::text,locked_balance::text
     FROM avis_core_v2.ledger_accounts WHERE account_id=$1 FOR UPDATE`,[input.accountId])).rows[0];
-   if(!wallet||wallet.owner_type!=='USER'||!['FUNDING','CUSTODY'].includes(wallet.wallet_scope)||wallet.account_category!=='LIABILITY'||!wallet.network)
+   if(!wallet||wallet.owner_type!=='USER'||!['FUNDING','CUSTODY','SUSPENSE'].includes(wallet.wallet_scope)||wallet.account_category!=='LIABILITY'||!wallet.network)
     fault('CRYPTO_WALLET_REQUIRED','accountId');
    access(actor,wallet.user_id);
+   // A Suspense wallet is allocated by the bank alone (its coins are not yet cleared).
+   if(wallet.wallet_scope==='SUSPENSE')actualAdmin(actor);
    if(wallet.wallet_scope==='CUSTODY'&&!(await db.query(`SELECT 1 FROM avis_core_v2.crypto_assets a
     JOIN avis_core_v2.crypto_asset_networks n USING(asset_id) WHERE a.source='SECURITY' AND a.currency_code=$1
      AND n.network=$2 AND n.verified_at IS NOT NULL AND n.approved`,[wallet.currency_code,wallet.network])).rows.length)
@@ -135,7 +137,8 @@ export class CryptoWorkspace extends SecuritiesPortfolio {
      FROM avis_core_v2.wallet_trading_delegations WHERE delegation_id=$1 FOR UPDATE`,[input.delegationId])).rows[0];
    if(!d||d.state!=='ACTIVE')fault('CRYPTO_WALLET_REQUIRED','delegationId');
    access(actor,d.user_id);
-   await db.query('SELECT account_id FROM avis_core_v2.ledger_accounts WHERE account_id=$1 FOR UPDATE',[d.account_id]);
+   const held=(await db.query('SELECT account_id,wallet_scope FROM avis_core_v2.ledger_accounts WHERE account_id=$1 FOR UPDATE',[d.account_id])).rows[0];
+   if(held?.wallet_scope==='SUSPENSE')actualAdmin(actor);
    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['wallet-trading:'+String(d.user_id)+':'+String(d.currency_code).toLowerCase()]);
    const active=(await db.query(`SELECT 1 FROM avis_core_v2.trading_robots r
      WHERE r.user_id=$1 AND (lower(r.base_asset)=lower($2) OR lower(r.quote_asset)=lower($2))

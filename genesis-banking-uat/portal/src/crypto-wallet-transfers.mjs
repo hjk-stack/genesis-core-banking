@@ -58,9 +58,12 @@ function walletTransfers(receipt,contract){
  */
 export class EvmWalletTransfers extends CryptoChainActions {
  async walletSendSource(db,actor,accountId,lock=false){
-  const source=(await db.query("SELECT * FROM avis_core_v2.ledger_accounts WHERE account_id=$1 AND owner_type='USER' AND account_category='LIABILITY' AND wallet_scope IN ('FUNDING','CUSTODY')",[accountId])).rows[0];
+  const source=(await db.query("SELECT * FROM avis_core_v2.ledger_accounts WHERE account_id=$1 AND owner_type='USER' AND account_category='LIABILITY' AND wallet_scope IN ('FUNDING','CUSTODY','SUSPENSE')",[accountId])).rows[0];
   if(!source)fault('CRYPTO_HOLDING_REQUIRED','cryptoAccount');
   access(actor,source.user_id);
+  // A Suspense wallet holds coins not yet cleared; the bank sends from it (the bank owner: "Add standard tools as the minting must
+  // have liberty").
+  if(source.wallet_scope==='SUSPENSE')system(actor);
   if(source.network!=='ETHEREUM')fault('CRYPTO_NETWORK','network');
   const asset=(await db.query('SELECT a.asset_id,a.source,n.* FROM avis_core_v2.crypto_assets a JOIN avis_core_v2.crypto_asset_networks n USING(asset_id) WHERE a.currency_code=$1 AND n.network=$2 AND n.approved AND n.verified_at IS NOT NULL'+(lock?' FOR SHARE OF a,n':''),[source.currency_code,source.network])).rows[0];
   if(!asset||asset.decimals===null||!Number.isInteger(Number(asset.decimals)))fault('CRYPTO_APPROVAL_REQUIRED','cryptoAccount');
@@ -370,7 +373,7 @@ export class EvmWalletTransfers extends CryptoChainActions {
    }else if(e.recipientUserId){
     const recipient=(await db.query('SELECT public_address FROM avis_core_v2.user_deposit_addresses WHERE user_id=$1 AND network=$2',[e.recipientUserId,a.network])).rows[0];
     if(!recipient||!sameAddress(recipient.public_address,e.recipient))fault('CRYPTO_RECEIPT','actionId');
-    if(!['FUNDING','CUSTODY'].includes(e.recipientScope))fault('CRYPTO_RECEIPT','actionId');
+    if(!['FUNDING','CUSTODY','SUSPENSE'].includes(e.recipientScope))fault('CRYPTO_RECEIPT','actionId');
     const target=await cryptoLedgerAccount(db,{userId:e.recipientUserId,currency:e.currency,network:a.network,scope:e.recipientScope});
     lines.push(line(principal.suspense,'DEBIT',principal.amount),line(target,'CREDIT',principal.amount),line(principal.reservedAsset,'CREDIT',principal.amount),line(principal.backing,'DEBIT',principal.amount));
    }else lines.push(line(principal.suspense,'DEBIT',principal.amount),line(principal.reservedAsset,'CREDIT',principal.amount));

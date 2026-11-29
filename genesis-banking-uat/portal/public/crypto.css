@@ -26,6 +26,8 @@
 .crypto-wallet [data-delegate]{color:#aeefb5;border-color:#457358}
 .crypto-wallet [data-archive-wallet]{border-color:#718093;color:#f5f8fd;font-weight:600}
 .crypto-wallet [data-archive-wallet]:hover{background:#8b364844;border-color:#e6afaf}
+/* A Suspense card has every tool of a wallet card and the move into the wallet: the row wraps rather than run out of the card. */
+.crypto-wallet[data-wallet-scope="SUSPENSE"] .crypto-wallet-actions{flex-wrap:wrap}
 .wallet-robot-frozen{font-size:12px;line-height:1.5}
 .crypto-inline-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .crypto-add-card{min-width:240px;min-height:160px;border:1px dashed #94a3b8;color:#3a4e70}

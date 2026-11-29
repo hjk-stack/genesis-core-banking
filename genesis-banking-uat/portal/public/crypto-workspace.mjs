@@ -194,7 +194,7 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
  const allocationUnits=value=>{const text=String(value??'').trim();if(!/^\d{1,36}(?:\.\d{1,18})?$/.test(text))return null;const [whole,fraction='']=text.split('.');return BigInt(whole)*10n**18n+BigInt(fraction.padEnd(18,'0'));};
  const unitsText=n=>{const str=String(n/10n**18n),f=(n%10n**18n).toString().padStart(18,'0').replace(/0+$/,'');return str+(f?'.'+f:'');};
  function openTradingDelegation(card,wallet,onUpdated){
-  delegation?.remove();delegation=null;if(!wallet?.account_id||!['FUNDING','CUSTODY'].includes(wallet.wallet_scope))return;
+  delegation?.remove();delegation=null;if(!wallet?.account_id||!['FUNDING','CUSTODY','SUSPENSE'].includes(wallet.wallet_scope))return;
   const whole=allocationUnits(wallet.available_balance),locked=allocationUnits(wallet.locked_balance),free=whole!==null&&locked!==null?whole-locked:0n;
   const popup=document.createElement('section');popup.className='wallet-trading-popup';popup.setAttribute('role','dialog');popup.setAttribute('aria-label','Allocate '+wallet.currency_code+' to algorithmic trading');
   const activeAllocations=(data.walletdelegations||[]).filter(d=>d.account_id===wallet.account_id&&d.state==='ACTIVE');
@@ -216,7 +216,7 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
   try{
    await api('crypto/wallet/visibility',{accountId,visible},crypto.randomUUID());
    if(button.isConnected&&root)await mount(root);
-  }catch(e){if(button.isConnected)error(e,button.closest('[data-wallet-group]').querySelector('[data-wallet-error]'));}
+  }catch(e){if(button.isConnected)error(e,button.closest('[data-wallet-group],[data-suspense-group]').querySelector('[data-wallet-error],[data-suspense-error]'));}
  }
  function renderWallets(){
   const host=q('[data-wallets]');if(!host)return;
@@ -234,12 +234,24 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
  // Suspense Wallets"): each coin bought or converted, held until cleared, when a bank administrator moves it into the holder's wallet
  // by hand ("The conversion is another step and will be done probably manually").
  const suspenseGroup=key=>walletGroups(data.cryptosuspense).find(group=>group.key===key);
+ // The holder's own wallet card for the same coin (the wallet scroller's key).
+ const fundingKey=group=>JSON.stringify([group.userId,group.assetId,'FUNDING']);
  function renderSuspense(){
   const host=q('[data-suspense-wallets]');if(!host)return;
-  host.innerHTML=walletGroups(data.cryptosuspense).map(group=>{const w=group.holding,free=allocationUnits(w?.available_balance)!==null&&allocationUnits(w?.locked_balance)!==null?allocationUnits(w.available_balance)-allocationUnits(w.locked_balance):0n;return `<article class="crypto-wallet" data-suspense-group="${esc(group.key)}" data-wallet-scope="SUSPENSE"><div class="crypto-wallet-title">${icon(group.icon)}<div><strong>${esc(group.name)}</strong><span>${esc(group.currency)} · Suspense</span></div></div>${isAdmin()?`<p class="crypto-holder">${esc(group.holder)}</p>`:''}<label class="crypto-wallet-network">Blockchain<select data-suspense-network aria-label="Blockchain for ${esc(group.name)} in suspense">${networkOptions(group)}</select></label><dl><dt>Available</dt><dd>${w?.available_balance==null?'—':fmt(unitsText(free))}</dd><dt>Reserved</dt><dd>${w?.locked_balance==null?'—':fmt(w.locked_balance)}</dd></dl>${isAdmin()?`<div class="crypto-wallet-actions"><button type="button" data-release-suspense="${esc(w?.account_id||'')}" ${free>0n?'':'disabled'} aria-label="Move ${esc(group.currency)} into the wallet" title="Move into the wallet">⇥</button></div>`:''}<p class="form-error" role="alert" data-suspense-error></p></article>`;}).join('');
+  host.innerHTML=walletGroups(data.cryptosuspense).map(group=>{const w=group.holding,free=allocationUnits(w?.available_balance)!==null&&allocationUnits(w?.locked_balance)!==null?allocationUnits(w.available_balance)-allocationUnits(w.locked_balance):0n;return `<article class="crypto-wallet" data-suspense-group="${esc(group.key)}" data-wallet-scope="SUSPENSE"><div class="crypto-wallet-title">${icon(group.icon)}<div><strong>${esc(group.name)}</strong><span>${esc(group.currency)} · Suspense</span></div></div>${isAdmin()?`<p class="crypto-holder">${esc(group.holder)}</p>`:''}<label class="crypto-wallet-network">Blockchain<select data-suspense-network aria-label="Blockchain for ${esc(group.name)} in suspense">${networkOptions(group)}</select></label><dl><dt>Available</dt><dd>${w?.available_balance==null?'—':fmt(unitsText(free))}</dd><dt>Reserved</dt><dd>${w?.locked_balance==null?'—':fmt(w.locked_balance)}</dd></dl><p class="wallet-robot-frozen">Trade allowance: ${tradeAllowance(w)}</p><div class="crypto-wallet-actions">${isAdmin()?`<button type="button" data-delegate ${w?.account_id?'':'disabled'} aria-label="Allocate ${esc(group.currency)} for robot trading" title="Allocate to trading robot">◈</button>`:''}<button data-buy aria-label="Buy ${esc(group.currency)}">⇄</button><button data-receive ${walletGroup(fundingKey(group))?'':'disabled'} aria-label="Receive ${esc(group.currency)}">▦</button>${isAdmin()&&w?.account_id?`<button type="button" data-archive-wallet="${esc(w.account_id)}" aria-label="Remove ${esc(group.currency)} from the Suspense scroller" title="Remove wallet card">×</button><button data-send="${esc(w.account_id)}" aria-label="Send ${esc(group.currency)}">↗</button><button type="button" data-release-suspense="${esc(w.account_id)}" ${free>0n?'':'disabled'} aria-label="Move ${esc(group.currency)} into the wallet" title="Move into the wallet">⇥</button>`:''}</div><p class="form-error" role="alert" data-suspense-error></p></article>`;}).join('');
   host.querySelectorAll('[data-suspense-group]').forEach(card=>{
    const group=suspenseGroup(card.dataset.suspenseGroup),chooser=card.querySelector('[data-suspense-network]');chooser.value=group.network;
    chooser.onchange=()=>{selectedNetworks.set(group.key,chooser.value);renderSuspense();};
+   // The card's standard tools, as the wallet scroller's (the bank owner: "Suspense account are having all the standard tools", "Add
+   // standard tools as the minting must have liberty"): allocate to the trading robot, Buy this coin, Receive it at the holder's
+   // address on the chosen chain (the holder's wallet for it), remove the card, Send. Allocating and sending are the bank's alone.
+   const delegate=card.querySelector('[data-delegate]');
+   if(delegate){delegate.onclick=()=>openTradingDelegation(card,suspenseGroup(group.key)?.holding);
+    card.oncontextmenu=e=>{if(e.target.closest('select,input,button'))return;e.preventDefault();if(!delegate.disabled)openTradingDelegation(card,suspenseGroup(group.key)?.holding);};}
+   card.querySelector('[data-buy]').onclick=()=>{const active=suspenseGroup(group.key);if(active)buy({currency_code:active.currency,network:active.network});};
+   card.querySelector('[data-receive]').onclick=()=>{const active=suspenseGroup(group.key),key=active&&fundingKey(active);if(key&&walletGroup(key)){if(walletGroup(key).networks.includes(active.network))selectedNetworks.set(key,active.network);receive(key);}};
+   const archive=card.querySelector('[data-archive-wallet]');if(archive)archive.onclick=()=>changeWalletVisibility(archive.dataset.archiveWallet,false,archive);
+   const sender=card.querySelector('[data-send]');if(sender)sender.onclick=()=>{const active=suspenseGroup(group.key);if(active?.holding?.account_id===sender.dataset.send)send(active.holding);};
    const move=card.querySelector('[data-release-suspense]');
    if(move)move.onclick=async()=>{if(move.disabled)return;move.disabled=true;
     try{await api('crypto/suspense/release',{accountId:move.dataset.releaseSuspense},crypto.randomUUID());if(root)await mount(root);}
@@ -376,7 +388,7 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
   else openTradingDelegation(panel,wallet,refresh);
  }
  function send(holding,fixed=false){
-  const group=walletGroups().find(g=>g.rows.some(r=>r.account_id===holding.account_id)),choices=(fixed?[holding]:(group?.rows||[holding])).filter(r=>r.account_id);
+  const group=[...walletGroups(),...walletGroups(data.cryptosuspense)].find(g=>g.rows.some(r=>r.account_id===holding.account_id)),choices=(fixed?[holding]:(group?.rows||[holding])).filter(r=>r.account_id);
   let chosen=holding,step=0,review=null,busy=false,sent=false,confirmKey='';
   const steps=['Payment data','Beneficiary','Amount','Verification code'];
   const balances='<dl class="crypto-withdraw-balances"><dt>Available balance</dt><dd data-withdraw-available></dd><dt>Current balance</dt><dd data-withdraw-current></dd></dl>';
