@@ -102,6 +102,12 @@ test('the FinTerminal\'s last page reads the node for its own users alone, and t
   const answer=await read({cookie});assert.equal(answer.status,200);
   assert.deepEqual(await answer.json(),{node:{state:'synced',block:23456789,peers:25,latestBlockAt:'2026-11-29T11:59:48.000Z',checkedAt:'2026-11-29T12:00:00.000Z'}});
   const script=await fetch(base+'/fin-node.mjs');assert.equal(script.status,200);assert.match(await script.text(),/export function createFinNode/);
+  const artwork=await fetch(base+'/fin-node-art.mjs');assert.equal(artwork.status,200);assert.match(await artwork.text(),/export function createFinNodeArt/);
+  // The artwork's three.js comes from the bank itself (the bank owner: "Add a 3d interactive intelligent organic artwork to the node").
+  for(const file of ['/three.module.js','/three.core.js']){
+   const library=await fetch(base+file);assert.equal(library.status,200,file);
+   assert.match(library.headers.get('content-type'),/^text\/javascript/);assert.match(await library.text(),/Copyright 2010-\d{4} Three\.js Authors/);
+  }
   const other=await bank({...finTerminalOwner,finTerminal:false});
   assert.equal((await fetch(other.base+'/api/fin-terminal/node',{headers:{cookie:other.cookie}})).status,403,'a bank administrator without FinTerminal access');
   const path='/api/services/checkout-ip/nodeStatus',body=Buffer.from('{}');
