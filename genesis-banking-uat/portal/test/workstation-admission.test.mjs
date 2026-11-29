@@ -292,17 +292,19 @@ test('the Purchase window names its bank page for a card payment to return to; t
  }finally{await bank.close();}
 });
 
-// The Suspense wallets (src/crypto-workspace.mjs): their own view, and the administrator's move into the wallet, over the bank's own
-// address - a request needs its idempotency key, and names a Suspense wallet.
-test('the Suspense wallets are read and moved into the wallet by the administrator over the bank\'s own address',async()=>{
+// The Suspense wallets (src/crypto-suspense.mjs): their own view, and the administrator's move of a booking into the client's wallet
+// or its taking back, over the bank's own address - a request needs its idempotency key, and names an open booking.
+test('the Suspense wallets are read, and a booking moved into the wallet or taken back by the administrator over the bank\'s own address',async()=>{
  const bank=await startWorkstationAdmissionFixture();
  try{
   const admission=await bank.admit(),login=await bank.request('/api/login',loginRequest(admission.cookie));assert.equal(login.status,200);
   const cookie=admission.cookie+'; '+cookiePair(login.headers['set-cookie'][0]);
   const held=await bank.request('/api/views/cryptosuspense',{headers:{cookie,origin:WORKSTATION_BANK_ORIGIN,'sec-fetch-site':'same-origin'}});
   assert.equal(held.status,200);assert.ok(Array.isArray(json(held).rows));
-  const release=await bank.request('/api/crypto/suspense/release',{method:'POST',headers:{cookie,origin:WORKSTATION_BANK_ORIGIN,'content-type':'application/json','sec-fetch-site':'same-origin',
-   'x-csrf-token':json(login).csrf,'idempotency-key':randomUUID()},body:JSON.stringify({accountId:'00000000-0000-4000-8000-000000000099'})});
-  assert.deepEqual([release.status,json(release).code,json(release).message],[404,'CRYPTO_SUSPENSE_REQUIRED','Select a Suspense wallet.']);
+  for(const path of ['/api/crypto/suspense/release','/api/crypto/suspense/return']){
+   const moved=await bank.request(path,{method:'POST',headers:{cookie,origin:WORKSTATION_BANK_ORIGIN,'content-type':'application/json','sec-fetch-site':'same-origin',
+    'x-csrf-token':json(login).csrf,'idempotency-key':randomUUID()},body:JSON.stringify({bookingId:'00000000-0000-4000-8000-000000000099'})});
+   assert.deepEqual([moved.status,json(moved).code,json(moved).message],[404,'CRYPTO_SUSPENSE_BOOKING','This booking is no longer open in the Suspense wallet.'],path);
+  }
  }finally{await bank.close();}
 });

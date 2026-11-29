@@ -6,6 +6,7 @@ import pg from 'pg';
 import {migrate} from '../src/migrate.mjs';
 import {AccountManagement} from '../src/account-management.mjs';
 import {cryptoLedgerAccount} from '../src/crypto/rolling-ledger.mjs';
+import {suspenseAccount} from '../src/crypto-suspense.mjs';
 import {FinTerminal} from '../src/fin-terminal.mjs';
 import {newUetr} from '../public/fin-message.mjs';
 import {createBankServer} from '../server.mjs';
@@ -21,7 +22,7 @@ import {exampleForm} from './helpers/fin-example.mjs';
 // NOSTRO)".
 const admin={id:'fin-fee-admin',username:'fin-fee',admin:true},guest={id:'guest',admin:false};
 const BTC_EUR='54900';
-let pool,db,fin,suspense,account,nostro,nostroLedger,eurc,btc,unaddressed,usdt,ag,agi;
+let pool,db,fin,suspense,account,nostro,nostroLedger,eurc,btc,unaddressed,usdt,ag,agi,named,clientWallet;
 let priced=true;
 const pricing={spot:async(descriptor,fiat)=>{
  if(!priced||descriptor?.network!=='BITCOIN'||fiat!=='EUR')throw Object.assign(new Error('quote service'),{code:'METAMASK_PRICE'});
@@ -52,26 +53,35 @@ before(async()=>{
  account=(await fin.accounts(admin)).bookingAccounts.find(item=>item.accountId===suspense.id);
  nostro=await bank.registerCashAccount(admin,{institutionType:'CORRESPONDENT_BANK',institutionName:'Example NOSTRO',bic:'EXMPDEFFXXX',accountNumber:'NOSTRO-EXAMPLE-1',currency:'EUR'},randomUUID());
  nostroLedger=(await pool.query('SELECT ledger_account_id FROM avis_core_v2.external_cash_accounts WHERE cash_account_id=$1',[nostro.id])).rows[0].ledger_account_id;
- // The treasury holder's "+" wallets: EURC on Solana and BTC, each with its receiving address; EURC on Ethereum without one there;
- // USDT, which the converter does not load. A coin holder's AG and AGi on Ethereum, with its receiving address there.
- const holder=(await bank.openCustomer(admin,{fullName:'Example Treasury Holder',accountType:'PERSONAL',currencies:['EUR']},randomUUID())).userId;
- eurc=await cryptoLedgerAccount(pool,{userId:holder,currency:'EURC',network:'SOLANA'});btc=await cryptoLedgerAccount(pool,{userId:holder,currency:'BTC',network:'BITCOIN'});
- unaddressed=await cryptoLedgerAccount(pool,{userId:holder,currency:'EURC',network:'ETHEREUM'});usdt=await cryptoLedgerAccount(pool,{userId:holder,currency:'USDT',network:'SOLANA'});
- for(const [network,address] of [['SOLANA','ExampleSolanaTreasuryAddress1111111111111'],['BITCOIN','bc1qexampletreasuryaddress000000000000000']])
-  await pool.query('INSERT INTO avis_core_v2.user_deposit_addresses(user_id,network,public_address,is_primary) VALUES($1,$2,$3,true)',[holder,network,address]);
- const coins=(await bank.openCustomer(admin,{fullName:'Example Coin Holder',accountType:'PERSONAL',currencies:['EUR']},randomUUID())).userId;
- ag=await cryptoLedgerAccount(pool,{userId:coins,currency:'AG',network:'ETHEREUM'});agi=await cryptoLedgerAccount(pool,{userId:coins,currency:'AGi',network:'ETHEREUM'});
- await pool.query('INSERT INTO avis_core_v2.user_deposit_addresses(user_id,network,public_address,is_primary) VALUES($1,$2,$3,true)',[coins,'ETHEREUM','0x00000000000000000000000000000000000e0a11']);
+ // The "+" wallets: the bank's Suspense wallets (AVISPay PLC's, holder 1) - EURC on Solana, BTC, AG and AGi on Ethereum, each with
+ // the bank's receiving address on its chain, and one named by hand; EURC on Polygon, where the bank has no address; USDT, which
+ // the converter does not load. And a client's own AG wallet, with its address on Ethereum: neither offered nor routed into.
+ for(const [network,address] of [['SOLANA','ExampleSolanaTreasuryAddress1111111111111'],['BITCOIN','bc1qexampletreasuryaddress000000000000000'],['ETHEREUM','0x00000000000000000000000000000000000e0a11']])
+  await pool.query('INSERT INTO avis_core_v2.user_deposit_addresses(user_id,network,public_address,is_primary) VALUES(1,$1,$2,true)',[network,address]);
+ [eurc,btc,unaddressed,usdt,ag,agi]=await Promise.all([['EURC','SOLANA'],['BTC','BITCOIN'],['EURC','POLYGON'],['USDT','SOLANA'],['AG','ETHEREUM'],['AGi','ETHEREUM']]
+  .map(([currency,network])=>suspenseAccount(pool,{currency,network})));
+ const mandate=(await pool.query("INSERT INTO avis_core_v2.crypto_suspense_wallets(currency_code,reference,created_by) VALUES('EURC','Client Mandate 7','test') RETURNING wallet_id")).rows[0].wallet_id;
+ named=await suspenseAccount(pool,{currency:'EURC',network:'SOLANA',walletId:mandate});
+ const client=(await bank.openCustomer(admin,{fullName:'Example Coin Holder',accountType:'PERSONAL',currencies:['EUR']},randomUUID())).userId;
+ clientWallet=await cryptoLedgerAccount(pool,{userId:client,currency:'AG',network:'ETHEREUM'});
+ await pool.query("INSERT INTO avis_core_v2.user_deposit_addresses(user_id,network,public_address,is_primary) VALUES($1,'ETHEREUM','0x00000000000000000000000000000000000c1e47',true)",[client]);
  // Fictional ECB reference rates: 1 EUR = 0.94 CHF.
  await pool.query("INSERT INTO avis_core_v2.fx_reference_rates(currency_code,units_per_eur,source,source_date) VALUES('CHF',0.94,'TEST',current_date) ON CONFLICT(currency_code) DO UPDATE SET units_per_eur=EXCLUDED.units_per_eur,source=EXCLUDED.source,source_date=EXCLUDED.source_date");
 });
 after(async()=>{if(db)await db.close();else await pool.end()});
 
-test('the "+" wallets offered are the operative ones: in a converter asset, AG and AGi among them, with a receiving address on their chain',async()=>{
+test('the "+" wallets offered are the Suspense wallets: in a converter asset, AG and AGi among them, with the bank\'s receiving address on their chain',async()=>{
  const offered=(await fin.accounts(admin)).tokenWallets;
- assert.deepEqual(offered.map(wallet=>[wallet.accountId,wallet.currency,wallet.network]),[[ag,'AG','ETHEREUM'],[agi,'AGi','ETHEREUM'],[btc,'BTC','BITCOIN'],[eurc,'EURC','SOLANA']]);
- for(const tokenWalletId of [unaddressed,usdt])
+ // The bank owner: "The suspense account are all the ones in the list in the wallet selector ... But remove the Name AVISPay".
+ assert.deepEqual(offered.map(wallet=>[wallet.accountId,wallet.holder,wallet.currency,wallet.network]),
+  [[ag,'','AG','ETHEREUM'],[agi,'','AGi','ETHEREUM'],[btc,'','BTC','BITCOIN'],[eurc,'','EURC','SOLANA'],[named,'Client Mandate 7','EURC','SOLANA']]);
+ for(const tokenWalletId of [unaddressed,usdt,clientWallet])
   await assert.rejects(fin.save(admin,{form:incoming(),selection:selection(tokenWalletId),direction:'INCOMING'}),refused('FIN_TOKEN_WALLET','tokenWalletId'));
+ // Removed from its scroller, a Suspense wallet is not offered.
+ await pool.query('UPDATE avis_core_v2.ledger_accounts SET wallet_visible=false WHERE account_id=$1',[named]);
+ try{assert.ok(!(await fin.accounts(admin)).tokenWallets.some(wallet=>wallet.accountId===named));
+  await assert.rejects(fin.save(admin,{form:incoming(),selection:selection(named),direction:'INCOMING'}),refused('FIN_TOKEN_WALLET','tokenWalletId'));}
+ finally{await pool.query('UPDATE avis_core_v2.ledger_accounts SET wallet_visible=true WHERE account_id=$1',[named]);}
  // Screen B's routes stay with the specification's five: AG is not routed into for ROBOTIC STP.
  await assert.rejects(fin.route(admin,{bookingAccountId:suspense.id,tokenWalletId:ag}),refused('FIN_TOKEN_WALLET','tokenWalletId'));
 });
@@ -140,22 +150,25 @@ test('a bank fee is 0.05% to 10% in steps of 0.05%, for an incoming transfer or 
  assert.deepEqual(await counted(),before);
 });
 
-test('the FIAT Converter on, a transfer is booked only into the Suspense wallet of the "+" wallet\'s holder, less the fee in the coin for the Treasury wallet; the NOSTRO and the wallet stay as they are',async()=>{
- const registered=await fin.register(admin,{form:incoming(),selection:selection(eurc),bankFeeBps:100});
+test('the FIAT Converter on, a transfer is booked only into the Suspense wallet chosen, less the fee in the coin for the Treasury wallet, for its debtor; the NOSTRO stays as it is',async()=>{
+ const form=incoming(),held=Number(await balance(named));
+ const registered=await fin.register(admin,{form,selection:selection(named),bankFeeBps:100});
  assert.deepEqual([registered.registered,registered.bankFee,registered.bankFeeBps,registered.conversion.asset,registered.conversion.quantity,registered.conversion.fee],[true,'10.00',100,'EURC','989.5050','9.9950']);
  assert.deepEqual(await entries(registered.draftId),[
   ['DEBIT','9995000','HOT_WALLET','','ASSET','EURC','FUNDING'],
   ['CREDIT','9895050','USER','','LIABILITY','EURC','SUSPENSE'],
   ['CREDIT','99950','TREASURY','BANK_FEES','REVENUE','EURC','FUNDING']]);
- const held=(await pool.query("SELECT a.available_balance::text AS balance FROM avis_core_v2.ledger_accounts a JOIN avis_core_v2.ledger_accounts w ON w.user_id=a.user_id AND w.currency_code=a.currency_code AND w.network=a.network WHERE w.account_id=$1 AND a.wallet_scope='SUSPENSE'",[eurc])).rows;
- assert.deepEqual(held.map(row=>Number(row.balance)),[989.505]);
- assert.equal(Number(await balance(eurc)),0);
+ assert.equal((Number(await balance(named))-held).toFixed(4),'989.5050');
+ // It waits there for the transfer's debtor, by name, until a bank administrator moves it into the client's wallet or takes it back.
+ const booked=(await pool.query(`SELECT b.account_id,b.client_user_id,b.client_label,b.quantity::text,b.source,b.state FROM avis_core_v2.crypto_suspense_bookings b
+  JOIN avis_core_v2.fin_terminal_drafts d ON d.registered_journal_id=b.journal_id WHERE d.draft_id=$1`,[registered.draftId])).rows;
+ assert.deepEqual(booked.map(b=>[b.account_id,b.client_user_id,b.client_label,Number(b.quantity),b.source,b.state]),[[named,null,form.debtorName,989.505,'CONVERSION','OPEN']]);
  const converted=(await pool.query('SELECT quantity::text,fee_quantity::text,token_wallet_account_id FROM avis_core_v2.fin_terminal_conversions WHERE draft_id=$1',[registered.draftId])).rows[0];
- assert.deepEqual([Number(converted.quantity),Number(converted.fee_quantity),converted.token_wallet_account_id],[989.505,9.995,eurc]);
+ assert.deepEqual([Number(converted.quantity),Number(converted.fee_quantity),converted.token_wallet_account_id],[989.505,9.995,named]);
 });
 
 test('AG through the FIAT Converter: 1 Swiss franc each, cash settled at the NOSTRO - the money booked there and on the chosen account, the coins into the Suspense wallet less the fee',async()=>{
- const before=Number(await balance(nostroLedger));
+ const before=Number(await balance(nostroLedger)),held=Number(await balance(ag));
  const registered=await fin.register(admin,{form:incoming(),selection:selection(ag),bankFeeBps:50});
  assert.deepEqual([registered.conversion.asset,registered.conversion.quantity,registered.conversion.fee],['AG','935.3000','4.7000']);
  assert.deepEqual(await entries(registered.draftId),[
@@ -165,7 +178,7 @@ test('AG through the FIAT Converter: 1 Swiss franc each, cash settled at the NOS
   ['DEBIT','10000000','CORRESPONDENT_NOSTRO','','ASSET','EUR','FUNDING'],
   ['CREDIT','10000000','SUSPENSE_INBOUND','','LIABILITY','EUR','FUNDING']]);
  assert.equal(Number(await balance(nostroLedger))-before,1000);
- assert.equal(Number(await balance(ag)),0);
+ assert.equal((Number(await balance(ag))-held).toFixed(4),'935.3000');
 });
 
 test('over HTTP: the live rate for a signed-in FinTerminal administrator, and a bank fee refused with its reason',async()=>{

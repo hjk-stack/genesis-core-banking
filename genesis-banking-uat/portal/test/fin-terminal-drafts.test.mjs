@@ -6,6 +6,7 @@ import pg from 'pg';
 import {migrate} from '../src/migrate.mjs';
 import {AccountManagement} from '../src/account-management.mjs';
 import {cryptoLedgerAccount} from '../src/crypto/rolling-ledger.mjs';
+import {suspenseAccount} from '../src/crypto-suspense.mjs';
 import {FinTerminal} from '../src/fin-terminal.mjs';
 import {buildFinMessage,normalizeForm,newUetr,ibanValid} from '../public/fin-message.mjs';
 import {createBankServer} from '../server.mjs';
@@ -38,12 +39,13 @@ before(async()=>{
  // The register keeps account numbers of up to 128 characters; the message's settlement account holds 34.
  longNumber=await register.registerCashAccount(admin,{institutionType:'CORRESPONDENT_BANK',institutionName:'Example Long NOSTRO',bic:'EXMPNL2AXXX',accountNumber:'NOSTRO-'+'0'.repeat(40),currency:'EUR'},randomUUID());
  holder=(await pool.query('SELECT user_id FROM avis_core_v2.ledger_accounts WHERE account_id=$1',[sender.accountId])).rows[0].user_id;
- wallets={usdc:await cryptoLedgerAccount(pool,{userId:holder,currency:'USDC',network:'ETHEREUM'}),ag:await cryptoLedgerAccount(pool,{userId:holder,currency:'AG',network:'ETHEREUM'}),
-  agi:await cryptoLedgerAccount(pool,{userId:holder,currency:'AGi',network:'ETHEREUM'}),custody:await cryptoLedgerAccount(pool,{userId:holder,currency:'USDC',network:'SOLANA',scope:'CUSTODY'}),
-  // Operative, a wallet has a receiving address on its chain and is in one of the converter's assets: USDC on Solana has no address
-  // there, USDT is not converted into.
-  unaddressed:await cryptoLedgerAccount(pool,{userId:holder,currency:'USDC',network:'SOLANA'}),unconverted:await cryptoLedgerAccount(pool,{userId:holder,currency:'USDT',network:'ETHEREUM'})};
- await pool.query("INSERT INTO avis_core_v2.user_deposit_addresses(user_id,network,public_address,is_primary) VALUES($1,'ETHEREUM','0x1111111111111111111111111111111111111111',true)",[holder]);
+ // The "+" wallets are the bank's Suspense wallets (src/crypto-suspense.mjs). Operative, one has the bank's receiving address on its
+ // chain and is in one of the converter's assets: USDC on Solana has no address there, USDT is not converted into. A holder's Custody
+ // wallet is none.
+ const own=(currency,network)=>suspenseAccount(pool,{currency,network});
+ wallets={usdc:await own('USDC','ETHEREUM'),ag:await own('AG','ETHEREUM'),agi:await own('AGi','ETHEREUM'),
+  custody:await cryptoLedgerAccount(pool,{userId:holder,currency:'USDC',network:'SOLANA',scope:'CUSTODY'}),unaddressed:await own('USDC','SOLANA'),unconverted:await own('USDT','ETHEREUM')};
+ await pool.query("INSERT INTO avis_core_v2.user_deposit_addresses(user_id,network,public_address,is_primary) VALUES(1,'ETHEREUM','0x1111111111111111111111111111111111111111',true)");
 });
 after(async()=>{if(db)await db.close();else await pool.end()});
 
@@ -159,7 +161,7 @@ test('the accounts to choose: the Common and Suspense accounts, the NOSTRO regis
  // A number longer than the settlement account holds is offered for an incoming transfer only: nothing of it is written in the message.
  assert.equal(nostros[longNumber.id].settles,false);
  const offered=listed.tokenWallets.map(wallet=>wallet.accountId);
- assert.deepEqual(listed.tokenWallets.find(wallet=>wallet.accountId===wallets.usdc),{accountId:wallets.usdc,holder:'Example Sender',currency:'USDC',network:'ETHEREUM',name:'USDC'});
+ assert.deepEqual(listed.tokenWallets.find(wallet=>wallet.accountId===wallets.usdc),{accountId:wallets.usdc,holder:'',currency:'USDC',network:'ETHEREUM',name:'USDC'});
  for(const excluded of [wallets.custody,wallets.unaddressed,wallets.unconverted,commonEur.id])assert.ok(!offered.includes(excluded),excluded);
  assert.deepEqual(listed.tokenWallets.filter(wallet=>['AG','AGi'].includes(wallet.currency)).map(wallet=>[wallet.accountId,wallet.currency,wallet.network]),
   [[wallets.ag,'AG','ETHEREUM'],[wallets.agi,'AGi','ETHEREUM']]);
@@ -196,7 +198,7 @@ test('a draft keeps its chosen accounts; each must be one the terminal offers, i
   [{nostroAccountId:nostro.id},{settlement:'CLRG/TGT'},'FIN_NOSTRO_MISMATCH'],[{nostroAccountId:nostro.id},{settlementAccount:'NOSTRO-OTHER-9'},'FIN_NOSTRO_MISMATCH']])
   await assert.rejects(fin.save(admin,{form:await written(choice,overrides),selection:choice}),e=>e.code===code&&e.status===409&&e.field===Object.keys(choice)[0],code+' '+JSON.stringify(overrides));
  assert.equal(await count(),before);
- // AG and AGi wallets are "+" wallets as any other.
+ // AG's and AGi's Suspense wallets are "+" wallets as any other.
  for(const tokenWalletId of [wallets.ag,wallets.agi])assert.equal((await fin.save(admin,{form:form(),selection:{tokenWalletId}})).selection.tokenWalletId,tokenWalletId);
  // The NOSTRO is never a bank's BIC (the bank owner: "the nostro is selected by the currency not by the BIC"): the receiver is any bank.
  for(const receiverBic of ['SMPLFRPPXXX','EXMPDEFFXXX'])

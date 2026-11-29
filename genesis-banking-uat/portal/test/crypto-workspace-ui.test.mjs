@@ -599,19 +599,23 @@ test('back by Stripe\'s cancel link, the window offers Stripe\'s page of the sam
  assert.ok(bridge.some(c=>c.action==='state'));assert.equal(box.querySelector('[data-purchase-asset]').options.length,3);
 });
 
-// The bank owner: "All purchase or conversion into crypto goes to suspense wallets into a new scroller below Convert "portfolio
-// securities" There you creat the new scroller exactly like the principal scroller but these are Suspense Wallets", and "The
-// conversion is another step and will be done probably manually".
-test('Suspense wallets: a scroller of their own directly below the converter, with cards like the main scroller; the administrator moves a holding into the wallet by hand',async()=>{
- const suspended=(currency,extra)=>holding(currency,{wallet_scope:'SUSPENSE',full_name:'Example Coin Holder',...extra});
- const views={cryptowallets:[holding('AG',{full_name:'Example Coin Holder'})],cryptonetworks:networkRows,
-  cryptosuspense:[suspended('AG',{account_id:'suspense-ag',available_balance:'935.300000000000000000'}),suspended('EURC',{account_id:'suspense-eurc',network:'SOLANA'})]};
- const moved=[],hidden=[];
+// The Suspense wallets (src/crypto-suspense.mjs). The bank owner: "All purchase or conversion into crypto goes to suspense wallets into a
+// new scroller below Convert "portfolio securities"", "Account holders are SUSPENSE", "A suspense account has not owner", "We should a
+// reference field adding for manually a name", "There is no settlement then we book the common to suspense until we get clearing".
+const suspended=(currency,extra)=>holding(currency,{wallet_scope:'SUSPENSE',full_name:'SUSPENSE',wallet_id:'wallet-'+currency,reference:null,bookings:[],...extra});
+test('Suspense wallets: the bank\'s own below the converter, held by SUSPENSE, each with its bookings moved into the client\'s wallet or taken back by hand',async()=>{
+ const views={cryptowallets:[holding('AG',{full_name:'AVISPay PLC'})],cryptonetworks:networkRows,customers:[{user_id:'2',full_name:'Example Coin Holder'},{user_id:'3',full_name:'Example Account Holder'}],
+  cryptosuspense:[suspended('AG',{account_id:'suspense-ag',available_balance:'935.300000000000000000',bookings:[
+   {bookingId:'booking-1',client:'Example Coin Holder',clientUserId:'2',quantity:'900.000000000000000000',source:'CONVERSION'},
+   {bookingId:'booking-2',client:'Example Debtor GmbH',clientUserId:null,quantity:'35.300000000000000000',source:'CONVERSION'}]}),
+   suspended('EURC',{account_id:'suspense-eurc',network:'SOLANA'}),
+   suspended('EURC',{account_id:'suspense-mandate',network:'SOLANA',wallet_id:'wallet-mandate',reference:'Client Mandate 7',bookings:[
+    {bookingId:'booking-3',client:'Example Coin Holder',clientUserId:'2',quantity:'12',source:'CARRIED'}]})]};
+ const acted=[],hidden=[];
  await mount(views,()=>{},async(path,input,key)=>{
   if(path==='crypto/wallet/visibility'){hidden.push(input);views.cryptosuspense=views.cryptosuspense.map(row=>row.account_id===input.accountId?{...row,wallet_visible:input.visible}:row);return {accountId:input.accountId,visible:input.visible};}
-  if(path!=='crypto/suspense/release')throw new Error('Unexpected action '+path);
-  moved.push([input,key]);views.cryptosuspense=views.cryptosuspense.filter(row=>row.account_id!==input.accountId);
-  views.cryptowallets=[holding('AG',{full_name:'Example Coin Holder',available_balance:'935.3'})];return {journalId:'journal',quantity:'935.3'};
+  if(!['crypto/suspense/release','crypto/suspense/return'].includes(path))throw new Error('Unexpected action '+path);
+  acted.push([path,input,key]);views.cryptosuspense=views.cryptosuspense.map(row=>({...row,bookings:row.bookings.filter(b=>b.bookingId!==input.bookingId)}));return {bookingId:input.bookingId};
  },()=>({admin:true}));
  // Its own row: directly below the converter, above the market.
  const rows=[...document.querySelector('#view').children].map(element=>element.id);
@@ -619,41 +623,85 @@ test('Suspense wallets: a scroller of their own directly below the converter, wi
  assert.equal(rows.indexOf('crypto-market-desk'),rows.indexOf('crypto-suspense-desk')+1);
  assert.equal(document.querySelector('#crypto-suspense-desk h2').textContent,'Suspense wallets');
  const cards=()=>[...document.querySelectorAll('[data-suspense-wallets] .crypto-wallet')];
+ // A card for each Suspense wallet: the coin's own, and one named by hand - held by SUSPENSE, no client's name.
  assert.deepEqual(cards().map(card=>[card.querySelector('strong').textContent,card.querySelector('.crypto-wallet-title div span').textContent,card.querySelector('.crypto-holder').textContent,
   card.querySelector('[data-suspense-network]').value,[...card.querySelectorAll('dd')].map(dd=>dd.textContent)]),
-  [['AG','AG · Suspense','Example Coin Holder','ETHEREUM',['935.3','0']],['EURC','EURC · Suspense','Example Coin Holder','SOLANA',['0','0']]]);
+  [['AG','AG · Suspense','SUSPENSE','ETHEREUM',['935.3','0']],['EURC','EURC · Suspense','SUSPENSE','SOLANA',['0','0']],['EURC','EURC · Suspense','SUSPENSE · Client Mandate 7','SOLANA',['0','0']]]);
  // Never among the main scroller's wallets.
  assert.deepEqual([...document.querySelectorAll('[data-wallets] .crypto-wallet')].map(card=>card.dataset.wallet),['AG']);
- // The bank owner: "Suspense account are having all the standard tools", "Add standard tools as the minting must have liberty": the
- // robot allocation, Buy, Receive - at the holder's own wallet for the coin, none without one - Remove and Send, as on the wallet
- // scroller's cards, with the trade allowance; and the move into the wallet.
+ // The standard tools: robot allocation, Buy, Receive - at AVISPay PLC's own wallet for the coin, none without one - Remove and Send.
  assert.deepEqual(cards().map(card=>[...card.querySelectorAll('.crypto-wallet-actions button')].map(button=>[button.textContent,button.disabled])),
-  [[['◈',false],['⇄',false],['▦',false],['×',false],['↗',false],['⇥',false]],[['◈',false],['⇄',false],['▦',true],['×',false],['↗',false],['⇥',true]]]);
- assert.deepEqual(cards().map(card=>card.querySelector('.wallet-robot-frozen').textContent),['Trade allowance: 0 AG','Trade allowance: 0 EURC']);
- // The icon at the card's foot moves a holding; with nothing held there is nothing to move.
- const [ag,eurc]=cards().map(card=>card.querySelector('[data-release-suspense]'));
- assert.deepEqual([ag.closest('.crypto-wallet-actions')!==null,ag.getAttribute('aria-label'),ag.disabled,eurc.disabled],[true,'Move AG into the wallet',false,true]);
- ag.click();await flush();await flush();
- assert.equal(moved.length,1);assert.equal(moved[0][0].accountId,'suspense-ag');assert.match(moved[0][1],/^[0-9a-f-]{36}$/);
- assert.deepEqual(cards().map(card=>card.querySelector('strong').textContent),['EURC']);
- assert.deepEqual([...document.querySelector('[data-wallet="AG"]').querySelectorAll('dd')].map(dd=>dd.textContent),['935.3','0']);
- // Removed, a Suspense card leaves the scroller; its account and holding stay.
- cards()[0].querySelector('[data-archive-wallet]').click();await flush();await flush();
- assert.deepEqual([hidden,cards().length],[[{accountId:'suspense-eurc',visible:false}],0]);
+  [[['◈',false],['⇄',false],['▦',false],['×',false],['↗',false]],[['◈',false],['⇄',false],['▦',true],['×',false],['↗',false]],[['◈',false],['⇄',false],['▦',true],['×',false],['↗',false]]]);
+ assert.deepEqual(cards().map(card=>card.querySelector('.wallet-robot-frozen').textContent),['Trade allowance: 0 AG','Trade allowance: 0 EURC','Trade allowance: 0 EURC']);
+ // Each booking with its client and amount: ⇥ into the client's wallet, ↩ back to the common - one carried over only into the wallet.
+ const lines=card=>[...card.querySelectorAll('.crypto-suspense-bookings li')].map(li=>[...li.querySelectorAll('span')].map(span=>span.textContent).concat([...li.querySelectorAll('button')].map(b=>b.textContent)));
+ assert.deepEqual(cards().map(lines),[[['Example Coin Holder','900 AG','⇥','↩'],['Example Debtor GmbH','35.3 AG','⇥','↩']],[],[['Example Coin Holder','12 EURC','⇥']]]);
+ // Booked for an account holder, ⇥ moves it at once.
+ cards()[0].querySelector('[data-booking-release="booking-1"]').click();await settle();
+ assert.deepEqual(acted.map(([path,input])=>[path,input]),[['crypto/suspense/release',{bookingId:'booking-1'}]]);assert.match(acted[0][2],/^[0-9a-f-]{36}$/);
+ assert.deepEqual(lines(cards()[0]),[['Example Debtor GmbH','35.3 AG','⇥','↩']]);
+ // Booked by the transfer's name alone, ⇥ asks for the account holder.
+ cards()[0].querySelector('[data-booking-release="booking-2"]').click();await settle();
+ const named=document.querySelector('dialog form');
+ assert.deepEqual([document.querySelector('dialog h2').textContent,options(named.elements.userId)],['Into the client\'s wallet',['','2','3']]);
+ named.elements.userId.value='3';named.onsubmit({preventDefault(){}});await settle();
+ assert.deepEqual(acted.at(-1).slice(0,2),['crypto/suspense/release',{bookingId:'booking-2',userId:'3'}]);
+ // No clearing: ↩ takes it back.
+ views.cryptosuspense[0].bookings=[{bookingId:'booking-4',client:'Example Coin Holder',clientUserId:'2',quantity:'1',source:'PURCHASE'}];await mount(views,()=>{},async(path,input,key)=>{if(path.startsWith('crypto/suspense/'))acted.push([path,input,key]);return {};},()=>({admin:true}));
+ cards()[0].querySelector('[data-booking-return="booking-4"]').click();await settle();
+ assert.deepEqual(acted.at(-1).slice(0,2),['crypto/suspense/return',{bookingId:'booking-4'}]);
 });
 
-test('Receive on a Suspense card shows the holder\'s receiving address for that coin on the chosen chain',async()=>{
- const main=usdcHolding('ETHEREUM',{full_name:'Example Coin Holder'});
+// The bank owner: "The FinTerminal '+ Wallet' and the Purchase window list these wallets": in the bank's own Purchase window, the
+// Suspense wallet a coin bought is booked into - the coin's own, or one named by hand; ⇄ on a named card picks it.
+test('the bank\'s Purchase window books into the Suspense wallet picked; a customer\'s window has no such choice',async()=>{
+ const token='c'.repeat(64),id='77777777-7777-4777-8777-777777777777';
+ const state={...purchaseState,suspenseWallets:[{id:'wallet-usdc',asset:'USDC',reference:null},{id:'wallet-mandate',asset:'USDC',reference:'Client Mandate 7'},{id:'wallet-btc',asset:'BTC',reference:'Mining Desk'}]};
+ const bridge=purchaseBridge((action,body)=>action==='state'?[200,state]:priced(action,body)||(action==='quote'?[200,{id,status:'QUOTED',asset:body.asset,network:body.network,quantity:body.quantity,fiat:body.fiat,method:body.method,
+  requestKey:body.requestKey,principal:'92.00',fee:'1.50',total:'93.50',expiresAt:'2026-11-28T22:31:17.000Z'}]:[404,{message:'Unexpected '+action}]));
+ await mount({cryptowallets:[usdcHolding('ETHEREUM')],cryptocatalogue:[usdcAsset()],cryptonetworks:networkRows,
+  cryptosuspense:[suspended('USDC',{asset_id:'usd-coin',name:'USD Coin',account_id:'suspense-mandate',wallet_id:'wallet-mandate',reference:'Client Mandate 7'})]},()=>{},async path=>{
+  if(path==='crypto/basket/start')return {token};throw new Error('Unexpected '+path);},()=>({admin:true}));
+ document.querySelector('[data-suspense-wallets] [data-buy]').click();await settle();
+ const box=document.querySelector('dialog [data-purchase-window]'),pick=box.querySelector('[data-purchase-suspense]'),submit=()=>box.onsubmit({preventDefault(){}});
+ assert.deepEqual([box.querySelector('[data-purchase-suspense-field]').hidden,[...pick.options].map(o=>[o.value,o.textContent]),pick.value],
+  [false,[['','SUSPENSE'],['wallet-mandate','Client Mandate 7']],'wallet-mandate'],'the coin\'s own and the one named for it, the card\'s picked');
+ box.querySelector('[data-purchase-quantity]').value='100';await submit();await submit();
+ assert.equal(bridge.filter(c=>c.action==='quote').at(-1).body.suspenseWallet,'wallet-mandate');
+ // The coin's own: none named in the quote.
+ box.querySelector('[data-purchase-back]').click();box.querySelector('[data-purchase-back]').click();pick.value='';pick.dispatchEvent(new document.defaultView.Event('change'));
+ await submit();await submit();assert.equal('suspenseWallet' in bridge.filter(c=>c.action==='quote').at(-1).body,false);
+ // A customer's window: no Suspense wallets offered, none chosen.
+ const customer=purchaseBridge((action,body)=>action==='state'?[200,{...purchaseState,suspenseWallets:[]}]:priced(action,body)||[404,{message:'Unexpected '+action}]);
+ await mount({cryptowallets:[usdcHolding('ETHEREUM')],cryptocatalogue:[usdcAsset()],cryptonetworks:networkRows},()=>{},async path=>{if(path==='crypto/basket/start')return {token};throw new Error('Unexpected '+path);});
+ document.querySelector('[data-buy]').click();await settle();
+ assert.equal(document.querySelector('dialog [data-purchase-suspense-field]').hidden,true);assert.ok(customer.some(c=>c.action==='state'));
+});
+
+test('"＋ Add currency" on the Suspense row: an accepted coin, named by hand in its Reference field',async()=>{
+ const added=[];
+ await mount({cryptocatalogue:[usdcAsset()],cryptonetworks:networkRows,customers:[]},()=>{},async(path,input,key)=>{if(path!=='crypto/suspense/wallets')throw new Error('Unexpected action '+path);added.push([input,key]);return {walletId:'wallet-new'};},()=>({admin:true}));
+ const button=document.querySelector('#crypto-suspense-desk [data-add-suspense]');
+ assert.equal(button.textContent,'＋ Add currency');button.click();
+ const form=document.querySelector('dialog form');
+ assert.deepEqual([document.querySelector('dialog h2').textContent,options(form.elements.assetId),form.elements.reference.maxLength],['Add currency',['','usd-coin'],80]);
+ form.elements.assetId.value='usd-coin';form.elements.reference.value='Client Mandate 7';form.onsubmit({preventDefault(){}});await settle();
+ assert.deepEqual(added.map(([input])=>input),[{assetId:'usd-coin',reference:'Client Mandate 7'}]);assert.match(added[0][1],/^[0-9a-f-]{36}$/);
+});
+
+test('Receive on a Suspense card shows AVISPay PLC\'s receiving address for that coin on the chosen chain',async()=>{
+ const main=usdcHolding('ETHEREUM',{full_name:'AVISPay PLC'});
  const views={cryptocatalogue:[usdcAsset()],cryptonetworks:networkRows,cryptowallets:[main],
-  cryptosuspense:[holding('USDC',{asset_id:'usd-coin',name:'USD Coin',account_id:'suspense-usdc',wallet_scope:'SUSPENSE',network:'ETHEREUM',available_balance:'12.5'})]};
- await mount(views,()=>{},async(path,input)=>{if(path==='crypto/wallet')return walletResponse(views.cryptowallets.find(w=>w.address_id===input.addressId));throw new Error('Unexpected action '+path);});
+  cryptosuspense:[suspended('USDC',{asset_id:'usd-coin',name:'USD Coin',account_id:'suspense-usdc',network:'ETHEREUM',available_balance:'12.5'})]};
+ await mount(views,()=>{},async(path,input)=>{if(path==='crypto/wallet')return walletResponse(views.cryptowallets.find(w=>w.address_id===input.addressId));throw new Error('Unexpected action '+path);},()=>({admin:true}));
  document.querySelector('[data-suspense-wallets] [data-receive]').click();await flush();await flush();
  assert.equal(document.querySelector('dialog .crypto-receive code').textContent,'public-'+main.address_id);
 });
 
 test('◈ on a Suspense card allocates its coins to the trading robot, and ↗ sends them out through the Withdraw window',async()=>{
+ // Two Suspense wallets of AG: the coin's own and one named by hand - each sends from its own account alone.
  const calls=[],views={cryptonetworks:networkRows,walletdelegations:[{account_id:'suspense-ag',state:'ACTIVE',quantity:'5',delegation_id:'d1'}],
-  cryptosuspense:[holding('AG',{account_id:'suspense-ag',wallet_scope:'SUSPENSE',available_balance:'935.3',locked_balance:'5'})]};
+  cryptosuspense:[suspended('AG',{account_id:'suspense-ag',available_balance:'935.3',locked_balance:'5'}),suspended('AG',{account_id:'suspense-ag-named',wallet_id:'wallet-named',reference:'Client Mandate 7',available_balance:'1'})]};
  await mount(views,()=>{},async(path,input)=>{
   calls.push({path,input});
   if(path==='crypto/trading/delegate-wallet')return {};
@@ -681,13 +729,11 @@ test('◈ on a Suspense card allocates its coins to the trading robot, and ↗ s
  assert.deepEqual(calls.filter(c=>c.path==='crypto/withdraw/review').map(c=>c.input),[{cryptoAccount:'suspense-ag',address:'0x'+'2'.repeat(40),amount:'1.5'}]);
 });
 
-test('a customer sees their own Suspense wallets, with no icon to move them',async()=>{
- await mount({cryptosuspense:[holding('AGi',{account_id:'suspense-agi',wallet_scope:'SUSPENSE',available_balance:'4'}),holding('AG',{account_id:'foreign',user_id:'9',wallet_scope:'SUSPENSE',available_balance:'1'})]});
- const cards=[...document.querySelectorAll('[data-suspense-wallets] .crypto-wallet')];
- assert.deepEqual(cards.map(card=>[card.querySelector('strong').textContent,card.querySelector('.crypto-holder'),card.querySelector('[data-release-suspense]'),card.querySelector('[data-archive-wallet]')]),[['AGi',null,null,null]]);
- // Allocating to the robot and sending a coin not yet cleared are the bank's; the customer sees the trade allowance.
- assert.deepEqual([...cards[0].querySelectorAll('.crypto-wallet-actions button')].map(button=>button.textContent),['⇄','▦']);
- assert.equal(cards[0].querySelector('.wallet-robot-frozen').textContent,'Trade allowance: 0 AGi');
+test('a customer has no Suspense wallets: they are the bank\'s own, not read for them',async()=>{
+ const read=[],views=new Proxy({cryptosuspense:[suspended('AGi',{account_id:'suspense-agi',available_balance:'4'})]},{get:(target,name)=>{read.push(name);return target[name];}});
+ await mount(views);
+ assert.equal(document.querySelector('#crypto-suspense-desk'),null);
+ assert.ok(read.includes('cryptowallets')&&!read.includes('cryptosuspense'));
 });
 
 // The bank owner: "Purchase of all the coins ... the fees are a % scroller selection", "Fees we nominate manually in %".

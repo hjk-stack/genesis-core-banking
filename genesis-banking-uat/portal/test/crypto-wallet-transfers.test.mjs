@@ -13,6 +13,7 @@ import {TransferMethods} from '../src/transfer-methods.mjs';
 import {CustomerAccess} from '../src/customer-access.mjs';
 import {encryptKey} from '../src/crypto/networks.mjs';
 import {cryptoLedgerAccount} from '../src/crypto/rolling-ledger.mjs';
+import {suspenseAccount} from '../src/crypto-suspense.mjs';
 
 const admin={id:'wallet-integration',admin:true},customer={id:'wallet-owner',admin:false,customerUserId:'1'};
 const env={AVIS_OFFLINE_SIGNING_KEY:'isolated-wallet-integration-key-never-used-in-production'};
@@ -39,7 +40,8 @@ function connection(){
  return p;
 }
 async function seed(currency,amount,scope='FUNDING'){
- const accountId=await cryptoLedgerAccount(pool,{userId:'1',currency,network:'ETHEREUM',scope});
+ // A Suspense wallet is the bank's own (src/crypto-suspense.mjs), sending from AVISPay PLC's address.
+ const accountId=scope==='SUSPENSE'?await suspenseAccount(pool,{currency,network:'ETHEREUM'}):await cryptoLedgerAccount(pool,{userId:'1',currency,network:'ETHEREUM',scope});
  const backing=await cryptoLedgerAccount(pool,{owner:'HOT_WALLET',currency,network:'ETHEREUM',bucket:'CHAIN_CUSTODY',category:'ASSET'});
  await core.operation(admin,'ISOLATED_WALLET_FIXTURE',{accountId},key(),async(db,k)=>({journalId:await core.post(db,admin,k,'TEST_CHAIN_DEPOSIT','Isolated local-chain fixture',[
   {accountId,direction:'CREDIT',amount},{accountId:backing,direction:'DEBIT',amount}
@@ -243,18 +245,19 @@ test('an external-address send to another managed wallet credits its exact FUNDI
 });
 
 // The bank owner: "Add standard tools as the minting must have liberty": a Suspense wallet's coin, not yet cleared, is sent on the
-// chain by the bank alone; sent to another managed wallet it is held in that holder's Suspense wallet.
-test('a Suspense wallet sends on the chain by the bank alone; to another managed wallet it lands in that holder\'s Suspense wallet',async()=>{
- const [suspense,backing]=await seed('USDC','10','SUSPENSE'),access=new CustomerAccess(core),backed=await balance(backing);
- const target=await cryptoLedgerAccount(pool,{userId:'2',currency:'USDC',network:'ETHEREUM',scope:'SUSPENSE'}),to=await token.balanceOf(recipient);
+// chain by the bank alone; sent to another holder's managed address it lands in that holder's wallet (a Suspense wallet has no owner,
+// and no holder has one of their own).
+test('a Suspense wallet sends on the chain by the bank alone; to another managed wallet it lands in that holder\'s wallet',async()=>{
+ const [suspense,backing]=await seed('USDC','10','SUSPENSE'),access=new CustomerAccess(core),backed=await balance(backing),held=await balance(suspense);
+ const target=await cryptoLedgerAccount(pool,{userId:'2',currency:'USDC',network:'ETHEREUM'}),targetBefore=await balance(target),to=await token.balanceOf(recipient);
  await assert.rejects(access.invoke(customer,'preparePayment',send(suspense),key()),/FORBIDDEN/);
  await assert.rejects(core.preparePayment(admin,send(suspense,{cryptoDestination:'INTERNAL',receiverUserId:'2'}),key()),/INVALID_FIELD/);
  const review=await core.preparePayment(admin,send(suspense,{cryptoAddress:recipient,amount:'2'}),key());
- assert.deepEqual([review.mode,review.instruction.receiverUserId,review.instruction.recipientScope],['BLOCKCHAIN','2','SUSPENSE']);
- await confirm(review);assert.equal(await balance(suspense),parseEther('8'));
+ assert.deepEqual([review.mode,review.instruction.receiverUserId,review.instruction.recipientScope],['BLOCKCHAIN','2','FUNDING']);
+ await confirm(review);assert.equal(await balance(suspense),held-parseEther('2'));
  await settle(review);
- assert.deepEqual([await balance(target),await balance(backing),await token.balanceOf(recipient)],[parseEther('2'),backed,to+parseUnits('2',6)]);
- assert.equal((await one('SELECT wallet_scope FROM avis_core_v2.ledger_accounts WHERE account_id=$1',[target])).wallet_scope,'SUSPENSE');
+ assert.deepEqual([await balance(target),await balance(backing),await token.balanceOf(recipient)],[targetBefore+parseEther('2'),backed,to+parseUnits('2',6)]);
+ assert.equal((await one('SELECT wallet_scope FROM avis_core_v2.ledger_accounts WHERE account_id=$1',[target])).wallet_scope,'FUNDING');
 });
 
 test('lost broadcast response survives process restart and retries the identical signed transaction',async()=>{

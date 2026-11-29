@@ -28,6 +28,11 @@
 .crypto-wallet [data-archive-wallet]:hover{background:#8b364844;border-color:#e6afaf}
 /* A Suspense card has every tool of a wallet card and the move into the wallet: the row wraps rather than run out of the card. */
 .crypto-wallet[data-wallet-scope="SUSPENSE"] .crypto-wallet-actions{flex-wrap:wrap}
+/* A Suspense card's bookings: each client and amount, moved into the client's wallet (⇥) or taken back (↩). */
+.crypto-suspense-bookings{list-style:none;margin:0 0 10px;padding:0;display:grid;gap:6px;max-height:132px;overflow-y:auto;font-size:11px}
+.crypto-suspense-bookings li{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:6px;align-items:center;padding-top:6px;border-top:1px solid #34415d}
+.crypto-suspense-bookings li span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#b9c4d9}
+.crypto-suspense-bookings button{width:28px;height:26px;padding:0;font-size:16px;background:#ffffff0c;color:#edf4ff;border:1px solid #64718b}
 .wallet-robot-frozen{font-size:12px;line-height:1.5}
 .crypto-inline-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .crypto-add-card{min-width:240px;min-height:160px;border:1px dashed #94a3b8;color:#3a4e70}

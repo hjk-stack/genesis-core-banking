@@ -56,9 +56,10 @@ const rows=async()=>(await pool.query("SELECT * FROM avis_core_v2.fin_terminal_p
 const until=async(ready,what,wait=5000)=>{const end=Date.now()+wait;while(!(await ready())){if(Date.now()>end)assert.fail('waited for '+what);await new Promise(resolve=>setTimeout(resolve,25));}};
 const delivered=()=>until(async()=>(await rows()).every(row=>row.status!=='SENDING'),'the answers delivered');
 const balance=async accountId=>(await pool.query('SELECT available_balance::numeric(38,4)::text AS b FROM avis_core_v2.ledger_accounts WHERE account_id=$1',[accountId])).rows[0]?.b;
-// What a "+" wallet's holder holds in its Suspense wallet for the same coin on the same chain.
-const suspended=async wallet=>(await pool.query(`SELECT COALESCE(sum(s.available_balance),0)::numeric(38,4)::text AS b FROM avis_core_v2.ledger_accounts w
- LEFT JOIN avis_core_v2.ledger_accounts s ON s.user_id=w.user_id AND s.currency_code=w.currency_code AND s.network=w.network AND s.wallet_scope='SUSPENSE'
+// What waits in Suspense for a "+" wallet's holder, in the same coin on the same chain.
+const suspended=async wallet=>(await pool.query(`SELECT COALESCE(sum(b.quantity),0)::numeric(38,4)::text AS b FROM avis_core_v2.ledger_accounts w
+ LEFT JOIN avis_core_v2.crypto_suspense_bookings b ON b.client_user_id=w.user_id AND b.state='OPEN' AND b.account_id IN (SELECT s.account_id
+  FROM avis_core_v2.ledger_accounts s WHERE s.currency_code=w.currency_code AND s.network=w.network AND s.wallet_scope='SUSPENSE')
  WHERE w.account_id=$1`,[wallet])).rows[0].b;
 const custody=async(currency,network)=>(await pool.query(`SELECT sum(available_balance)::numeric(38,4)::text AS b FROM avis_core_v2.ledger_accounts
  WHERE owner_type='HOT_WALLET' AND sub_account_code='CHAIN_CUSTODY' AND currency_code=$1 AND network=$2`,[currency,network])).rows[0].b||'0.0000';

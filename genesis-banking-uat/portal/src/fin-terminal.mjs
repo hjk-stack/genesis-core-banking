@@ -5,6 +5,7 @@ import {validateXML} from 'xmllint-wasm';
 import {SovereignCore,fault,money,decimal} from './core.mjs';
 import {RECEIVING_OWNERS} from './checkout-ip-settlement.mjs';
 import {cryptoLedgerAccount} from './crypto/rolling-ledger.mjs';
+import {SUSPENSE_PREFIX,suspenseAccount,suspenseWalletOf,bookSuspense} from './crypto-suspense.mjs';
 import {MetaMaskPricing} from './metamask-pricing.mjs';
 import {CheckoutTender} from './checkout-crypto-tender.mjs';
 import {FIELDS,LIMITS,HEAD,PACS008,PACS003,blankForm,buildFinMessage,normalizeForm,fieldProblems,defaultNostro} from '../public/fin-message.mjs';
@@ -153,10 +154,20 @@ const WALLET_ADDRESS=`SELECT d.public_address FROM avis_core_v2.user_deposit_add
 const HAS_ADDRESS=` AND EXISTS(SELECT 1 FROM avis_core_v2.user_deposit_addresses d LEFT JOIN avis_core_v2.crypto_asset_wallet_routes r
  ON r.address_id=d.address_id AND r.user_id=d.user_id AND r.network=d.network AND r.asset_id=a.asset_id
  WHERE d.user_id=l.user_id AND d.network=l.network AND (r.address_id IS NOT NULL OR d.is_primary))`;
-// The "+" wallets page 1's FIAT Converter loads (the bank owner: "the wallet selector ... calls the wallets they are in the crypto
-// section wallet scroller operative"): the Payment & exchange wallets in one of the converter's assets - AG and AGi among them
-// (PAGE_ASSETS) - activated with a receiving address on their chain.
-const OPERATIVE=WALLETS+' AND l.currency_code=ANY($1::text[])'+HAS_ADDRESS;
+// The "+" wallets page 1's FIAT Converter loads: the Suspense wallets (src/crypto-suspense.mjs; the bank owner: "The suspense account
+// are all the ones in the list in the wallet selector of the ISO20022 payment handler. But remove the Name AVISPay") - the bank's own,
+// each coin's and any named by hand, in one of the converter's assets (AG and AGi among them, PAGE_ASSETS), on each chain with
+// AVISPay PLC's receiving address there.
+const SUSPENSE_WALLETS=`SELECT l.account_id,l.user_id,u.full_name,l.currency_code,l.network,a.name,s.reference
+ FROM avis_core_v2.ledger_accounts l JOIN avis_core_v2.sovereign_users u USING(user_id)
+ JOIN avis_core_v2.crypto_suspense_wallets s ON l.sub_account_code='${SUSPENSE_PREFIX}'||s.wallet_id
+ LEFT JOIN avis_core_v2.crypto_assets a ON a.currency_code=l.currency_code
+ WHERE l.owner_type='USER' AND l.network IS NOT NULL AND l.wallet_scope='SUSPENSE' AND l.account_category='LIABILITY'
+  AND l.wallet_visible IS NOT FALSE`;
+const SUSPENSE_OPERATIVE=SUSPENSE_WALLETS+' AND l.currency_code=ANY($1::text[])'+HAS_ADDRESS;
+// The wallets Screen B routes an account's credits into while ROBOTIC STP is active: the holders' Payment & exchange wallets in one
+// of the specification's five assets (CONVERT_ASSETS), with a receiving address on their chain.
+const ROUTE_WALLETS=WALLETS+' AND l.currency_code=ANY($1::text[])'+HAS_ADDRESS;
 // An amount as the message writes one: above zero, at most five decimals - the amount a rate is quoted for.
 const AMOUNT=/^[0-9]{1,13}(\.[0-9]{1,5})?$/;
 const amountOf=value=>typeof value==='string'&&AMOUNT.test(value)&&/[1-9]/.test(value);
@@ -231,7 +242,10 @@ export class FinTerminal{
    if(!row||!incoming&&!fitsSettlement(row))fault('FIN_NOSTRO_ACCOUNT','nostroAccountId',409);
    if(!incoming&&(form.settlement!=='INDA'||form.settlementAccount!==settlementNumber(row.iban_or_account_no)))fault('FIN_NOSTRO_MISMATCH','nostroAccountId',409);
   }
-  if(selection.tokenWalletId&&!(await db.query(OPERATIVE+' AND l.account_id=$2',[PAGE_ASSETS,selection.tokenWalletId])).rows.length)fault('FIN_TOKEN_WALLET','tokenWalletId',409);
+  // The "+" wallet is one the terminal offers: page 1's Suspense wallets (accounts()), or a wallet Screen B routes an account's
+  // credits into (converter()).
+  if(selection.tokenWalletId&&!(await db.query(SUSPENSE_OPERATIVE+' AND l.account_id=$2',[PAGE_ASSETS,selection.tokenWalletId])).rows.length
+   &&!(await db.query(ROUTE_WALLETS+' AND l.account_id=$2',[CONVERT_ASSETS,selection.tokenWalletId])).rows.length)fault('FIN_TOKEN_WALLET','tokenWalletId',409);
  }
  // The bank fee chosen on page 1 in percent (the bank owner: "Her must be set the % fee", "Fees we nominate manually in %"): 0.05%
  // to 10% in steps of 0.05%, for an incoming transfer or a Debit, converted or not, and taken from the amount ("bank fees is taken
@@ -254,7 +268,7 @@ export class FinTerminal{
   this.#administrator(actor);
   const booking=(await this.pool.query(BOOKING+' ORDER BY a.currency_code,a.owner_type,b.abiq_iban',[RECEIVING_OWNERS])).rows;
   const nostro=(await this.pool.query(NOSTRO+' ORDER BY institution_name,currency_code,cash_account_id')).rows;
-  const wallets=(await this.pool.query(OPERATIVE+' ORDER BY u.full_name,l.currency_code,l.network,l.account_id LIMIT 500',[PAGE_ASSETS])).rows;
+  const wallets=(await this.pool.query(SUSPENSE_OPERATIVE+' ORDER BY l.currency_code,s.reference NULLS FIRST,l.network,l.account_id LIMIT 500',[PAGE_ASSETS])).rows;
   return {
    bookingAccounts:booking.map(row=>({accountId:row.account_id,type:row.owner_type==='COMMON_POOL'?'COMMON':'SUSPENSE',label:row.label,
     currency:row.currency_code,iban:row.abiq_iban,bic:row.abiq_bic,institution:row.institution_name})),
@@ -262,7 +276,8 @@ export class FinTerminal{
    // through one it can name; an incoming transfer is booked on any, nothing of it written in the message (review finding).
    nostroAccounts:nostro.map(row=>({accountId:row.cash_account_id,institution:row.institution_name,bic:row.bic_code||'',
     account:row.iban_or_account_no,accountName:row.account_name||'',currency:row.currency_code,active:row.is_active===true,settles:fitsSettlement(row)})),
-   tokenWallets:wallets.map(row=>({accountId:row.account_id,holder:row.full_name,currency:row.currency_code,network:row.network,name:row.name||row.currency_code}))
+   // A Suspense wallet goes by its coin and chain, a named one by its name first - no holder's name (it has none).
+   tokenWallets:wallets.map(row=>({accountId:row.account_id,holder:row.reference||'',currency:row.currency_code,network:row.network,name:row.name||row.currency_code}))
   };
  }
  // A UETR already given to another draft, an IP-to-IP transfer or a bank payment is refused. A transacted draft's own wire, or a Debit
@@ -373,8 +388,8 @@ export class FinTerminal{
   if(!selection.nostroAccountId)fault('FIN_NOSTRO_ACCOUNT','nostroAccountId',409);
   if(fieldProblems(form).length||!(await validateFinMessage(xml)).valid)fault('FIN_INCOMING_INVALID','xml');
   const fee=this.#fee(body?.bankFeeBps,form,'INCOMING');
-  // A "+" wallet chosen, the converter is active: the transfer is converted at the live rate into the Suspense wallet of the
-  // wallet's holder, and nothing arrives at the NOSTRO but for AG and AGi (the bank owner: "when the crypto converter is active then
+  // A "+" wallet chosen, the converter is active: the transfer is converted at the live rate into the Suspense wallet chosen, and
+  // nothing arrives at the NOSTRO but for AG and AGi (the bank owner: "when the crypto converter is active then
   // nothing will arrive at the NOSTRO instead will be the wallet loaded").
   if(selection.tokenWalletId){
    const wallet=await this.#wallet(this.pool,selection.tokenWalletId,PAGE_ASSETS),quote=await this.#rate(form.currency,wallet);
@@ -385,7 +400,10 @@ export class FinTerminal{
  // A wallet the converter loads: a "+" wallet in one of its assets (Screen B's routes: the specification's five; page 1: AG and AGi
  // too), with the address its tokens are received at on its chain - none, no conversion (review finding).
  async #wallet(db,accountId,assets=CONVERT_ASSETS){
-  const wallet=(await db.query(WALLETS+' AND l.account_id=$1 AND l.currency_code=ANY($2::text[])',[accountId,assets])).rows[0];
+  // A Suspense wallet (page 1), or a holder's wallet (Screen B's routes, a Debit sent before): converted into the coin's Suspense
+  // wallet for that holder (#tokens).
+  const wallet=(await db.query(SUSPENSE_WALLETS+' AND l.account_id=$1 AND l.currency_code=ANY($2::text[])',[accountId,assets])).rows[0]
+   ||(await db.query(WALLETS+' AND l.account_id=$1 AND l.currency_code=ANY($2::text[])',[accountId,assets])).rows[0];
   if(!wallet)fault('FIN_TOKEN_WALLET','tokenWalletId',409);
   const address=(await db.query(WALLET_ADDRESS,[wallet.user_id,wallet.currency_code,wallet.network])).rows[0]?.public_address;
   if(!address)fault('FIN_WALLET_ADDRESS','tokenWalletId',409);
@@ -405,23 +423,25 @@ export class FinTerminal{
   let price;try{price=money((await this.pricing.spot(descriptor,currency)).rate);}catch{fault('FIN_CONVERT_RATE','tokenWalletId',503);}
   return {rate:decimal(SCALE*SCALE/price),source:'MetaMask',observedAt:new Date()};
  }
- // A transfer's money converted at the rate quoted, booked only into the Suspense wallet the "+" wallet's holder has for that coin
- // on its chain (the bank owner: "just booking into suspense. The conversion is another step and will be done probably manually";
- // a bank administrator moves it into the wallet once cleared - src/crypto-workspace.mjs, releaseSuspense), out of the bank's
- // custody there (the "Direct Institutional MPC Wallet"), less the bank fee in the coin for the bank's Treasury wallet ("if converted
- // after it is converted and booked into the treasury wallets"). AG and AGi are cash settled at the NOSTRO (cash): the transfer's
- // money is booked there and on the chosen account as an incoming transfer's is. Any other coin leaves the NOSTRO and the core
- // banking cash as they are.
+ // A transfer's money converted at the rate quoted, booked only into a Suspense wallet (the bank owner: "just booking into suspense.
+ // The conversion is another step and will be done probably manually"; "There is no settlement then we book the common to suspense
+ // until we get clearing") - the one chosen, or for a holder's wallet the coin's own on that chain - as a booking for the client:
+ // the holder, or the transfer's debtor by name. A bank administrator moves it into the client's wallet once cleared, or takes it
+ // back (src/crypto-workspace.mjs). Out of the bank's custody there (the "Direct Institutional MPC Wallet"), less the bank fee in the
+ // coin for the bank's Treasury wallet ("if converted after it is converted and booked into the treasury wallets"). AG and AGi are
+ // cash settled at the NOSTRO (cash): the transfer's money is booked there and on the chosen account as an incoming transfer's is.
+ // Any other coin leaves the NOSTRO and the core banking cash as they are.
  async #tokens(client,actor,{key,event,form,wallet,quote,bps=null,cash=null}){
   const own=OWN_COINS.includes(wallet.currency_code),gross=convertedQuantity(form.amount,quote.rate,!own),hash=transferHash(form.uetr),travel=ivms101(form,wallet);
   if(!/[1-9]/.test(gross))fault('FIN_CONVERT_QUANTITY','amount',409);
   if(!travel.verified)fault('FIN_IVMS101','form',409);
   const fee=bps?unitsOf(gross,bps):null,quantity=fee?decimal(money(gross)-money(fee)):gross;
-  const holder=(await client.query('SELECT user_id FROM avis_core_v2.ledger_accounts WHERE account_id=$1',[wallet.account_id])).rows[0];
-  if(!holder)fault('FIN_TOKEN_WALLET','tokenWalletId',409);
+  const named=await suspenseWalletOf(client,wallet.account_id);
+  const holder=named?null:(await client.query('SELECT user_id FROM avis_core_v2.ledger_accounts WHERE account_id=$1',[wallet.account_id])).rows[0];
+  if(!named&&!holder)fault('FIN_TOKEN_WALLET','tokenWalletId',409);
   const at={currency:wallet.currency_code,network:wallet.network};
   const custody=await cryptoLedgerAccount(client,{owner:'HOT_WALLET',...at,bucket:'CHAIN_CUSTODY',category:'ASSET'});
-  const suspense=await cryptoLedgerAccount(client,{userId:holder.user_id,...at,scope:'SUSPENSE'});
+  const suspense=named?wallet.account_id:await suspenseAccount(client,at);
   const lines=[{accountId:custody,direction:'DEBIT',amount:gross},{accountId:suspense,direction:'CREDIT',amount:quantity}];
   if(fee)lines.push({accountId:await cryptoLedgerAccount(client,{owner:'TREASURY',...at,bucket:'BANK_FEES',category:'REVENUE'}),direction:'CREDIT',amount:fee});
   if(own){
@@ -429,6 +449,8 @@ export class FinTerminal{
    lines.push({accountId:cash.nostro,direction:'DEBIT',amount:form.amount},{accountId:cash.booking,direction:'CREDIT',amount:form.amount});
   }
   const journalId=await new SovereignCore(null).post(client,actor,key,event,form.businessMessageId,lines);
+  await bookSuspense(client,{accountId:suspense,clientUserId:holder?String(holder.user_id):null,clientLabel:form.debtorName,quantity,
+   source:'CONVERSION',sourceRef:key,journalId});
   return {journalId,quantity,fee,hash,travel};
  }
  async #converted(client,actor,{form,draftId,journalId,wallet,quote,quantity,fee=null,hash,travel,mode}){
@@ -703,7 +725,7 @@ export class FinTerminal{
   const accounts=(await this.pool.query(BOOKING+' ORDER BY a.currency_code,a.owner_type,b.abiq_iban',[RECEIVING_OWNERS])).rows;
   const routes=new Map((await this.pool.query('SELECT booking_account_id,token_wallet_account_id FROM avis_core_v2.fin_terminal_crypto_routes')).rows
    .map(row=>[row.booking_account_id,row.token_wallet_account_id]));
-  const wallets=(await this.pool.query(WALLETS+' AND l.currency_code=ANY($1::text[])'+HAS_ADDRESS+' ORDER BY l.currency_code,l.network,u.full_name',[CONVERT_ASSETS])).rows;
+  const wallets=(await this.pool.query(ROUTE_WALLETS+' ORDER BY l.currency_code,l.network,u.full_name',[CONVERT_ASSETS])).rows;
   const pairs=[...new Set(accounts.map(row=>row.currency_code))].flatMap(currency=>[...new Map(wallets.map(row=>[row.currency_code+'|'+row.network,row])).values()]
    .map(wallet=>({currency,wallet})));
   const rates=await Promise.all(pairs.map(async({currency,wallet})=>{

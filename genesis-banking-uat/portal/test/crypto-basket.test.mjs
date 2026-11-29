@@ -6,6 +6,7 @@ import {migrate} from '../src/migrate.mjs';
 import {TransferMethods} from '../src/transfer-methods.mjs';
 import {CryptoBasket,priceBasket} from '../src/crypto-basket.mjs';
 import {cryptoLedgerAccount} from '../src/crypto/rolling-ledger.mjs';
+import {suspenseAccount} from '../src/crypto-suspense.mjs';
 
 let engine,db,core,buyer,other,stock,proceeds,offer,address,deposit;
 const admin={id:'basket-test-admin',admin:true},key=()=>randomUUID(),entry=(accountId,direction,amount)=>({accountId,direction,amount});
@@ -197,14 +198,36 @@ test('AG and AGi are purchased from the AVIS treasury at 1 Swiss franc each, in 
  assert.deepEqual([await price('AG','EUR'),await price('AGi','USD')],['1.063830','1.117021'],'1 Swiss franc at the day\'s ECB rate (0.94 CHF and 1.05 USD per euro)');
  // The purchase fee the administrator set (5% here) is charged on AG and AGi as on every coin.
  for(const [asset,fiat,quantity,principal,fee,total] of [['AG','CHF','5','5.00','0.25','5.25'],['AGi','CHF','4','4.00','0.20','4.20'],['AG','EUR','5','5.32','0.27','5.59']]){
-  const wallet=await core.networkAccount(db,'USER',asset,'ETHEREUM','CRYPTO',customer.userId),held=await cryptoLedgerAccount(db,{userId:customer.userId,currency:asset,network:'ETHEREUM',scope:'SUSPENSE'});
+  const wallet=await core.networkAccount(db,'USER',asset,'ETHEREUM','CRYPTO',customer.userId),held=await suspenseAccount(db,{currency:asset,network:'ETHEREUM'});
   const before=[await balance(wallet),await balance(held)];
   const quote=await engine.quote(token,{requestKey:key(),asset,network:'ETHEREUM',quantity,fiat,method:'ACCOUNT'});
   assert.deepEqual([quote.status,quote.principal,quote.fee,quote.total],['QUOTED',principal,fee,total],asset+' in '+fiat+', not at the offer\'s own unit price');
   assert.equal((await engine.confirmAccount(agBuyer,{id:quote.id,total})).status,'PAID');
-  assert.deepEqual([await balance(wallet)-before[0],await balance(held)-before[1]],[0,Number(quantity)],asset+' held in the buyer\'s Suspense wallet, not yet in the wallet');
+  assert.deepEqual([await balance(wallet)-before[0],await balance(held)-before[1]],[0,Number(quantity)],asset+' held in the coin\'s Suspense wallet, not yet in the wallet');
+  // Kept there as the buyer's booking, until a bank administrator moves it into the buyer's wallet or takes it back.
+  const booked=(await db.query("SELECT client_user_id::text AS client,quantity::numeric(38,4)::text AS q,state FROM avis_core_v2.crypto_suspense_bookings WHERE source='PURCHASE' AND source_ref=$1",[quote.id])).rows;
+  assert.deepEqual(booked.map(row=>[row.client,row.q,row.state]),[[String(customer.userId),Number(quantity).toFixed(4),'OPEN']]);
  }
  assert.deepEqual([await balance(cash.CHF),await balance(cash.EUR)],[40.55,44.41],'paid from the buyer\'s AVISPay accounts');
+ // Or into a Suspense wallet named by hand, picked in a bank administrator's Purchase window: one of the coin bought. A customer's
+ // window neither lists the bank's Suspense wallets nor books into one picked.
+ const mandate=(await db.query("INSERT INTO avis_core_v2.crypto_suspense_wallets(currency_code,reference,created_by) VALUES('AG','Client Mandate 7','test') RETURNING wallet_id")).rows[0].wallet_id;
+ const named=await suspenseAccount(db,{currency:'AG',network:'ETHEREUM',walletId:mandate});
+ assert.deepEqual((await engine.state(token)).suspenseWallets,[]);
+ await assert.rejects(engine.quote(token,{requestKey:key(),asset:'AG',network:'ETHEREUM',quantity:'1',fiat:'CHF',method:'ACCOUNT',suspenseWallet:mandate}),error=>error.code==='BASKET_WALLET'&&error.field==='suspenseWallet');
+ // The bank buys from another seller than itself (BASKET_SELF): an institution offering more AG in Swiss francs than the treasury has left.
+ const seller=await core.openCustomer(admin,{fullName:'AG seller',accountType:'BUSINESS',currencies:['CHF']},key()),stock=await core.networkAccount(db,'USER','AG','ETHEREUM','CRYPTO',seller.userId);
+ await db.query("UPDATE avis_core_v2.sovereign_users SET account_role='INSTITUTION' WHERE user_id=$1",[seller.userId]);
+ await core.post(db,admin,key(),'FIXTURE_AG_SELLER','test',[entry(await core.networkAccount(db,'HOT_WALLET','AG','ETHEREUM','TEST_AG'),'DEBIT','30'),entry(stock,'CREDIT','30')]);
+ await db.query('INSERT INTO avis_core_v2.crypto_sale_offers(offer_id,stock_account_id,proceeds_account_id,unit_price) VALUES($1,$2,$3,6)',[key(),stock,await core.userFunding(db,seller.userId,'CHF')]);
+ await core.post(db,admin,key(),'FIXTURE_CASH','test',[entry(await core.system(db,'CORRESPONDENT_NOSTRO','CHF','TEST','ASSET'),'DEBIT','50'),entry(await core.userFunding(db,'1','CHF'),'CREDIT','50')]);
+ const bank=(await engine.start(admin,'https://bank.example.test')).token;
+ assert.ok((await engine.state(bank)).suspenseWallets.some(w=>w.id===mandate&&w.asset==='AG'&&w.reference==='Client Mandate 7'));
+ const picked=await engine.quote(bank,{requestKey:key(),asset:'AG',network:'ETHEREUM',quantity:'20',fiat:'CHF',method:'ACCOUNT',suspenseWallet:mandate});
+ assert.equal((await engine.confirmAccount(admin,{id:picked.id,total:picked.total})).status,'PAID');
+ assert.equal(await balance(named),20);
+ await assert.rejects(engine.quote(bank,{requestKey:key(),asset:'AGi',network:'ETHEREUM',quantity:'1',fiat:'CHF',method:'ACCOUNT',suspenseWallet:mandate}),error=>error.code==='BASKET_WALLET'&&error.field==='suspenseWallet');
+ await assert.rejects(engine.quote(bank,{requestKey:key(),asset:'AG',network:'ETHEREUM',quantity:'1',fiat:'CHF',method:'ACCOUNT',suspenseWallet:'mandate'}),error=>error.code==='INVALID_FIELD');
 });
 
 test('a security wallet purchase session binds the quote and settlement to its Solana custody account',async()=>{
