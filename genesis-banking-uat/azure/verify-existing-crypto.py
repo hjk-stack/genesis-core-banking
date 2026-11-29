@@ -122,8 +122,8 @@ def main():
     if (receiver != stored or stored.get('institution') != 'AVISPay PLC' or stored.get('network') != 'SOLANA'
             or not re.fullmatch(r'[1-9A-HJ-NP-Za-km-z]{32,44}', stored.get('address') or '')):
         raise RuntimeError('INSTITUTION_SOLANA_RECEIVER_MISMATCH')
-    evidence['institutionSolanaWallet'] = stored
-    print('AVISPay PLC institutional Solana receiving address: ' + stored['address'])
+    evidence['institutionSolanaWallet'] = {'institution': stored['institution'], 'network': stored['network'], 'verified': True}
+    print('Verified AVISPay PLC institutional Solana receiving wallet in the bank register.')
     evidence['url'] = base
     destination = Path(os.environ.get('RUNNER_TEMP', '/tmp')) / 'avispay-crypto-wallet-evidence.json'
     destination.write_text(json.dumps(evidence, indent=2) + '\n', encoding='utf-8')
