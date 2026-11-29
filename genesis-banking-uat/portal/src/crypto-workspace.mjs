@@ -29,7 +29,8 @@ export const CRYPTO_MESSAGES={
  CRYPTO_ACTION_ACTIVE:'Complete the existing contract action before starting another.',CRYPTO_SETTLEMENT_ASSET:'Verify and enable AG and AGi contracts on the selected blockchain.',
  CRYPTO_CHANNEL:'Select a rolling channel with valid security quantity and settlement amount.',
  CRYPTO_TRADING_CONSENT:'Confirm the amount and trading authorization before allocating funds.',
- CRYPTO_TRADING_POSITION:'Close the active robot position and pending orders before releasing these funds.'
+ CRYPTO_TRADING_POSITION:'Close the active robot position and pending orders before releasing these funds.',
+ CRYPTO_SUSPENSE_REQUIRED:'Select a Suspense wallet.',CRYPTO_SUSPENSE_EMPTY:'This Suspense wallet holds nothing to move.'
 };
 export class CryptoWorkspace extends SecuritiesPortfolio {
  constructor(pool,options={}){super(pool,options);this.chain=options.chain||new ChainAPI({env:this.secretEnv,fetcher:options.cryptoFetch||fetch});this.cryptoFetch=options.cryptoFetch||fetch;}
@@ -71,12 +72,33 @@ export class CryptoWorkspace extends SecuritiesPortfolio {
    const row=(await db.query(`SELECT l.account_id,l.user_id,l.currency_code,l.network,l.wallet_scope,l.wallet_visible
      FROM avis_core_v2.ledger_accounts l
      WHERE l.account_id=$1 AND l.owner_type='USER' AND l.network IS NOT NULL
-       AND l.wallet_scope IN ('FUNDING','CUSTODY') AND l.account_category='LIABILITY'
+       AND l.wallet_scope IN ('FUNDING','CUSTODY','SUSPENSE') AND l.account_category='LIABILITY'
      FOR UPDATE`,[input.accountId])).rows[0];
    if(!row)fault('CRYPTO_WALLET_REQUIRED','accountId');
    if(row.wallet_visible!==input.visible)
     await db.query('UPDATE avis_core_v2.ledger_accounts SET wallet_visible=$2,updated_at=now() WHERE account_id=$1',[row.account_id,input.visible]);
    return {accountId:row.account_id,currency:row.currency_code,network:row.network,visible:input.visible};
+  });
+ }
+ // A Suspense wallet's holding moved by hand into the holder's wallet for the same coin on the same chain once its clearing is done
+ // (the bank owner: "The conversion is another step and will be done probably manually"): all it holds, by a bank administrator.
+ async releaseSuspense(actor,input,key){
+  actualAdmin(actor);
+  if(!uuid(input?.accountId))fault('INVALID_FIELD','accountId');
+  return this.operation(actor,'CRYPTO_SUSPENSE_RELEASE',{accountId:input.accountId},key,async(db,operationKey)=>{
+   const row=(await db.query(`SELECT l.account_id,l.user_id,l.currency_code,l.network,l.available_balance::text AS held,l.locked_balance::text AS locked,
+     (SELECT a.asset_id FROM avis_core_v2.crypto_assets a JOIN avis_core_v2.crypto_asset_networks n USING(asset_id)
+      WHERE a.currency_code=l.currency_code AND n.network=l.network ORDER BY a.asset_id LIMIT 1) AS asset_id
+     FROM avis_core_v2.ledger_accounts l WHERE l.account_id=$1 AND l.owner_type='USER' AND l.network IS NOT NULL
+      AND l.wallet_scope='SUSPENSE' AND l.account_category='LIABILITY' FOR UPDATE`,[input.accountId])).rows[0];
+   if(!row)fault('CRYPTO_SUSPENSE_REQUIRED','accountId',404);
+   const free=units(row.held)-units(row.locked);
+   if(free<=0n)fault('CRYPTO_SUSPENSE_EMPTY','accountId',409);
+   const target=await existingFundingAccount(this,db,String(row.user_id),{currency_code:row.currency_code,network:row.network,asset_id:row.asset_id});
+   const quantity=decimal(free);
+   const journalId=await this.post(db,actor,'suspense-release:'+operationKey,'CRYPTO_SUSPENSE_RELEASE',row.account_id,
+    [{accountId:row.account_id,direction:'DEBIT',amount:quantity},{accountId:target,direction:'CREDIT',amount:quantity}]);
+   return {journalId,accountId:target,currency:row.currency_code,network:row.network,quantity};
   });
  }
  async selectWalletTrading(actor,input,key){return setWalletTradingSelection(this,actor,input,key);}
@@ -89,9 +111,11 @@ export class CryptoWorkspace extends SecuritiesPortfolio {
   return this.operation(actor,'CRYPTO_ROBOT_DELEGATE',{accountId:input.accountId,amount,consent:true},key,async db=>{
    const wallet=(await db.query(`SELECT account_id,user_id,currency_code,network,wallet_scope,account_category,owner_type,available_balance::text,locked_balance::text
     FROM avis_core_v2.ledger_accounts WHERE account_id=$1 FOR UPDATE`,[input.accountId])).rows[0];
-   if(!wallet||wallet.owner_type!=='USER'||!['FUNDING','CUSTODY'].includes(wallet.wallet_scope)||wallet.account_category!=='LIABILITY'||!wallet.network)
+   if(!wallet||wallet.owner_type!=='USER'||!['FUNDING','CUSTODY','SUSPENSE'].includes(wallet.wallet_scope)||wallet.account_category!=='LIABILITY'||!wallet.network)
     fault('CRYPTO_WALLET_REQUIRED','accountId');
    access(actor,wallet.user_id);
+   // A Suspense wallet is allocated by the bank alone (its coins are not yet cleared).
+   if(wallet.wallet_scope==='SUSPENSE')actualAdmin(actor);
    if(wallet.wallet_scope==='CUSTODY'&&!(await db.query(`SELECT 1 FROM avis_core_v2.crypto_assets a
     JOIN avis_core_v2.crypto_asset_networks n USING(asset_id) WHERE a.source='SECURITY' AND a.currency_code=$1
      AND n.network=$2 AND n.verified_at IS NOT NULL AND n.approved`,[wallet.currency_code,wallet.network])).rows.length)
@@ -113,7 +137,8 @@ export class CryptoWorkspace extends SecuritiesPortfolio {
      FROM avis_core_v2.wallet_trading_delegations WHERE delegation_id=$1 FOR UPDATE`,[input.delegationId])).rows[0];
    if(!d||d.state!=='ACTIVE')fault('CRYPTO_WALLET_REQUIRED','delegationId');
    access(actor,d.user_id);
-   await db.query('SELECT account_id FROM avis_core_v2.ledger_accounts WHERE account_id=$1 FOR UPDATE',[d.account_id]);
+   const held=(await db.query('SELECT account_id,wallet_scope FROM avis_core_v2.ledger_accounts WHERE account_id=$1 FOR UPDATE',[d.account_id])).rows[0];
+   if(held?.wallet_scope==='SUSPENSE')actualAdmin(actor);
    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['wallet-trading:'+String(d.user_id)+':'+String(d.currency_code).toLowerCase()]);
    const active=(await db.query(`SELECT 1 FROM avis_core_v2.trading_robots r
      WHERE r.user_id=$1 AND (lower(r.base_asset)=lower($2) OR lower(r.quote_asset)=lower($2))
@@ -264,6 +289,7 @@ export class CryptoWorkspace extends SecuritiesPortfolio {
   if(view==='cryptomarkets')return (await this.pool.query('SELECT * FROM avis_core_v2.crypto_assets WHERE market_rank IS NOT NULL ORDER BY market_rank LIMIT 200')).rows;
   if(view==='cryptocatalogue')return (await this.pool.query(`SELECT a.*,COALESCE(jsonb_agg(jsonb_build_object('network',n.network,'contractAddress',n.contract_address,'decimals',n.decimals,'approved',n.approved,'verifiedAt',n.verified_at) ORDER BY n.network) FILTER(WHERE n.network IS NOT NULL),'[]'::jsonb) AS networks FROM avis_core_v2.crypto_assets a LEFT JOIN avis_core_v2.crypto_asset_networks n ON n.asset_id=a.asset_id AND ($1::boolean OR n.approved) WHERE $1::boolean OR n.approved GROUP BY a.asset_id ORDER BY a.market_rank NULLS LAST,a.name`,[!actor.customerUserId])).rows;
   if(view==='cryptowallets')return cryptoWalletRows(this.pool,actor);
+  if(view==='cryptosuspense')return cryptoWalletRows(this.pool,actor,['SUSPENSE']);
   if(view==='cryptosecurities')return (await this.pool.query(`SELECT c.*,d.public_address AS wallet_public_address,
    p.security_id AS position_security,sw.public_address AS institutional_address,p.register_terms->>'deliveryTerms' AS delivery_terms,p.register_terms->>'sellingTerms' AS selling_terms
    FROM avis_core_v2.crypto_security_cards c LEFT JOIN avis_core_v2.user_deposit_addresses d ON d.address_id=c.wallet_address_id

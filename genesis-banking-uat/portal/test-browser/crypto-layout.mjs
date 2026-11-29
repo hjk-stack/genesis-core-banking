@@ -25,6 +25,8 @@ const daiWallets=[
  holding('wallet-dai-polygon','DAI','asset-dai','Dai','POLYGON','3','0')
 ];
 let wallets=[];
+// Coins bought or converted, held in their holder's Suspense wallets until cleared (src/crypto-workspace.mjs).
+const suspenseRows=[{...holding('suspense-ag','AG','asset-0','AVIS Green','ETHEREUM','1','935.3'),wallet_scope:'SUSPENSE'},{...holding('suspense-usdc','USDC','asset-usdc','USD Coin','SOLANA','2','12.5'),wallet_scope:'SUSPENSE'}];
 const robotId='10000000-0000-4000-8000-000000000001',configurationHash='a'.repeat(64),purchaseOrder='55555555-5555-4555-8555-555555555555';
 const replayDataset={ticks:[{tsMicros:1000000,bid:99,ask:100,bidSize:5,askSize:5,sellVolume:0},{tsMicros:2000000,bid:100,ask:101,bidSize:5,askSize:5,sellVolume:1}],indices:[]};
 let testRuns=[],testReads=0,reviewedRunId=null;
@@ -63,7 +65,7 @@ before(async()=>{
   }
   if(req.url.startsWith('/api/views/'))return json({rows:({
    cryptocatalogue:catalogue,cryptomarkets:catalogue,cryptosecurities:cards,
-   cryptowallets:wallets,
+   cryptowallets:wallets,cryptosuspense:suspenseRows,cryptobasketpolicy:[{markup_bps:150,participation_bps:2500,requests:[],receipts:[],cardCurrencies:['EUR']}],
    tradingrobots:[{robot_id:robotId,name:'Treasury W-effect',venue:'AVIS',symbol:'aAVISP',enabled:false,position_quantity:'0',cost_basis:'0',realized_pnl:'0',quote_asset:'CHF',stop_price:null,max_notional:'100',daily_notional:'1000'}],tradingengine:[{ready:true,startedAt:verifiedAt}],
    cryptonetworks:[{name:'Ethereum',code:'ETHEREUM',kind:'EVM'},{name:'Solana',code:'SOLANA',kind:'SOLANA'},{name:'Polygon',code:'POLYGON',kind:'EVM'},{name:'BNB Smart Chain',code:'BSC',kind:'EVM'}],customers:[{user_id:'1',full_name:'AVISPay PLC',account_role:'INSTITUTION'}]
   })[req.url.split('/').at(-1)]||[]});
@@ -380,7 +382,7 @@ for(const width of [2560,1440,834,390])test('real banking shell fits crypto scro
   assert.equal(await page.locator('.wallet-trading-popup').count(),0);
 
 
-  await page.getByRole('button',{name:'Receive AG',exact:true}).click();
+  await page.getByLabel('Currency wallets').getByRole('button',{name:'Receive AG',exact:true}).click();
   await page.locator('.crypto-qr').waitFor();
   const d=page.locator('dialog[open]');
   assert.equal(await d.evaluate(e=>e.parentElement.tagName),'BODY');
@@ -389,7 +391,7 @@ for(const width of [2560,1440,834,390])test('real banking shell fits crypto scro
   assert.equal(await d.locator('[data-chain-balance],[data-deposit-form]').count(),0);
   await d.getByRole('button',{name:'Close',exact:true}).click();
   assert.equal(await page.locator('[data-wallet-activity]').count(),0,'no wallet card exposes Activity');
-  await page.getByRole('button',{name:'Receive AG',exact:true}).click();
+  await page.getByLabel('Currency wallets').getByRole('button',{name:'Receive AG',exact:true}).click();
   await d.getByRole('button',{name:'Transaction details',exact:true}).click();
   const txHash='0x'+width.toString(16).padStart(64,'a'),receipt=d.locator('[data-deposit-result]');
   await d.getByRole('textbox',{name:'Transaction hash',exact:true}).fill(txHash);
@@ -457,6 +459,46 @@ test('a card purchase from the Purchase window goes to Stripe\'s own card page a
   await page.waitForFunction(()=>document.querySelector('dialog[open] [data-purchase-summary]')?.textContent.includes('TotalEUR 23.55'));
   await box.getByRole('button',{name:'Pay',exact:true}).click();
   await Promise.all([page.waitForURL(/^https:\/\/checkout\.stripe\.com\/c\/pay\/cs_test_Layout$/),box.getByRole('button',{name:'Pay by card',exact:true}).click()]);
+  assert.deepEqual(errors,[]);
+ }finally{await page.close();}
+});
+
+// The bank owner: "All purchase or conversion into crypto goes to suspense wallets into a new scroller below Convert "portfolio
+// securities" There you creat the new scroller exactly like the principal scroller but these are Suspense Wallets", and "the fees
+// are a % scroller selection".
+for(const width of [2560,1440,834,390])test('the Suspense wallets in their own row below the converter, cards like the main scroller, and the purchase fee scroller, inside the window at '+width,async()=>{
+ const page=await browser.newPage({viewport:{width,height:1000}}),errors=[];page.on('pageerror',error=>errors.push(error.message));
+ try{
+  await page.goto(base+'/');await page.locator('[data-suspense-wallets] .crypto-wallet').first().waitFor();
+  // Measured once the page has loaded all its rows, as the shell's own check does.
+  await page.waitForFunction(()=>document.querySelector('[data-run-test]')?.disabled===false&&document.querySelectorAll('[data-markets] .crypto-market').length===100);
+  const look=await page.evaluate(()=>{
+   const box=element=>element.getBoundingClientRect().toJSON(),order=[...document.querySelector('#view').children].map(element=>element.id);
+   const main=document.querySelector('[data-wallets] .crypto-wallet'),cards=[...document.querySelectorAll('[data-suspense-wallets] .crypto-wallet')];
+   return {order,sideways:document.documentElement.scrollWidth>innerWidth,main:box(main),cards:cards.map(card=>({card:box(card),icon:box(card.querySelector('[data-release-suspense]')),
+    tools:[...card.querySelectorAll('.crypto-wallet-actions button')].map(button=>({text:button.textContent,box:box(button)})),
+    label:card.querySelector('.crypto-wallet-title div span').textContent,style:getComputedStyle(card).backgroundColor})),mainStyle:getComputedStyle(main).backgroundColor,
+    fee:box(document.querySelector('[data-basket-policy] select[name="markup"]')),feeOptions:document.querySelector('[data-basket-policy] select[name="markup"]').options.length};
+  });
+  assert.equal(look.order.indexOf('crypto-suspense-desk'),look.order.indexOf('crypto-security-desk')+1,'directly below the converter');
+  assert.equal(look.sideways,false);
+  assert.deepEqual(look.cards.map(card=>card.label),['AG · Suspense','USDC · Suspense']);
+  for(const card of look.cards){
+   // As wide and as coloured as the main scroller's cards, inside the window; the move icon at the card's foot, never in a top corner.
+   assert.ok(Math.abs(card.card.width-look.main.width)<=1,JSON.stringify(card.card)+' '+JSON.stringify(look.main));assert.equal(card.style,look.mainStyle);
+   assert.ok(card.icon.top>card.card.top+card.card.height/2,'the icon at the foot, '+width);
+   // "Suspense account are having all the standard tools": each one on the card, none cut off.
+   assert.deepEqual(card.tools.map(tool=>tool.text),['◈','⇄','▦','×','↗','⇥']);
+   for(const tool of card.tools)assert.ok(tool.box.left>=card.card.left&&tool.box.right<=card.card.right&&tool.box.bottom<=card.card.bottom,tool.text+' inside the card, '+width);
+  }
+  assert.ok(look.cards[0].card.left>=0&&look.cards[0].card.right<=width,'the first card inside the window, '+width);
+  assert.deepEqual([look.feeOptions,look.fee.left>=0&&look.fee.right<=width],[201,true]);
+  await page.locator('#crypto-suspense-desk').scrollIntoViewIfNeeded();await page.screenshot({path:'test-results/crypto-suspense-'+width+'.png'});
+  // The icon moves the holding into the wallet, by the administrator, once per press.
+  const before=calls.length;await page.locator('[data-release-suspense="suspense-ag"]').click();
+  const deadline=Date.now()+5000;while(!calls.slice(before).some(call=>call.url==='/api/crypto/suspense/release')){if(Date.now()>deadline)assert.fail('the move sent');await new Promise(resolve=>setTimeout(resolve,25));}
+  const moved=calls.slice(before).filter(call=>call.url==='/api/crypto/suspense/release');
+  assert.deepEqual(moved.map(call=>call.body),[{accountId:'suspense-ag'}]);assert.match(moved[0].key,/^[0-9a-f-]{36}$/);
   assert.deepEqual(errors,[]);
  }finally{await page.close();}
 });

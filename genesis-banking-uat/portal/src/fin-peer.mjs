@@ -240,9 +240,9 @@ const OUTCOMES={SETTLED:'NOSTRO & Core Synced',RETURNED:'returned to the account
 const cents=value=>{const [whole,fraction='']=String(value).split('.');return whole+'.'+fraction.padEnd(2,'0').slice(0,2);};
 const wireOf=row=>({uetr:row.uetr,status:row.status,peerStatus:row.peer_status,reason:row.reason_code,amount:cents(row.amount),currency:row.currency_code,
  creditorName:row.creditor_name,creditorIban:row.creditor_iban,fourEyes:row.four_eyes,checkers:row.checkers});
-// What became of a Debit in the stream: booked - "(NOSTRO & Core Synced)", as a settled transfer - or converted into the wallet;
+// What became of a Debit in the stream: booked - "(NOSTRO & Core Synced)", as a settled transfer - or converted into the Suspense wallet;
 // refused, or not taken by the debtor's bank; neither, not settled. Only a settled Debit is booked.
-const DEBITED={SETTLED:'NOSTRO & Core Synced',CONVERTED:'converted into the wallet',REFUSED:'refused, nothing booked',HELD:'not settled, nothing booked'};
+const DEBITED={SETTLED:'NOSTRO & Core Synced',CONVERTED:'converted into the Suspense wallet',REFUSED:'refused, nothing booked',HELD:'not settled, nothing booked'};
 const debitOf=row=>({uetr:row.uetr,status:row.status,peerStatus:row.peer_status,reason:row.reason_code,amount:cents(row.amount),currency:row.currency_code,
  debtorName:row.debtor_name,debtorAccount:row.debtor_account,mandateId:row.mandate_id,wallet:row.token_wallet_account_id!==null,fourEyes:row.four_eyes,checkers:row.checkers});
 
@@ -492,11 +492,11 @@ export class FinPeers{
     VALUES($1,$2,'OUT',$3,$4,$5,$6,'SENDING',$7,$8)`,[messageId,peer.profile_id,PACS003,form.businessMessageId,[form.uetr],text,xml,String(actor.id)]);
    await db.query(`INSERT INTO avis_core_v2.fin_terminal_debits(uetr,message_id,draft_id,profile_id,booking_account_id,nostro_cash_account_id,nostro_ledger_account_id,
     token_wallet_account_id,asset,network,wallet_holder,wallet_address,rate,rate_source,rate_observed_at,amount,currency_code,debtor_name,debtor_account,mandate_id,
-    mandate_signed,four_eyes,checkers,sent_by,sent_by_name,bank_fee) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26::numeric)`,
+    mandate_signed,four_eyes,checkers,sent_by,sent_by_name,bank_fee,bank_fee_bps) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26::numeric,$27::smallint)`,
     [form.uetr,messageId,draftId,peer.profile_id,selection.bookingAccountId,selection.nostroAccountId,kept.nostroLedger,selection.tokenWalletId,
      wallet?.currency_code??null,wallet?.network??null,wallet?.full_name??null,wallet?.public_address??null,quote?.rate??null,quote?.source??null,
      quote?quote.observedAt.toISOString():null,form.amount,form.currency,form.debtorName,form.debtorIban,form.mandateId,form.mandateSignatureDate,
-     check.fourEyes,check.checkers,String(actor.id),person.name,message.bankFee??null]);
+     check.fourEyes,check.checkers,String(actor.id),person.name,message.fee?.fee??null,message.fee?.bps??null]);
    await db.query('INSERT INTO avis_core_v2.operation_audit(actor_id,operation,resource_id) VALUES($1,$2,$3)',[String(actor.id),'FIN_DEBIT_SENT',form.uetr]);
   });
   const {received,error}=await this.#deliver(peer,xml,credentials);

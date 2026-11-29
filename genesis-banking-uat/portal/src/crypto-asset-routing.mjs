@@ -35,7 +35,9 @@ export async function existingFundingAccount(core,db,userId,asset){
  return accountId;
 }
 
-export async function cryptoWalletRows(db,actor){
+// The wallet scroller's rows (FUNDING, CUSTODY), or the Suspense wallets' (SUSPENSE): a holder's coins bought or converted, held
+// until cleared (src/crypto-workspace.mjs, releaseSuspense).
+export async function cryptoWalletRows(db,actor,scopes=['FUNDING','CUSTODY']){
  return (await db.query(`SELECT l.account_id,l.user_id,u.full_name,u.account_role,l.currency_code,
   l.network,l.wallet_scope,l.wallet_visible,l.available_balance::text,l.locked_balance::text,
   a.asset_id,a.name,a.icon_url,a.source AS asset_source,
@@ -51,9 +53,9 @@ export async function cryptoWalletRows(db,actor){
   LEFT JOIN avis_core_v2.solana_rolling_issuances issuance ON l.wallet_scope='CUSTODY' AND a.asset_id='rolling:'||issuance.record_id AND issuance.status='BOOKED'
   LEFT JOIN avis_core_v2.portfolio_positions pos ON pos.position_id=COALESCE(card.position_id,issuance.position_id) AND pos.user_id=l.user_id AND NOT pos.register_removed
   LEFT JOIN avis_core_v2.crypto_asset_provenance p ON p.user_id=l.user_id AND p.asset_id=a.asset_id AND p.network=l.network
-  WHERE l.owner_type='USER' AND l.network IS NOT NULL AND l.wallet_scope IN ('FUNDING','CUSTODY')
+  WHERE l.owner_type='USER' AND l.network IS NOT NULL AND l.wallet_scope=ANY($2::text[])
    AND l.account_category='LIABILITY' AND ($1::bigint IS NULL OR l.user_id=$1)
-  ORDER BY l.user_id,a.market_rank NULLS LAST,l.currency_code,l.network,l.account_id`,[actor.customerUserId||null])).rows;
+  ORDER BY l.user_id,a.market_rank NULLS LAST,l.currency_code,l.network,l.account_id`,[actor.customerUserId||null,scopes])).rows;
 }
 
 export async function enrichPortfolioHistory(db,actor,rows){

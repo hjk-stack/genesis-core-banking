@@ -9,9 +9,14 @@ export async function openCryptoBasket(api,asset,network,purpose){
  url.hash=new URLSearchParams({checkout:token}).toString();location.assign(url.href);
 }
 export const basketPolicyFields=`<form class="basket-policy" data-basket-policy hidden>
- <label>Purchase markup %<input name="markup" type="number" min="0" max="100" step="0.01" required></label>
+ <label>Purchase fee %<select name="markup" required></select></label>
  <label>Trading participation %<input name="participation" type="number" min="0" max="100" step="0.01" required></label>
  <button type="submit">Save percentages</button><output aria-live="polite"></output></form>`;
+// The purchase fee in percent, chosen on a scroller from 0% to 10% in steps of 0.05% (the bank owner: "the fees are a % scroller
+// selection", "Fees we nominate manually in %"); it applies to every coin, AG and AGi included (src/crypto-basket.mjs). A fee kept
+// outside those steps stays offered as it is.
+const feeSteps=bps=>[...new Set([...Array.from({length:201},(_,step)=>step*5),bps])].sort((a,b)=>a-b);
+const feeOptions=bps=>feeSteps(bps).map(step=>'<option value="'+step+'">'+(step/100).toFixed(2)+' %</option>').join('');
 export async function mountBasketPolicy(host,api,registerOffer){
  const form=host.querySelector('[data-basket-policy]');if(!form)return;
  const pane=document.createElement('details');pane.className='basket-treasury';
@@ -21,7 +26,7 @@ export async function mountBasketPolicy(host,api,registerOffer){
  const currency='<select name="fiat" required>'+['EUR','USD','GBP','CHF'].map(c=>'<option>'+c+'</option>').join('')+'</select>';
  const refresh=async()=>{
   try{const {rows}=await api('views/cryptobasketpolicy');const data=rows?.[0];if(!data||!form.isConnected)return;
-   form.hidden=false;form.elements.markup.value=percentage(data.markup_bps);form.elements.participation.value=percentage(data.participation_bps);
+   form.hidden=false;form.elements.markup.innerHTML=feeOptions(Number(data.markup_bps));form.elements.markup.value=String(data.markup_bps);form.elements.participation.value=percentage(data.participation_bps);
    content.innerHTML=`<p><a href="https://portfolio.metamask.io/buy" target="_blank" rel="noopener noreferrer">Buy for treasury in MetaMask</a> <button type="button" data-native-offer>Set treasury offer</button></p>
     ${data.requests.length?'<h3>Treasury orders</h3><ul>'+data.requests.map(r=>'<li>'+esc(r.quantity.replace(/\.?0+$/,''))+' '+esc(r.asset)+' · '+esc(r.network)+' · '+(r.status==='REVIEW'?'Payment review':'Quote requested')+' · '+esc(r.order_id)+'</li>').join('')+'</ul>':''}
     <form data-lot><h3>Record MetaMask acquisition cost</h3><label>Confirmed treasury deposit<select name="journalId" required><option value="">Select receipt</option>${data.receipts.map(d=>'<option value="'+esc(d.journal_id)+'">'+esc(d.currency_code)+' · '+esc(d.amount)+' · '+esc(d.tx_hash)+'</option>').join('')}</select></label>
@@ -38,7 +43,7 @@ export async function mountBasketPolicy(host,api,registerOffer){
   }catch(err){if(form.isConnected)msg.textContent=err.message;}
  };
  form.onsubmit=async e=>{e.preventDefault();const button=form.querySelector('button');button.disabled=true;
-  try{await api('crypto/basket/policy',{markupBps:asBps(form.elements.markup.value),participationBps:asBps(form.elements.participation.value)});form.querySelector('output').textContent='Saved';}
+  try{await api('crypto/basket/policy',{markupBps:Number(form.elements.markup.value),participationBps:asBps(form.elements.participation.value)});form.querySelector('output').textContent='Saved';}
   catch(err){form.querySelector('output').textContent=err.message;}finally{button.disabled=false;}};
  await refresh();
 }
