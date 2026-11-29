@@ -71,10 +71,10 @@ test('bridge messages are confined to current portfolio selections and retired i
 test('unlinked Treasury holdings remain selectable but carry no fabricated availability or value',()=>{
  const unlinked={...treasury[0],position_id:null,security_id:null};
  const assets=portfolioConverterAssets([position],metadata,[unlinked,{...treasury[1],asset_class:'CRYPTO'}]);
- assert.equal(assets.length,1);assert.equal(assets[0].linked,false);
- assert.equal(assets[0].amount,'');assert.equal(assets[0].availableQuantity,'');
+ assert.equal(assets.length,1);assert.equal(assets[0].linked,true);
+ assert.equal(assets[0].issuanceEligible,false);assert.equal(assets[0].amount,'392000000.00');
  assert.equal(assets[0].quantity,'500000');assert.equal(assets[0].key,portfolioKey(bookingId));
- assert.deepEqual(portfolioConverterAssets([position],metadata,[]),[]);
+ assert.equal(portfolioConverterAssets([position],metadata,[])[0].issuanceEligible,false);
 });
 
 test('Treasury and Portfolio Management are one private banking workspace; source receipts are collapsed and old workspace actions retained',()=>{
@@ -220,3 +220,14 @@ test('one bank confirmation prepares the named security and issues only to its i
  assert.ok(source.includes('data-optic-status role="status" hidden'));
  assert.ok(!source.includes("dialog.querySelector('[role=status]')"));
  });
+
+test('selector includes current bond even when its historical receipt is unavailable, but does not prepare issuance',async()=>{
+ const request=createRollingConverterAdminClient({env,readPositions:async()=>[{...stock,current_treasury_receipt:true},{...position,current_treasury_receipt:false}],readTreasury:async()=>[],fetcher:async()=>Response.json({metadata})});
+ const context={actor,privateDesk:true};
+ const result=await request({...context,method:'GET',path:BANK_CONVERTER_PREFIX+'/assets'});
+ assert.equal(result.status,200);assert.equal(result.data.assets.length,2);
+ const bond=result.data.assets.find(a=>a.key===portfolioKey(bookingId));
+ assert.equal(bond.amount,'392000000.00');assert.equal(bond.issuanceEligible,false);
+ const prepare=await request({...context,method:'POST',path:BANK_CONVERTER_PREFIX+'/records',body:{asset:bond.key,revision:bond.revision},idempotencyKey:randomUUID()});
+ assert.equal(prepare.status,422);
+});
