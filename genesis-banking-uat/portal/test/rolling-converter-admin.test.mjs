@@ -212,3 +212,11 @@ test('one bank confirmation prepares the named security and issues only to its i
  assert.deepEqual(actions,[]);
  assert.deepEqual((await handler(input)).data,{id,status:'SIGNED'});assert.deepEqual(actions,['prepare','issue']);
 });
+
+ test('confirmation status remains independent of the hidden animation status',()=>{
+ const source=readFileSync(new URL('../public/rolling-converter-admin.mjs',import.meta.url),'utf8');
+ assert.equal([...source.matchAll(/dialog\.querySelector\('\[data-booking-status\]'\)/g)].length,2);
+ assert.equal([...source.matchAll(/<p data-booking-status role="status">/g)].length,2);
+ assert.ok(source.includes('data-optic-status role="status" hidden'));
+ assert.ok(!source.includes("dialog.querySelector('[role=status]')"));
+ });
