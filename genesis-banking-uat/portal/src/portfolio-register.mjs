@@ -5,6 +5,9 @@ import {securityMetadata,securityValue} from './securities-portfolio.mjs';
 
 const uuid=/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const classes=['corporate-stock','bond','cds','cash','real-world-assets','real-estate','airplanes','ships','industry','commodity','future','jewelry','patents','technology','distressed-assets'];
+// The bank owner: "the issuing price is 100% the market price is 100% not 100. This means we must change the 2 fields into %":
+// a bond, note or certificate of deposit is priced in % of its denomination.
+const PERCENT_PRICED=['bond','note','cd'];
 const number=(value,field)=>{
  if(!/^\d{1,18}(?:\.\d{1,18})?$/.test(String(value)))fault('INVALID_AMOUNT',field);
  return /^0+(?:\.0+)?$/.test(value)?0n:money(String(value));
@@ -69,7 +72,7 @@ export async function ratifyPortfolioRegister(core,actor,input,key){
   }
   const registered=securityId&&await one('SELECT * FROM avis_core_v2.portfolio_securities WHERE security_id=$1 FOR UPDATE',[id]);
   if(securityId&&!registered)fault('SECURITY_NOT_FOUND','securityId');
-  const meta=securityMetadata({...input,quantityDecimals:registered?.quantity_decimals??input.quantityDecimals??0});
+  const meta=securityMetadata({...input,...(PERCENT_PRICED.includes(input.kind)?{quoteBasis:'PERCENT'}:{}),quantityDecimals:registered?.quantity_decimals??input.quantityDecimals??0});
   if(!['share','bond','note','cd','fund','other','token','crypto'].includes(input.kind)||registered&&(['token','crypto'].includes(registered.kind)!==['token','crypto'].includes(meta.kind)))fault('INVALID_FIELD','kind');
   if(source?.asset_code==='AVISPAY-PLC-SHARES'&&meta.kind!=='share')fault('TREASURY_SECURITY_IDENTITY','kind');
   const qty=number(input.quantity,'quantity'),issue=number(input.issuingPrice,'issuingPrice'),market=number(input.marketPrice,'marketPrice');

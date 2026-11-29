@@ -1,9 +1,15 @@
 import {portfolioValue} from './portfolio.mjs';
+import {european,plainNumber,EUROPEAN_PATTERN} from './european-number.mjs';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const option=(v,t)=>`<option value="${esc(v)}">${esc(t)}</option>`;
 const field=(n,t,attrs='')=>`<label>${t}<input name="${n}" aria-label="${t}" ${attrs}></label>`;
 const select=(n,t,options)=>`<label>${t}<select name="${n}" aria-label="${t}">${options}</select></label>`;
-const numberField=(n,t)=>field(n,t,'required inputmode="decimal"');
+// "Only European form must be accepted in all the banking": every figure of the editor is typed and shown 1.234.567,89.
+const numberField=(n,t)=>field(n,t,`required inputmode="decimal" pattern="${EUROPEAN_PATTERN}"`);
+const numeric=['denomination','quantity','reserved','dedicated','issuingPrice','marketPrice','portfolioValue','dedicatedValue'];
+// The bank owner: "the issuing price is 100% the market price is 100% not 100. This means we must change the 2 fields into %":
+// a bond, note or certificate of deposit is priced in % of its denomination, with no other price basis to pick.
+const percentPriced=['bond','note','cd'];
 const choices=entries=>entries.map(([v,t])=>option(v,t)).join('');
 const trim=v=>String(v??'').replace(/(\.\d*?[1-9])0+$|\.0+$/,'$1');
 const scale=10n**18n;
@@ -50,7 +56,8 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
  <p class="payment-error" role="alert"></p><div class="payment-footer"><button type="button" data-remove>Delete register entry</button><button type="submit" class="primary">Save holding</button></div></form>`);
  const form=dialog.querySelector('form'),e=form.elements,remove=form.querySelector('[data-remove]'),error=form.querySelector('[role=alert]');
  let busy=false,removeConfirm=false,previous='',key='',source=null,position=null,locked=0n;
- const set=(k,v)=>{e[k].value=v??'';};
+ const set=(k,v)=>{e[k].value=numeric.includes(k)?european(v):v??'';};
+ const plain=k=>plainNumber(e[k].value)??'';
  // Coins have no custody account and no converter amount.
  function accounts(){
   const token=['token','crypto'].includes(e.kind.value);
@@ -65,11 +72,19 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
  // The bank owner: "should be called dedicated converter amount and in the treasury should be going to register the dedicated
  // amount", "Calls 'reserved units'": the dedicated amount joins the units already reserved; the registered units stay.
  function valuation(){
-  let dedicated=0n;try{dedicated=fixed(e.dedicated.value);}catch{}
+  let dedicated=0n;try{dedicated=fixed(plain('dedicated'));}catch{}
   set('reserved',display(locked+dedicated));
-  const amount=q=>portfolioValue(q,e.denomination.value,e.marketPrice.value,e.quoteBasis.value,e.currency.value);
-  try{set('portfolioValue',amount(e.quantity.value));}catch{set('portfolioValue','');}
-  try{set('dedicatedValue',amount(e.dedicated.value));}catch{set('dedicatedValue','');}
+  const amount=q=>portfolioValue(q,plain('denomination'),plain('marketPrice'),e.quoteBasis.value,e.currency.value);
+  try{set('portfolioValue',amount(plain('quantity')));}catch{set('portfolioValue','');}
+  try{set('dedicatedValue',amount(plain('dedicated')));}catch{set('dedicatedValue','');}
+ }
+ function pricing(loaded){
+  const percent=percentPriced.includes(e.kind.value),basis=e.quoteBasis.closest('label');
+  if(percent)set('quoteBasis','PERCENT');else if(basis.hidden&&!loaded)set('quoteBasis','UNIT');
+  basis.hidden=percent;
+  for(const [k,t] of [['issuingPrice','Issuing price'],['marketPrice','Market price']]){
+   const name=percent?t+' (%)':t;e[k].closest('label').firstChild.textContent=name;e[k].setAttribute('aria-label',name);
+  }
  }
  function holding(){
   const s=securities.find(x=>x.security_id===e.securityId.value);
@@ -77,6 +92,7 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
   const terms={...identityByBooking.get(source?.booking_id),...position?.register_terms};
   for(const [k,v] of Object.entries({name:s?.name??source?.asset_name,shortName:s?.short_name,kind:s?.kind||(source?.asset_code==='AVISPAY-PLC-SHARES'?'share':source?.isin?'bond':'share'),isin:s?.isin??source?.isin,cusip:s?.cusip,currency:s?.currency_code,denomination:trim(s?.denomination||'1'),quoteBasis:s?.quote_basis||'UNIT',quantity:trim(position?.quantity??source?.quantity),dedicated:trim(position?.converter_quantity||'0'),issuingPrice:trim(position?.issuing_price??s?.reference_price),marketPrice:trim(position?.market_price??s?.reference_price),deliveryTerms:terms.deliveryTerms,sellingTerms:terms.sellingTerms,issuerName:terms.issuerName,issuerId:terms.issuerId,dateOfIssue:terms.dateOfIssue,wkn:terms.wkn,assetClass:terms.assetClass,sourceReference:terms.sourceReference??source?.source_reference}))set(k,v);
   if(!terms.assetClass)set('assetClass',defaultClass[e.kind.value]||'');
+  pricing(true);
   // Units held by conversions and open orders stay reserved; the dedicated amount is what the editor changes.
   locked=position?fixed(trim(position.reserved_quantity||'0'))-fixed(trim(position.converter_quantity||'0')):0n;
   const saved=position?.custody_cash_account_id||'',kept=nostros.find(c=>c.cash_account_id===saved);
@@ -102,15 +118,17 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
   const selected=positions.find(p=>p.security_id===e.securityId.value&&String(p.user_id)===e.userId.value);
   if(!source&&selected?.treasury_booking_id){set('bookingId',selected.treasury_booking_id);booking();}else holding();
  };
- e.kind.onchange=()=>{set('assetClass',defaultClass[e.kind.value]||'');accounts();};
+ e.kind.onchange=()=>{set('assetClass',defaultClass[e.kind.value]||'');pricing();accounts();};
  for(const k of ['quantity','denomination','marketPrice','currency','quoteBasis','dedicated'])e[k].addEventListener('input',valuation);
+ // A figure typed without dots ("50000000") is shown the European way ("50.000.000") once the field is left.
+ for(const k of ['denomination','quantity','dedicated','issuingPrice','marketPrice','portfolioValue'])e[k].addEventListener('change',()=>{const v=plainNumber(e[k].value);if(v!==null)set(k,v);});
  function priceFromValue(field,units,other,otherUnits){
   try{
    const percent=e.quoteBasis.value==='PERCENT';
-   const numerator=fixed(e[field].value)*scale*(percent?100n*scale:1n);
-   const denominator=fixed(e[units].value)*(percent?fixed(e.denomination.value):1n);
+   const numerator=fixed(plain(field))*scale*(percent?100n*scale:1n);
+   const denominator=fixed(plain(units))*(percent?fixed(plain('denomination')):1n);
    set('marketPrice',display((numerator+denominator/2n)/denominator));
-   set(other,portfolioValue(e[otherUnits].value,e.denomination.value,e.marketPrice.value,e.quoteBasis.value,e.currency.value));
+   set(other,portfolioValue(plain(otherUnits),plain('denomination'),plain('marketPrice'),e.quoteBasis.value,e.currency.value));
   }catch{set('marketPrice','');set(other,'');}
  }
  e.portfolioValue.oninput=()=>priceFromValue('portfolioValue','quantity','dedicatedValue','dedicated');
@@ -124,7 +142,7 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
    if(original&&!original.treasury_booking_id)payload.bookingId='';
    payload.assignedUserId=payload.userId;
   }
-  if(action==='save')for(const k of ['name','shortName','kind','assetClass','issuerName','issuerId','isin','wkn','cusip','dateOfIssue','currency','denomination','quoteBasis','quantity','issuingPrice','marketPrice','portfolioValue','sourceReference','deliveryTerms','sellingTerms','dedicated','custodyAccountId'])payload[k]=e[k].value;
+  if(action==='save')for(const k of ['name','shortName','kind','assetClass','issuerName','issuerId','isin','wkn','cusip','dateOfIssue','currency','denomination','quoteBasis','quantity','issuingPrice','marketPrice','portfolioValue','sourceReference','deliveryTerms','sellingTerms','dedicated','custodyAccountId'])payload[k]=numeric.includes(k)?plain(k):e[k].value;
   const hash=JSON.stringify(payload);if(hash!==previous){previous=hash;key=crypto.randomUUID();}
   busy=true;const fs=form.querySelector('fieldset');fs.disabled=true;for(const b of form.querySelectorAll('button'))b.disabled=true;
   try{await api('portfolio/register',payload,key);if(active())await onSaved(action);}

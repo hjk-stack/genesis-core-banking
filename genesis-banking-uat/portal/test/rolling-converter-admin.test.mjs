@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {treasuryRegisterTable} from '../public/portfolio.mjs';
-import {createRollingConverterAdminClient,legacyConversionAction,BANK_CONVERTER_PREFIX} from '../src/rolling-converter-admin-client.mjs';
+import {createRollingConverterAdminClient,legacyConversionAction,haircutText,BANK_CONVERTER_PREFIX} from '../src/rolling-converter-admin-client.mjs';
 import {verifyConverterRequest,CONVERTER_ADMIN_PREFIX} from '../src/rolling-converter-service-auth.mjs';
 import {portfolioConverterAssets,portfolioKey,positionKey} from '../src/rolling-converter-portfolio-source.mjs';
 import {allowedConverterMessage,conversionRequest} from '../public/rolling-converter-admin.mjs';
@@ -51,8 +51,8 @@ test('only the authorized bank administration can prepare a freshly resolved por
  }});
  const context={actor,privateDesk:true},get=await request({...context,method:'GET',path:BANK_CONVERTER_PREFIX+'/assets'});
  assert.equal(get.status,200);const asset=get.data.assets[0];
- const input={...context,method:'POST',path:BANK_CONVERTER_PREFIX+'/records',body:{asset:asset.key,revision:asset.revision},idempotencyKey:nonce};
- for(const changes of [{privateDesk:false},{actor:{id:'customer',admin:false}},{actor:{...actor,customerUserId:'1'}},{path:BANK_CONVERTER_PREFIX+'/wallets'},{idempotencyKey:''},{body:{...input.body,amount:'5000000000.00'}},{body:{asset:'genesis',revision:asset.revision}}]){
+ const input={...context,method:'POST',path:BANK_CONVERTER_PREFIX+'/records',body:{asset:asset.key,revision:asset.revision,haircut:'10'},idempotencyKey:nonce};
+ for(const changes of [{privateDesk:false},{actor:{id:'customer',admin:false}},{actor:{...actor,customerUserId:'1'}},{path:BANK_CONVERTER_PREFIX+'/wallets'},{idempotencyKey:''},{body:{...input.body,amount:'5000000000.00'}},{body:{asset:'genesis',revision:asset.revision,haircut:'10'}},{body:{asset:asset.key,revision:asset.revision}}]){
   assert.ok((await request({...input,...changes})).status>=400);
  }
  assert.equal(calls,1);
@@ -140,7 +140,7 @@ test('the selector reads booked holdings and valuations even when Exchange ident
    [position.name,position.isin,'500000','400000','980.00','490000000.00','392000000.00']);
   assert.equal(asset.issuerName,'');
   assert.equal(asset.dateOfIssue,'');
-  const prepare=await request({...context,method:'POST',path:BANK_CONVERTER_PREFIX+'/records',body:{asset:asset.key,revision:asset.revision},idempotencyKey:randomUUID()});
+  const prepare=await request({...context,method:'POST',path:BANK_CONVERTER_PREFIX+'/records',body:{asset:asset.key,revision:asset.revision,haircut:'10'},idempotencyKey:randomUUID()});
   assert.equal(prepare.status,502);
  }
  const request=createRollingConverterAdminClient({env,readPositions:async()=>{throw Error('register unavailable');},readTreasury:async()=>treasury,fetcher:async()=>Response.json({metadata})});
@@ -155,7 +155,7 @@ test('catalogue recovery enriches an unchanged selection while stale valuations 
  }});
  const context={privateDesk:true,actor};
  const select=async()=>(await request({...context,method:'GET',path:BANK_CONVERTER_PREFIX+'/assets'})).data.assets[0];
- const prepare=asset=>request({...context,method:'POST',path:BANK_CONVERTER_PREFIX+'/records',body:{asset:asset.key,revision:asset.revision},idempotencyKey:randomUUID()});
+ const prepare=asset=>request({...context,method:'POST',path:BANK_CONVERTER_PREFIX+'/records',body:{asset:asset.key,revision:asset.revision,haircut:'10'},idempotencyKey:randomUUID()});
  const bankOnly=await select();
  catalogue=metadata;
  assert.equal((await prepare(bankOnly)).status,201);
@@ -170,7 +170,14 @@ test('catalogue recovery enriches an unchanged selection while stale valuations 
  assert.equal(writes.length,1);
 });
 
-test('ratified position terms feed the signed converter without an Exchange catalogue read; the haircut comes with the conversion',async()=>{
+// The bank owner: "The standard hearcuts must be best from from a list be taken before converting starts".
+test('the bank takes only the standard haircuts of the asset classes',()=>{
+ assert.deepEqual(['1','5','10','15','20','25','30','40','55'].map(haircutText),['1.00','5.00','10.00','15.00','20.00','25.00','30.00','40.00','55.00']);
+ assert.deepEqual(['10,00','10.0','15,0'].map(haircutText),['10.00','10.00','15.00']);
+ for(const raw of ['0','2','12,5','12.5','7.25','50','60','95','100','-10','abc','',undefined,null])assert.equal(haircutText(raw),null,String(raw));
+});
+
+test('ratified position terms feed the signed converter without an Exchange catalogue read; the picked haircut comes with the conversion',async()=>{
  let snapshot;
  // A haircut left in older register terms is not a Treasury term any more ("for holdings Haircut must be off from treasury").
  const row={...position,register_terms:{issuerName:'Ratified issuer',issuerId:'ABCD',dateOfIssue:'2026-05-01',haircut:'4.25'}};
@@ -180,12 +187,12 @@ test('ratified position terms feed the signed converter without an Exchange cata
  const base={actor,privateDesk:true},list=await req({...base,method:'GET',path:BANK_CONVERTER_PREFIX+'/assets'});
  const [asset]=list.data.assets;assert.equal(asset.haircut,undefined);
  const prepare=extra=>req({...base,method:'POST',path:BANK_CONVERTER_PREFIX+'/records',body:{asset:asset.key,revision:asset.revision,...extra},idempotencyKey:randomUUID()});
- assert.equal((await prepare({})).status,201);assert.equal('haircut' in snapshot,false);
- assert.equal((await prepare({haircut:'12,5'})).status,201);
- assert.deepEqual([snapshot.issuerName,snapshot.dateOfIssue,snapshot.haircut,snapshot.amount,snapshot.revision],['Ratified issuer','2026-05-01','12.50','392000000.00',asset.revision]);
- snapshot=null;
- for(const haircut of ['95.01','abc','1.234','-1',''])assert.equal((await prepare({haircut})).status,400);
- assert.equal(snapshot,null);
+ // No record is prepared before a standard haircut is picked.
+ assert.equal((await prepare({})).status,400);assert.equal(snapshot,undefined);
+ for(const haircut of ['12,5','7','95.01','abc','1.234','-1',''])assert.equal((await prepare({haircut})).status,400);
+ assert.equal(snapshot,undefined);
+ assert.equal((await prepare({haircut:'15'})).status,201);
+ assert.deepEqual([snapshot.issuerName,snapshot.dateOfIssue,snapshot.haircut,snapshot.amount,snapshot.revision],['Ratified issuer','2026-05-01','15.00','392000000.00',asset.revision]);
 });
 
 test('a directly registered Portfolio Management position feeds the selector, wallet and conversion without a legacy opening receipt',async()=>{
@@ -198,8 +205,8 @@ test('a directly registered Portfolio Management position feeds the selector, wa
  const [a]=assets;assert.deepEqual([a.key,a.amount,a.totalValue,a.unitValue,a.currency,a.haircut],[key,'10000000000.00','10000000000.00','100','CHF',undefined]);
  assert.deepEqual((await call('/wallet/'+key)).data,{positionId:manual.position_id,asset:key,name:manual.name});
  assert.equal((await call('/wallet/'+key,{privateDesk:false})).status,403);
- assert.equal((await call('/records',{method:'POST',idempotencyKey:randomUUID(),body:{asset:key,revision:a.revision}})).status,201);
- assert.equal(snapshots[0].portfolio.amount,a.amount);assert.equal(snapshots[0].portfolio.key,key);
+ assert.equal((await call('/records',{method:'POST',idempotencyKey:randomUUID(),body:{asset:key,revision:a.revision,haircut:'15'}})).status,201);
+ assert.equal(snapshots[0].portfolio.amount,a.amount);assert.equal(snapshots[0].portfolio.key,key);assert.equal(snapshots[0].portfolio.haircut,'15.00');
  assert.ok(allowedConverterMessage('/wallet/'+key));assert.equal(allowedConverterMessage('/wallet/'+key,{action:'create'}),false);
 });
 
@@ -219,34 +226,36 @@ test('one bank confirmation prepares the named security and issues only to its i
   fetcher:async(url,opts)=>{
    assert.equal(new URL(url).pathname,CONVERTER_ADMIN_PREFIX+'/records');
    const snap=JSON.parse(opts.body).portfolio;assert.equal(snap.name,asset.name);assert.equal(snap.artId,asset.artId);
-   actions.push('prepare');return Response.json({id,assetKey:asset.key},{status:201});
+   actions.push('prepare');return Response.json({id,assetKey:asset.key,haircutPct:'10.00'},{status:201});
   },
   booking:async({method,body})=>{
    if(method==='GET')return {status:'PREPARED',revision:asset.revision,wallets:[{id:'52',address}]};
    assert.deepEqual(body,{action:'issue',addressId:'52',revision:asset.revision});
    actions.push('issue');return {id,status:'SIGNED'};
   }});
- const input={actor,privateDesk:true,method:'POST',path:BANK_CONVERTER_PREFIX+'/convert',idempotencyKey:randomUUID(),body:{asset:asset.key,revision:asset.revision,address}};
+ const input={actor,privateDesk:true,method:'POST',path:BANK_CONVERTER_PREFIX+'/convert',idempotencyKey:randomUUID(),body:{asset:asset.key,revision:asset.revision,address,haircut:'10'}};
  assert.equal(allowedConverterMessage('/convert',input.body),false);
  assert.equal((await handler({...input,body:{...input.body,address:'7'.repeat(42)}})).status,409);
  assert.deepEqual(actions,[]);
  assert.deepEqual((await handler(input)).data,{id,status:'SIGNED'});assert.deepEqual(actions,['prepare','issue']);
 });
 
-test('the haircut typed on the converter travels with one conversion and never books a record prepared under another',async()=>{
+test('the haircut picked on the converter travels with one conversion and never books a record prepared under another',async()=>{
  const row={...position,register_terms:{issuerName:'Fixture issuer',haircut:'4.25'}},address='8'.repeat(42),id='AVRT-20261128-ABCDEF';
- const asset=portfolioConverterAssets([row],[],treasury)[0],actions=[];let prepared='7.50';
+ const asset=portfolioConverterAssets([row],[],treasury)[0],actions=[];let prepared='15.00';
  const handler=createRollingConverterAdminClient({env,readPositions:async()=>[row],readTreasury:async()=>treasury,readWallet:async()=>({wallets:[{id:'52',address}]}),
   fetcher:async(_url,opts)=>{actions.push('prepare '+JSON.parse(opts.body).portfolio.haircut);return Response.json({id,assetKey:asset.key,haircutPct:prepared},{status:201});},
   booking:async({method})=>{if(method==='GET')return {status:'PREPARED',revision:asset.revision,wallets:[{id:'52',address}]};actions.push('issue');return {id,status:'SIGNED'};}});
  const convert=extra=>handler({actor,privateDesk:true,method:'POST',path:BANK_CONVERTER_PREFIX+'/convert',idempotencyKey:randomUUID(),body:{asset:asset.key,revision:asset.revision,address,...extra}});
- for(const haircut of ['95.01','x','','1.234',{}])assert.equal((await convert({haircut})).status,422);
+ // Nothing converts before a standard haircut is picked.
+ assert.equal((await convert({})).status,422);
+ for(const haircut of ['7,5','12.5','0','95.01','x','','1.234',{}])assert.equal((await convert({haircut})).status,422);
  assert.deepEqual(actions,[]);
- assert.deepEqual((await convert({haircut:'7,5'})).data,{id,status:'SIGNED'});assert.deepEqual(actions,['prepare 7.50','issue']);
- // A record still prepared under another haircut is never issued under the one typed now.
+ assert.deepEqual((await convert({haircut:'15'})).data,{id,status:'SIGNED'});assert.deepEqual(actions,['prepare 15.00','issue']);
+ // A record still prepared under another haircut is never issued under the one picked now.
  prepared='10.00';actions.length=0;
- const stale=await convert({haircut:'7.5'});
- assert.equal(stale.status,409);assert.match(stale.data.message,/10\.00 % haircut/);assert.deepEqual(actions,['prepare 7.50']);
+ const stale=await convert({haircut:'15'});
+ assert.equal(stale.status,409);assert.match(stale.data.message,/10\.00 % haircut/);assert.deepEqual(actions,['prepare 15.00']);
 });
 
  test('confirmation status remains independent of the hidden animation status',()=>{
@@ -264,6 +273,6 @@ test('selector includes current bond even when its historical receipt is unavail
  assert.equal(result.status,200);assert.equal(result.data.assets.length,2);
  const bond=result.data.assets.find(a=>a.key===portfolioKey(bookingId));
  assert.equal(bond.amount,'392000000.00');assert.equal(bond.issuanceEligible,false);
- const prepare=await request({...context,method:'POST',path:BANK_CONVERTER_PREFIX+'/records',body:{asset:bond.key,revision:bond.revision},idempotencyKey:randomUUID()});
+ const prepare=await request({...context,method:'POST',path:BANK_CONVERTER_PREFIX+'/records',body:{asset:bond.key,revision:bond.revision,haircut:'10'},idempotencyKey:randomUUID()});
  assert.equal(prepare.status,422);
 });

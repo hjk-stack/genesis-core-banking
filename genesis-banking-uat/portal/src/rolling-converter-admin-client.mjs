@@ -4,14 +4,15 @@ import {portfolioConverterAssets,portfolioSnapshot,portfolioSources} from './rol
 export const BANK_CONVERTER_PREFIX='/api/crypto/rolling-converter';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const invalid=(status,message)=>({status,data:{code:'ROLLING_CONVERTER_REQUEST',message}});
-// "The haircut is to be registered in the left side of the converter": typed for each conversion, 0 to 95 % with at most two
-// decimals, written as the converter's record writes it ("10.00").
+// "The haircut is to be registered in the left side of the converter", "The standard haircuts must be ... from a list": one of
+// the asset classes' standard haircuts, picked for each conversion, written as the converter's record writes it ("10.00").
+export const STANDARD_HAIRCUTS=Object.freeze(['1','5','10','15','20','25','30','40','55']);
 export function haircutText(raw){
  const match=/^(\d{1,2})(?:[.,](\d{1,2}))?$/.exec(String(raw??'').trim());
  const bps=match?Number(match[1])*100+Number((match[2]||'').padEnd(2,'0')):NaN;
- return bps<=9500?Math.floor(bps/100)+'.'+String(bps%100).padStart(2,'0'):null;
+ return bps%100===0&&STANDARD_HAIRCUTS.includes(String(bps/100))?bps/100+'.00':null;
 }
-const HAIRCUT='Enter a haircut from 0 to 95 %.';
+const HAIRCUT='Pick one of the standard haircuts.';
 export function legacyConversionAction(action){return ['HUB','DEPLOY','CAP','MINT'].includes(action);}
 export function createRollingConverterAdminClient({env=process.env,fetcher=fetch,booking,readInstitution,readWallet,createWallet,readBalances,readPositions=async()=>{throw Error('Portfolio source is not configured');},readTreasury=async()=>{throw Error('Treasury source is not configured');}}={}){
  async function upstreamRequest({method,upstream,actor,body,idempotencyKey,timeoutMs=20000}){
@@ -46,17 +47,18 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
    if(!body||Object.keys(body).some(k=>!['asset','revision','address','haircut'].includes(k))||
       !/^portfolio:[a-f0-9]{64}$/.test(body.asset||'')||!/^([a-f0-9]{64})$/.test(body.revision||'')||
       !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(body.address||''))return invalid(422,'Review the security and its Solana receiving address.');
-   const haircut=Object.hasOwn(body,'haircut')?haircutText(body.haircut):undefined;
-   if(haircut===null)return invalid(422,HAIRCUT);
+   // "The standard hearcuts must be ... taken before converting starts": nothing converts without one.
+   const haircut=haircutText(body.haircut);
+   if(!haircut)return invalid(422,HAIRCUT);
    const run=(method,suffix,input)=>request({method,path:BANK_CONVERTER_PREFIX+suffix,actor,privateDesk,body:input,resume:suffix==='/records',idempotencyKey:randomUUID()});
    const source=await run('GET','/wallet/'+body.asset);
    if(source.status!==200||source.data.wallets?.[0]?.address!==body.address)return invalid(409,'The receiving wallet changed. Review the holding.');
-   const prepared=await run('POST','/records',{asset:body.asset,revision:body.revision,...(haircut?{haircut}:{})});
+   const prepared=await run('POST','/records',{asset:body.asset,revision:body.revision,haircut});
    if(prepared.status!==201&&prepared.status!==200)return prepared;
    const id=prepared.data.id;
    if(!/^AVRT-\d{8}-[A-F0-9]{6}$/.test(id)||prepared.data.assetKey!==body.asset)return invalid(502,'The prepared record does not match the selected holding.');
    // A record already prepared for this holding keeps its own haircut. Never book it under another one.
-   if(haircut&&prepared.data.haircutPct!==haircut)return invalid(409,'This holding is prepared with a '+prepared.data.haircutPct+' % haircut. Refresh the converter.');
+   if(prepared.data.haircutPct!==haircut)return invalid(409,'This holding is prepared with a '+prepared.data.haircutPct+' % haircut. Refresh the converter.');
    const quote=await run('GET','/solana/'+id);
    if(quote.status!==200)return quote;
    if(quote.data.status!=='PREPARED')return quote;
@@ -105,7 +107,7 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
   if(upstream===CONVERTER_ADMIN_PREFIX+'/assets'||upstream===CONVERTER_ADMIN_PREFIX+'/records'){
    const writing=method==='POST';
    if(writing&&(!body||Object.keys(body).some(k=>!['asset','revision','haircut'].includes(k))||!/^portfolio:[0-9a-f]{64}$/.test(body.asset||'')||!/^[0-9a-f]{64}$/.test(body.revision||'')))return invalid(400,'Select a current Treasury security.');
-   const haircut=writing&&Object.hasOwn(body,'haircut')?haircutText(body.haircut):undefined;
+   const haircut=writing?haircutText(body.haircut):undefined;
    if(haircut===null)return invalid(400,HAIRCUT);
    try{
     const [positions,treasury]=await Promise.all([readPositions(actor),openingReceipts(actor)]);
@@ -144,8 +146,8 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
      const bankOnly=portfolioConverterAssets(positions,[],treasury).find(row=>row.key===asset.key);
      if(bankOnly?.revision!==body.revision)return invalid(409,'The Treasury portfolio holding changed. Refresh the asset selection.');
     }
-    // The typed haircut travels in the signed snapshot; the holding's revision stays the Treasury's.
-    if(haircut)asset.haircut=haircut;
+    // The picked haircut travels in the signed snapshot; the holding's revision stays the Treasury's.
+    asset.haircut=haircut;
     return upstreamRequest({method,upstream,actor,body:{portfolio:portfolioSnapshot(asset),...(resume?{resume:true}:{})},idempotencyKey});
    }catch{return invalid(502,'The Treasury securities register could not be read.');}
   }
