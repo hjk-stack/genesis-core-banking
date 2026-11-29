@@ -56,7 +56,7 @@ test('prepared Treasury record signs to its existing wallet, retries the same by
  assert.equal((await createPortfolioWallet(core,actor,ownerPosition,randomUUID())).address,wallet.address);
  const a=portfolioConverterAssets(await core.list(actor,'securitypositions'),metadata,await core.list(actor,'treasurypositions'))[0];
  const record={id,status:'PREPARED',assetKey:a.key,...Object.fromEntries(['amount','issuerName','issuerId','isinOrWkn','currency','dateOfIssue'].map(k=>[k,a[k]])),
-  tokenSupply:'170',treasurySnapshot:portfolioSnapshot(a),tokenName:'Fixture Treasury',solana:{network:'mainnet-beta',name:'Fixture Treasury',symbol:'AVIS-STOCK',mint:'',volume:'170',baseUnits:'170000000',decimals:6,uri:'https://avis.land/exchange/converter/records/'+id+'/metadata.json'}};
+  haircutPct:'15.00',marginHaircutBps:1500,netCollateral:'170.00',creditLine:'144.50',faceValuePerToken:'1.00',tokenVolume:'170',tokenSupply:'170',treasurySnapshot:portfolioSnapshot(a),tokenName:'Fixture Treasury',solana:{network:'mainnet-beta',name:'Fixture Treasury',symbol:'AVIS-STOCK',mint:'',volume:'170',baseUnits:'170000000',decimals:6,uri:'https://avis.land/exchange/converter/records/'+id+'/metadata.json'}};
  const handle=solanaBooking(core),receipts=[];
  const invoke=(body)=>handle({id,actor,method:body?'POST':'GET',body,key:randomUUID(),readTerms:async()=>({record,bookingId,metadata}),publish:async r=>receipts.push(r)});
  const extra=newWallet('SOLANA');
@@ -72,6 +72,9 @@ test('prepared Treasury record signs to its existing wallet, retries the same by
  const secondPosition={position_id:secondHolding.positionId,user_id:'1'};
  assert.equal((await createPortfolioWallet(core,actor,secondPosition,randomUUID())).address,wallet.address);
  assert.equal((await positionSolanaReceiver(core,actor,secondHolding.positionId)).address,wallet.address);
+ record.solana.volume='171';
+ await assert.rejects(invoke(),/differs from the registered net collateral/);
+ record.solana.volume='170';
  const quote=await invoke();assert.deepEqual(quote.wallets,[wallet]);
  const issue={action:'issue',addressId:wallet.id,revision:quote.revision},refresh={action:'refresh'};
  await assert.rejects(invoke({...issue,addressId:extraId}),/existing Solana wallet/);
