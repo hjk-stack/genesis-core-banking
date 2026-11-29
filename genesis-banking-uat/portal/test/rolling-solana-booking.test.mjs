@@ -29,6 +29,7 @@ test('prepared Treasury record signs to its existing wallet, retries the same by
    case 'getLatestBlockhash':return {value:{blockhash:Keypair.generate().publicKey.toBase58(),lastValidBlockHeight:200}};
    case 'simulateTransaction':{
     const tx=Transaction.from(Buffer.from(args[0],'base64'));assert.ok(tx.verifySignatures());
+    assert.equal(tx.instructions[4].data.readBigUInt64LE(1),170000000n);
     assert.deepEqual(tx.instructions.slice(1).map(x=>x.programId.toBase58()),[TOKEN_PROGRAM_ID,METADATA_PROGRAM,ASSOCIATED_TOKEN_PROGRAM_ID,TOKEN_PROGRAM_ID].map(k=>k.toBase58()));
     return {value:{err:null}};
    }
@@ -55,7 +56,7 @@ test('prepared Treasury record signs to its existing wallet, retries the same by
  assert.equal((await createPortfolioWallet(core,actor,ownerPosition,randomUUID())).address,wallet.address);
  const a=portfolioConverterAssets(await core.list(actor,'securitypositions'),metadata,await core.list(actor,'treasurypositions'))[0];
  const record={id,status:'PREPARED',assetKey:a.key,...Object.fromEntries(['amount','issuerName','issuerId','isinOrWkn','currency','dateOfIssue'].map(k=>[k,a[k]])),
-  treasurySnapshot:portfolioSnapshot(a),tokenName:'Fixture Treasury',solana:{network:'mainnet-beta',name:'Fixture Treasury',symbol:'AVIS-STOCK',mint:'',volume:'1',baseUnits:'1000000',decimals:6,uri:'https://avis.land/exchange/converter/records/'+id+'/metadata.json'}};
+  tokenSupply:'170',treasurySnapshot:portfolioSnapshot(a),tokenName:'Fixture Treasury',solana:{network:'mainnet-beta',name:'Fixture Treasury',symbol:'AVIS-STOCK',mint:'',volume:'170',baseUnits:'170000000',decimals:6,uri:'https://avis.land/exchange/converter/records/'+id+'/metadata.json'}};
  const handle=solanaBooking(core),receipts=[];
  const invoke=(body)=>handle({id,actor,method:body?'POST':'GET',body,key:randomUUID(),readTerms:async()=>({record,bookingId,metadata}),publish:async r=>receipts.push(r)});
  const extra=newWallet('SOLANA');
@@ -80,13 +81,16 @@ test('prepared Treasury record signs to its existing wallet, retries the same by
  const signed=await invoke(refresh);assert.equal(signed.status,'SIGNED');assert.deepEqual(receipts,[]);
  assert.equal((await query('SELECT reserved_quantity::int AS n FROM avis_core_v2.portfolio_positions WHERE position_id=$1',[positionId])).rows[0].n,80);
  const tx=Transaction.from(Buffer.from(wire,'base64')),ata=tx.instructions[4].keys[1].pubkey.toBase58();
- receipt={transaction:[wire,'base64'],blockTime:1800000000,meta:{err:null,postTokenBalances:[{accountIndex:tx.compileMessage().accountKeys.findIndex(k=>k.toBase58()===ata),mint:signed.mint,owner:other.address,uiTokenAmount:{decimals:6,amount:'1000000'}}]}};
+ receipt={transaction:[wire,'base64'],blockTime:1800000000,meta:{err:null,postTokenBalances:[{accountIndex:tx.compileMessage().accountKeys.findIndex(k=>k.toBase58()===ata),mint:signed.mint,owner:other.address,uiTokenAmount:{decimals:6,amount:'170000000'}}]}};
  await assert.rejects(invoke(refresh),/receipt does not match/);
  receipt.meta.postTokenBalances[0].owner=wallet.address;
+ receipt.meta.postTokenBalances[0].uiTokenAmount.amount='1000000';
+ await assert.rejects(invoke(refresh),/receipt does not match/);
+ receipt.meta.postTokenBalances[0].uiTokenAmount.amount='170000000';
  const booked=await invoke(refresh);assert.equal(booked.status,'BOOKED');assert.ok(booked.journalId);
  assert.equal((await invoke(refresh)).journalId,booked.journalId);
  const holdings=await core.list(actor,'cryptowallets'),row=holdings.find(h=>h.currency_code===id);
- assert.equal(row.public_address,wallet.address);assert.equal(row.contract_address,signed.mint);assert.equal(Number(row.available_balance),1);
+ assert.equal(row.public_address,wallet.address);assert.equal(row.contract_address,signed.mint);assert.equal(Number(row.available_balance),170);
  assert.equal((await query("SELECT count(*)::int AS n FROM avis_core_v2.onchain_transactions WHERE tx_hash=$1",[signed.signature])).rows[0].n,1);
  assert.deepEqual(receipts[0],{mint:signed.mint,signature:signed.signature});
 
@@ -114,7 +118,7 @@ test('prepared Treasury record signs to its existing wallet, retries the same by
    case 'getAccountInfo':return {value:null};
    case 'getMinimumBalanceForRentExemption':return 2039280;
    case 'getBalance':return {value:1e9};
-   case 'getTokenAccountBalance':return {value:{amount:'1000000'}};
+   case 'getTokenAccountBalance':return {value:{amount:'170000000'}};
    case 'simulateTransaction':{
     const tx=Transaction.from(Buffer.from(params[0],'base64'));assert.ok(tx.verifySignatures());assert.equal(tx.instructions[1].programId.toBase58(),TOKEN_PROGRAM_ID.toBase58());
     assert.equal(tx.instructions[1].data.readBigUInt64LE(1),500000n);return {value:{err:null}};
@@ -131,19 +135,19 @@ test('prepared Treasury record signs to its existing wallet, retries the same by
   }
  };
  const review=amount=>core.preparePayment(actor,{method:'CRYPTO',cryptoDestination:'EXTERNAL',cryptoAddress:recipient,cryptoAccount:info.accountId,amount,receiverName:'Fixture beneficiary',reference:'Test withdrawal'},randomUUID());
- await assert.rejects(review('1'),e=>e.code==='INSUFFICIENT_FUNDS');
+ await assert.rejects(review('170'),e=>e.code==='INSUFFICIENT_FUNDS');
  const prepared=await review('0.5');
  const sent=await core.confirmPayment(actor,{requestId:prepared.id,messageHash:prepared.messageHash},randomUUID());
- assert.equal(sent.chain_status,'SIGNED');assert.equal(Number((await portfolioWallet(core,ownerPosition)).spendable),0.25);
+ assert.equal(sent.chain_status,'SIGNED');assert.equal(Number((await portfolioWallet(core,ownerPosition)).spendable),169.25);
  const action={actionId:prepared.actionId};
  await core.broadcastCryptoAction(actor,action);assert.equal(sends,2);
  const signedTx=Transaction.from(Buffer.from(sentWire,'base64')),keys=signedTx.compileMessage().accountKeys,instruction=signedTx.instructions[1];
  const tokenBalance=(k,owner,amount)=>({accountIndex:keys.findIndex(x=>x.equals(k)),owner,mint:signed.mint,uiTokenAmount:{amount,decimals:6}});
  landed={transaction:[sentWire,'base64'],slot:35,blockTime:1800000001,meta:{err:null,fee:5000,preBalances:[1000000000],postBalances:[997955720],
-   preTokenBalances:[tokenBalance(instruction.keys[0].pubkey,wallet.address,'1000000')],postTokenBalances:[tokenBalance(instruction.keys[0].pubkey,wallet.address,'500000'),tokenBalance(instruction.keys[2].pubkey,recipient,'500000')]}};
+   preTokenBalances:[tokenBalance(instruction.keys[0].pubkey,wallet.address,'170000000')],postTokenBalances:[tokenBalance(instruction.keys[0].pubkey,wallet.address,'169500000'),tokenBalance(instruction.keys[2].pubkey,recipient,'500000')]}};
  const settled=await core.confirmCryptoAction(actor,action,randomUUID());assert.equal(settled.status,'CONFIRMED');
  assert.equal((await core.confirmCryptoAction(actor,action,randomUUID())).journalId,settled.journalId);
- assert.equal(Number((await portfolioWallet(core,ownerPosition)).spendable),0.25);
+ assert.equal(Number((await portfolioWallet(core,ownerPosition)).spendable),169.25);
  await core.revokeWalletTrading(actor,{delegationId:delegate.id||delegate.delegationId},randomUUID());
- assert.equal(Number((await portfolioWallet(core,ownerPosition)).spendable),0.5);
+ assert.equal(Number((await portfolioWallet(core,ownerPosition)).spendable),169.5);
 });
