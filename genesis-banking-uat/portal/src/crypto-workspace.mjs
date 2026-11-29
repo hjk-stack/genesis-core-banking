@@ -5,6 +5,7 @@ import {fault,text,money,decimal} from './core.mjs';
 import {NETWORKS,PLATFORM_NETWORKS,ChainAPI,newWallet,encryptKey,networkInfo,validAddress} from './crypto/networks.mjs';
 import QRCode from 'qrcode';
 import {assetReceivingWallet,existingFundingAccount,cryptoWalletRows} from './crypto-asset-routing.mjs';
+const securityArtId=id=>id?createHash('sha256').update('AVISPay security art v1:'+String(id).toLowerCase()).digest('hex'):null;
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const actualAdmin=a=>{if(!a?.admin||a.customerUserId)fault('FORBIDDEN',null,403);};
 const access=(a,u)=>{if(!a?.admin||(a.customerUserId&&String(a.customerUserId)!==String(u)))fault('FORBIDDEN',null,403);};
@@ -192,17 +193,20 @@ export class CryptoWorkspace extends SecuritiesPortfolio {
   const owner=sourceHolding?.userId??r.user_id;
   if(owner&&(!actor.customerUserId||String(actor.customerUserId)===String(owner))&&(!r.user_id||String(r.user_id)===String(owner))){
    const {rows}=await this.pool.query(`SELECT d.address_id::text AS id,d.public_address AS address,d.is_primary,
-     i.status,i.record_id,i.mint FROM avis_core_v2.user_deposit_addresses d
+     i.status,i.record_id,i.mint,w.address_id AS pinned_address FROM avis_core_v2.user_deposit_addresses d
+     LEFT JOIN avis_core_v2.institution_security_wallets w ON w.user_id=d.user_id AND w.address_id=d.address_id
      LEFT JOIN avis_core_v2.solana_rolling_issuances i ON i.position_id=$2 AND i.address_id=d.address_id
       AND i.wallet_address=d.public_address AND i.status IN ('SIGNED','BOOKED')
      WHERE d.user_id=$1 AND d.network='SOLANA' ORDER BY d.address_id`,[owner,sourceHolding?.positionId||null]);
    const valid=rows.filter(w=>validAddress('SOLANA',w.address));
-   const preferred=valid.find(w=>w.status)||valid.find(w=>w.id===String(r.wallet_address_id))||valid.find(w=>w.is_primary);
+   const preferred=valid.find(w=>w.status)||valid.find(w=>w.pinned_address)||valid.find(w=>w.id===String(r.wallet_address_id))||valid.find(w=>w.is_primary);
    solanaWallets=(preferred?[preferred]:valid).map(w=>({id:w.id,address:w.address,userId:String(owner),
     ...(w.status==='BOOKED'?{recordId:w.record_id,mint:w.mint}:{})}));
    if(solanaWallets.length===1)solanaWallets[0].qr=await QRCode.toDataURL(solanaWallets[0].address,{margin:4,width:176,errorCorrectionLevel:'M'});
   }
-  return {...r,solanaWallets,sourceHolding,actions,contract:'AVISGreenRollingSecurityToken',
+  const securityId=sourceHolding?.securityId||r.security_id;
+  const artId=securityArtId(securityId);
+  return {...r,artId,solanaWallets,sourceHolding,actions,contract:'AVISGreenRollingSecurityToken',
    sourceSpecification:'Rolling Trade-Loop Security Token & Omni-Chain Spec v3.0',
    contractFunctions:['lockSecurityForMargin','executeRollingTradeStep','executeParallelRollingBatch','closeRollingChannel','releaseMarginCollateral','redeemForPhysicalGold']};
  }
@@ -268,11 +272,13 @@ export class CryptoWorkspace extends SecuritiesPortfolio {
   if(view==='cryptowallets')return cryptoWalletRows(this.pool,actor);
   if(view==='cryptosuspense')return cryptoWalletRows(this.pool,actor,['SUSPENSE']);
   if(view==='cryptosecurities')return (await this.pool.query(`SELECT c.*,d.public_address AS wallet_public_address,
-   p.register_terms->>'deliveryTerms' AS delivery_terms,p.register_terms->>'sellingTerms' AS selling_terms
+   p.security_id AS position_security,sw.public_address AS institutional_address,p.register_terms->>'deliveryTerms' AS delivery_terms,p.register_terms->>'sellingTerms' AS selling_terms
    FROM avis_core_v2.crypto_security_cards c LEFT JOIN avis_core_v2.user_deposit_addresses d ON d.address_id=c.wallet_address_id
    LEFT JOIN avis_core_v2.portfolio_positions p ON p.position_id=c.position_id AND p.user_id=c.user_id AND NOT p.register_removed
     AND ($1::bigint IS NULL OR p.user_id=$1)
-   WHERE ($1::bigint IS NULL OR c.mode='DEMO' OR c.user_id=$1) ORDER BY c.sort_order`,[actor.customerUserId||null])).rows;
+   LEFT JOIN avis_core_v2.institution_security_wallets iw ON iw.user_id=p.user_id AND ($1::bigint IS NULL OR iw.user_id=$1)
+   LEFT JOIN avis_core_v2.user_deposit_addresses sw ON sw.address_id=iw.address_id
+   WHERE ($1::bigint IS NULL OR c.mode='DEMO' OR c.user_id=$1) ORDER BY c.sort_order`,[actor.customerUserId||null])).rows.map(r=>({...r,artId:securityArtId(r.position_security||r.security_id)}));
   if(view==='cryptonetworks')return this.cryptoNetworks(actor);
   if(view==='cryptorobots'){if(actor.customerUserId)return [];return (await this.pool.query('SELECT r.*,c.name,c.mode,c.contract_address FROM avis_core_v2.crypto_rolling_channels r JOIN avis_core_v2.crypto_security_cards c USING(card_id) ORDER BY r.updated_at DESC')).rows;}
   if(view==='cryptoactions'){if(actor.customerUserId)return [];return (await this.pool.query('SELECT action_id,card_id,user_id,network,action_type,status,tx_hash,receipt,journal_id,created_at FROM avis_core_v2.crypto_chain_actions ORDER BY created_at DESC LIMIT 100')).rows;}

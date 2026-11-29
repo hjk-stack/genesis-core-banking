@@ -1,5 +1,5 @@
-// Treasury booking is the source. Linked current portfolio positions supply
-// available quantity and valuation; catalogue metadata supplies identity only.
+// Portfolio Management owns the position and valuation. Existing Treasury receipts
+// retain their published identifiers, including those on historical token records.
 import {createHash} from 'node:crypto';
 import {securityValue} from './securities-portfolio.mjs';
 const hash=v=>createHash('sha256').update(v).digest('hex');
@@ -11,6 +11,21 @@ const clean=v=>String(v??'').trim();
 const text=(v,max=200)=>clean(v).slice(0,max);
 const quantity=v=>numeric.test(clean(v))?clean(v).replace(/(\.\d*?[1-9])0+$|\.0+$/,'$1'):'';
 export const portfolioKey=id=>'portfolio:'+hash('AVISPay Treasury booking v1:'+String(id).toLowerCase());
+export const positionKey=id=>'portfolio:'+hash('AVISPay Portfolio position v1:'+String(id).toLowerCase());
+export function portfolioSources(rows,treasury){
+ const sources=[];
+ for(const p of rows){
+  if(p?.account_role!=='INSTITUTION'||p.register_removed||!uuid.test(p.position_id)||!uuid.test(p.security_id)||['token','crypto'].includes(p.kind))continue;
+  const receipt=p.current_treasury_receipt===true?{booking_id:p.treasury_booking_id,source_reference:p.treasury_source_reference}:
+   p.current_treasury_receipt!==false&&p.treasury_booking_id&&treasury.find(t=>t.booking_id===p.treasury_booking_id&&t.position_id===p.position_id&&t.security_id===p.security_id&&String(t.owner_user_id)===String(p.user_id)&&!t.register_removed&&t.asset_class==='SECURITY'&&t.destination==='TREASURY_PORTFOLIO');
+  if(p.treasury_booking_id&&!receipt)continue;
+  sources.push({p,t:receipt||{},key:receipt?portfolioKey(receipt.booking_id):positionKey(p.position_id)});
+ }
+ for(const t of treasury){
+  if(t&&!t.position_id&&!t.register_removed&&t.asset_class==='SECURITY'&&t.destination==='TREASURY_PORTFOLIO'&&uuid.test(t.booking_id)&&positive(t.quantity))sources.push({t,key:portfolioKey(t.booking_id)});
+ }
+ return sources;
+}
 function amountOf(p,heldQuantity=p.available_quantity){
  if(!positive(heldQuantity)||!positive(p.market_price)||!positive(p.denomination)||!['UNIT','PERCENT'].includes(p.quote_basis))return '';
  try{
@@ -30,28 +45,25 @@ function matchMetadata(p,metadata,assetClass){
 }
 export function portfolioConverterAssets(rows,metadata=[],treasury=[]){
  if(!Array.isArray(rows)||!Array.isArray(metadata)||!Array.isArray(treasury))throw Error('Treasury source response');
- return treasury.filter(t=>t&&!t.register_removed&&t.asset_class==='SECURITY'&&t.destination==='TREASURY_PORTFOLIO'&&uuid.test(t.booking_id)&&positive(t.quantity)).map(t=>{
-  const p=rows.find(p=>p&&p.account_role==='INSTITUTION'&&uuid.test(p.position_id)&&p.position_id===t.position_id&&p.treasury_booking_id===t.booking_id&&String(p.user_id)===String(t.owner_user_id)&&p.security_id===t.security_id&&!['token','crypto'].includes(String(p.kind).toLowerCase()));
-  // Show the real Treasury source even if it has not yet been linked to its
-  // portfolio instrument. Never infer prices or availability from the opening.
+ return portfolioSources(rows,treasury).map(({p,t,key})=>{
   const manual=p?.register_terms||{};
   const assetClass=manual.assetClass||classes[p?.kind]||'',m=p?matchMetadata(p,metadata,assetClass):null;
-  const asset={key:portfolioKey(t.booking_id),name:text(p?.name||t.asset_name),symbol:text(p?.short_name||t.asset_code,80),assetClass,
+  const asset={key,name:text(p?.name||t.asset_name),symbol:text(p?.short_name||t.asset_code,80),assetClass,
    issuerName:text(manual.issuerName??m?.issuerName),issuerId:text(manual.issuerId??m?.issuerId,40),isinOrWkn:text(p?(p.isin||manual.wkn):t.isin,12),
    currency:text(p?.currency_code,3),amount:p?amountOf(p):'',totalValue:p?amountOf(p,p.quantity):'',
    unitValue:p&&positive(p.market_price)&&p.quote_basis==='UNIT'?quantity(p.market_price):p?amountOf(p,'1'):'',
-   cusip:text(p?.cusip,9),issuingPrice:quantity(p?.issuing_price),sourceReference:text(manual.sourceReference??t.source_reference),
+   cusip:text(p?.cusip,9),issuingPrice:quantity(p?.issuing_price),sourceReference:text(manual.sourceReference??t.source_reference??p?.treasury_source_reference),
    dateOfIssue:text(manual.dateOfIssue??m?.dateOfIssue,10),amountOpen:false,
    quantity:quantity(p?.quantity??t.quantity),availableQuantity:quantity(p?.available_quantity),marketPrice:quantity(p?.market_price),
    denomination:quantity(p?.denomination),quoteBasis:text(p?.quote_basis,10),source:'Treasury / Portfolio Management',linked:Boolean(p)};
   if(manual.haircut)asset.haircut=manual.haircut;
   const revision=hash(JSON.stringify([String(p?.version??''),asset]));
-  return {...asset,revision};
+  return {...asset,revision,...(p?{positionRef:positionKey(p.position_id),artId:hash('AVISPay security art v1:'+p.security_id.toLowerCase())}:{})};
  });
 }
 export function portfolioSnapshot(asset){
  const fields=["key","assetClass","issuerName","issuerId","isinOrWkn","currency","amount","dateOfIssue","revision",
   "unitValue","totalValue","cusip","issuingPrice","sourceReference","quantity","availableQuantity","marketPrice","denomination","quoteBasis"];
  if(asset.haircut)fields.push("haircut");
- return Object.fromEntries(fields.map(field=>[field,asset[field]]));
+ return {...Object.fromEntries(fields.map(field=>[field,asset[field]])),...(asset.artId?{name:asset.name,artId:asset.artId}:{})};
 }

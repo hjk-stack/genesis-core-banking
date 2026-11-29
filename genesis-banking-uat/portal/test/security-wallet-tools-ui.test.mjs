@@ -92,14 +92,18 @@ test('receiving identity mismatch remains in its popup and late reads cannot rep
  mode='delayed';const reading=ui.card(card.card_id).querySelector('[data-security-receive]').onclick();document.querySelector('[aria-label=Close]').click();pending.resolve({address_id:'address-1',user_id:'1',network:'ETHEREUM',public_address:address,qr:'data:image/png;base64,eA=='});await reading;assert.equal(document.querySelector('dialog'),null);
 });
 
-test('neutral slots require a real token symbol when preparing an existing Portfolio holding',async()=>{
- const ui=await setup({wallets:[custody({account_id:'funding',wallet_scope:'FUNDING'})],action:async(path,input)=>path==='crypto/securities/prepare'?{id:input.cardId,symbol:input.tokenSymbol}:undefined}),id=ui.views.cryptosecurities[1].card_id;
- ui.views.securitypositions=[{position_id:'position-1',user_id:'1',account_role:'INSTITUTION',name:'Registered company shares',quantity:'200',available_quantity:'175',reference:'Recorded source'}];await ui.remount();await ui.card(id).querySelector('[data-security-details]').onclick();assert.equal(document.querySelector('[data-demo-convert]'),null);
- await document.querySelector('[data-real-prepare]').onclick();const form=document.querySelector('dialog form');assert.equal(form.elements.tokenSymbol.required,true);assert.equal(form.elements.tokenSymbol.value,'');
- const symbolPattern=new RegExp('^(?:'+form.elements.tokenSymbol.pattern+')$','v');assert.equal(symbolPattern.test('q-SHARE_1.0'),true);assert.equal(symbolPattern.test('q:SHARE'),false);
- form.elements.positionId.value='position-1';form.elements.positionId.onchange();assert.equal(form.elements.quantity.value,'175');assert.equal(form.elements.tokenQuantity.value,'175');
- form.elements.tokenSymbol.value='qSHARE';form.elements.addressId.value='address-1';form.elements.custodyReference.value='Recorded source';form.elements.greenHighTechVerified.checked=true;await form.onsubmit({preventDefault(){}});
- const request=ui.calls.find(c=>c.path==='crypto/securities/prepare');assert.equal(request.input.tokenSymbol,'qSHARE');assert.equal(request.input.cardId,id);assert.equal(request.input.network,'ETHEREUM');assert.equal(request.input.positionId,'position-1');assert.equal(ui.calls.some(c=>c.path==='crypto/securities/demo-convert'),false);
+test('preparing an empty slot selects only a portfolio holding and opens its Solana converter',async()=>{
+ const ui=await setup({action:async path=>path.startsWith('portfolio/solana-receiver/')?{network:'SOLANA',address:'bank-signer'}:undefined});
+ const position='11111111-1111-4111-8111-111111111111';
+ ui.views.securitypositions=[{position_id:position,user_id:'1',account_role:'INSTITUTION',name:'Registered company shares',available_quantity:'175'}];
+ await ui.remount();await ui.card(ui.views.cryptosecurities[1].card_id).querySelector('[data-security-details]').onclick();
+ await document.querySelector('[data-real-prepare]').onclick();const el=document.querySelector('dialog'),source=el.querySelector('[name=positionId]');
+ assert.equal(el.querySelectorAll('select').length,1);source.value=position;await source.onchange();
+ assert.equal(el.querySelector('[data-conversion-address]').textContent,'bank-signer');
+ assert.equal(el.querySelector('[data-source-quantity]').textContent,'175');
+ const link=new URL(el.querySelector('[data-converter-link]').href);
+ assert.equal(link.origin,'https://bank.avispay.online');assert.match(link.searchParams.get('portfolioHolding'),/^portfolio:[0-9a-f]{64}$/);
+ assert.equal(link.hash,'#wallets');assert.equal(ui.calls.some(c=>c.path==='crypto/securities/prepare'),false);
 });
 
 test('selecting another security cancels a delayed Treasury-source registration window',async()=>{
@@ -109,15 +113,11 @@ test('selecting another security cancels a delayed Treasury-source registration 
  assert.equal(document.querySelector('dialog'),null);assert.match(document.querySelector('[data-security-detail] h3').textContent,/Security wallet 02/);
 });
 
-test('preparing a configured receiving wallet preserves its exact institution, blockchain and address',async()=>{
- const cardRows=cards();Object.assign(cardRows[1],{user_id:'1',network:'POLYGON',wallet_address_id:'fixed-wallet',wallet_public_address:otherAddress});
- const ui=await setup({cardRows,wallets:[custody({wallet_scope:'FUNDING'}),custody({account_id:'other-chain',network:'POLYGON',address_id:'other-wallet',public_address:address,wallet_scope:'FUNDING'})]});
- ui.views.securitypositions=[{position_id:'same-owner',user_id:'1',account_role:'INSTITUTION',name:'Own security',quantity:'10'},{position_id:'another-owner',user_id:'2',account_role:'INSTITUTION',name:'Another security',quantity:'20'}];
- await ui.remount();await ui.card(cardRows[1].card_id).querySelector('[data-security-details]').onclick();await document.querySelector('[data-real-prepare]').onclick();const form=document.querySelector('dialog form');
- assert.deepEqual([...form.elements.positionId.options].map(o=>o.value),['','same-owner']);form.elements.positionId.value='same-owner';form.elements.positionId.onchange();
- assert.deepEqual([...form.elements.addressId.options].map(o=>o.value),['','fixed-wallet']);assert.equal(form.elements.addressId.value,'fixed-wallet');
- assert.match(form.elements.addressId.selectedOptions[0].textContent,/POLYGON/);assert.match(form.elements.addressId.selectedOptions[0].textContent,new RegExp(otherAddress));
- assert.equal(ui.calls.some(c=>c.path==='crypto/securities/prepare'),false);
+test('an existing EVM wallet on the card is never offered as an issuance destination',async()=>{
+ const rows=cards();rows[1]={...rows[1],user_id:'1',network:'ETHEREUM',wallet_address_id:'address-1',wallet_public_address:address};
+ const ui=await setup({cardRows:rows,wallets:[custody()]});await ui.card(rows[1].card_id).querySelector('[data-security-details]').onclick();
+ await document.querySelector('[data-real-prepare]').onclick();const el=document.querySelector('dialog');
+ assert.equal(el.querySelector('[name=addressId],[name=network]'),null);assert.doesNotMatch(el.textContent,/ETHEREUM|Institution blockchain wallet/);assert.match(el.textContent,/Solana/);
 });
 
 test('selected security shows a trading optic and its exact Solana code separately from the contract fingerprint',async()=>{
