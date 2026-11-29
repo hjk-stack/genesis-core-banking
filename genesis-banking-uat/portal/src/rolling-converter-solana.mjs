@@ -4,7 +4,7 @@ import {decryptKey} from './crypto/networks.mjs';
 import {cryptoLedgerAccount} from './crypto/rolling-ledger.mjs';
 import {solanaIssuanceWallet} from './rolling-converter-wallet.mjs';
 import {portfolioConverterAssets} from './rolling-converter-portfolio-source.mjs';
-import {issueError,mainnet,mintReceipt,signMint} from './crypto/solana-rolling-mint.mjs';
+import {issueError,mainnet,mintReceipt,signMint,signedMintBaseUnits} from './crypto/solana-rolling-mint.mjs';
 
 const table='avis_core_v2.solana_rolling_issuances';
 const readAttempt=async(db,id,lock=false)=>(await db.query('SELECT * FROM '+table+' WHERE record_id=$1'+(lock?' FOR UPDATE':''),[id])).rows[0];
@@ -30,17 +30,18 @@ async function source(db,record,bookingId,positionId,metadata,lock=false){
 }
 async function book(core,db,actor,r,receipt){
  if(!mintReceipt(r,receipt)||!Number.isSafeInteger(receipt.blockTime))issueError('The finalized Solana receipt does not match this issuance.',409);
+ const quantity=String(signedMintBaseUnits(r)/1000000n);
  const userId=(await db.query('SELECT user_id FROM avis_core_v2.user_deposit_addresses WHERE address_id=$1',[r.address_id])).rows[0].user_id;
  const currency=r.record_id,assetId='rolling:'+currency,network='SOLANA';
  const custody=await cryptoLedgerAccount(db,{userId,currency,network,scope:'CUSTODY'});
  const backing=await cryptoLedgerAccount(db,{owner:'HOT_WALLET',currency,network,bucket:'CHAIN_CUSTODY',category:'ASSET'});
  const journal=await core.post(db,actor,'solana-mint:'+r.signature,'SECURITY_TOKEN_MINT',currency,[
-  {accountId:backing,direction:'DEBIT',amount:'1'},{accountId:custody,direction:'CREDIT',amount:'1'}]);
+  {accountId:backing,direction:'DEBIT',amount:quantity},{accountId:custody,direction:'CREDIT',amount:quantity}]);
  await db.query("INSERT INTO avis_core_v2.crypto_assets(asset_id,currency_code,name,source) VALUES($1,$2,$3,'SECURITY')",[assetId,currency,r.token_name]);
  await db.query("INSERT INTO avis_core_v2.crypto_asset_networks(asset_id,network,contract_address,decimals,approved,verified_at) VALUES($1,'SOLANA',$2,6,true,now())",[assetId,r.mint]);
  await db.query("INSERT INTO avis_core_v2.crypto_asset_wallet_routes(user_id,asset_id,network,address_id) VALUES($1,$2,'SOLANA',$3)",[userId,assetId,r.address_id]);
  await db.query(`INSERT INTO avis_core_v2.onchain_transactions(user_id,journal_id,tx_type,network,tx_hash,event_index,from_address,to_address,currency_code,asset_contract,amount,status,block_timestamp)
-  VALUES($1,$2,'SECURITY_TOKEN_MINT','SOLANA',$3,0,$4,$5,$6,$4,1,'CONFIRMED',$7)`,[userId,journal,r.signature,r.mint,r.wallet_address,currency,new Date(receipt.blockTime*1000)]);
+  VALUES($1,$2,'SECURITY_TOKEN_MINT','SOLANA',$3,0,$4,$5,$6,$4,$8,'CONFIRMED',$7)`,[userId,journal,r.signature,r.mint,r.wallet_address,currency,new Date(receipt.blockTime*1000),quantity]);
  return (await db.query('UPDATE '+table+" SET status='BOOKED',journal_id=$2 WHERE record_id=$1 RETURNING *",[currency,journal])).rows[0];
 }
 
