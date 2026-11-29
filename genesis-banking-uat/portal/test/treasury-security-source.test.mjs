@@ -307,6 +307,46 @@ test('manual booking, custody assignment, deletion and re-registration use the s
  assert.equal(String((await position(moved.positionId)).user_id),String(nextOwner));
 });
 
+// The bank owner: "Remove the non existing checks that blocks the system in the security editor". Saving no longer stops at
+// "Select an existing institution Treasury security source." or "Select the existing Treasury booking rather than recording it twice.".
+const holding=extra=>({action:'save',name:'Example holding',shortName:'EXH',kind:'share',currency:'CHF',denomination:'1',quoteBasis:'UNIT',
+ quantity:'100',issuingPrice:'1',marketPrice:'2',portfolioValue:'200',reference:key(),...extra});
+const bookingCount=async reference=>(await pool.query('SELECT count(*)::int AS n FROM avis_core_v2.treasury_opening_positions WHERE source_reference=$1',[reference])).rows[0].n;
+test('the security editor saves the holder it shows: another holder\'s booking moves to that holder, and any holder may hold',async()=>{
+ const holderId=String((await pool.query("INSERT INTO avis_core_v2.sovereign_users(user_id,avis_account_no,full_name,account_type,account_role) VALUES(845141,'RATIFY-TEST-HOLDER','Example register holder','BUSINESS','INSTITUTION') RETURNING user_id")).rows[0].user_id);
+ const receipt=await source(),instrument=await security({name:'Example holding',shortName:'EXH'});
+ const held=await core.recordPosition(admin,{userId:holderId,securityId:instrument.id,quantity:'100',issuingPrice:'1',marketPrice:'2',reference:key()},key());
+ const before=await financialState(),edit=holding({bookingId:receipt.booking_id,positionId:held.id,securityId:instrument.id,version:1,userId:holderId,
+  sourceReference:receipt.source_reference});
+ // As with every holder change, a holding with reserved units keeps its booking.
+ await pool.query('UPDATE avis_core_v2.portfolio_positions SET reserved_quantity=1 WHERE position_id=$1',[held.id]);
+ await assert.rejects(core.ratifyPortfolioRegister(admin,edit,key()),e=>e.code==='REGISTER_IN_USE'&&e.field==='userId');
+ await pool.query('UPDATE avis_core_v2.portfolio_positions SET reserved_quantity=0 WHERE position_id=$1',[held.id]);
+ const saved=await core.ratifyPortfolioRegister(admin,edit,key());
+ const row=await position(held.id);
+ assert.equal(saved.positionId,held.id);assert.equal(String(row.user_id),holderId);assert.equal(row.quantity,'100.000000000000000000');
+ // The other holder's booking is retired for the records, and the holding is booked for the holder shown, once.
+ assert.notEqual(saved.bookingId,receipt.booking_id);assert.equal(row.treasury_booking_id,saved.bookingId);
+ const booked=(await pool.query('SELECT owner_user_id FROM avis_core_v2.treasury_opening_positions WHERE booking_id=$1',[saved.bookingId])).rows[0];
+ assert.equal(String(booked.owner_user_id),holderId);assert.equal(await bookingCount(receipt.source_reference),2);
+ assert.equal((await pool.query('SELECT count(*)::int AS n FROM avis_core_v2.treasury_register_retirements WHERE booking_id=$1',[receipt.booking_id])).rows[0].n,1);
+ assert.deepEqual(await financialState(),before);
+ // A holder who is not an institution: the holding is saved for that holder, without a Treasury booking.
+ const customer=await core.ratifyPortfolioRegister(admin,holding({securityId:(await security()).id,userId:'2'}),key());
+ const customerRow=await position(customer.positionId);
+ assert.equal(String(customerRow.user_id),'2');assert.equal(customerRow.treasury_booking_id,null);
+});
+
+test('the holder\'s existing booking is linked rather than stopping the save, and a booking is never recorded twice',async()=>{
+ const receipt=await source();
+ const saved=await core.ratifyPortfolioRegister(admin,holding({securityId:(await security()).id,userId:'1',sourceReference:receipt.source_reference}),key());
+ assert.equal(saved.bookingId,receipt.booking_id);assert.equal((await position(saved.positionId)).treasury_booking_id,receipt.booking_id);
+ // That booking already belongs to a holding: the next one is saved without a booking of its own.
+ const other=await core.ratifyPortfolioRegister(admin,holding({securityId:(await security()).id,userId:'1',sourceReference:receipt.source_reference}),key());
+ assert.equal(other.bookingId,null);assert.equal((await position(other.positionId)).treasury_booking_id,null);
+ assert.equal(await bookingCount(receipt.source_reference),1);
+});
+
 test('legacy crypto portfolio corrections keep the stored crypto category and have no Treasury security source',async()=>{
  const s=await security({kind:'crypto'});
  const row=await core.recordPosition(admin,{userId:'2',securityId:s.id,quantity:'2',issuingPrice:'1',marketPrice:'1',reference:key()},key());

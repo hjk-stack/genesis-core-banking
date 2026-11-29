@@ -320,7 +320,8 @@ function visiblePage(key){
    const page=pages.portfolio;
    return {...page,title:'Portfolio Management / Treasury',subtitle:'Registered securities, holdings and valuations in one Treasury register.',
     actions:[['treasurybook','Book holding'],...page.actions.filter(([id])=>id!=='recordsecurity')],
-    views:[...page.views.filter(([id])=>id!=='treasurypositions'),['treasurypositions','Treasury booking references']]};
+    // The bank owner: "remove the 2 rows Exchange orders and AVISPay exchange" from the Treasury page.
+    views:[...page.views.filter(([id])=>!['treasurypositions','securityorders','exchangebook'].includes(id)),['treasurypositions','Treasury booking references']]};
   }
   return pages[key]||pages.accounts;
  }
