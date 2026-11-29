@@ -39,6 +39,13 @@ html,body{margin:0;min-height:100%;background:var(--fin-ground);color:var(--fin-
 .fin-node[data-state=behind] .fin-node-light,.fin-node[data-state=unreachable] .fin-node-light{background:var(--fin-wrong)}
 .fin-node-state{font:600 14px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fin-text);overflow-wrap:anywhere}
 .fin-node-detail{min-width:0;font-size:12px;color:var(--fin-muted);overflow-wrap:anywhere}
+/* The bank owner: "There must be a refresh button" - ↻ at the end of the line, turning while the node is read. */
+.fin-node-refresh{flex:0 0 auto;display:inline-grid;place-items:center;width:28px;height:28px;padding:0;border:1px solid var(--fin-line);border-radius:50%;background:transparent;color:var(--fin-orange);font:600 16px/1 system-ui,sans-serif;cursor:pointer}
+.fin-node-refresh:hover{border-color:var(--fin-orange)}
+.fin-node-refresh:focus-visible{outline:2px solid var(--fin-orange);outline-offset:2px}
+.fin-node[data-reading] .fin-node-refresh{animation:fin-node-turn .9s linear infinite}
+@keyframes fin-node-turn{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.fin-node[data-reading] .fin-node-refresh{animation:none;opacity:.55}}
 /* The node's artwork under its line (fin-node-art.mjs): turned by dragging, zoomed by pinching or scrolling; a tapped part's
    live figure floats over it. */
 .fin-node-art{position:relative;flex:1 0 100%;height:360px;margin-top:4px;border-radius:6px;overflow:hidden}

@@ -12,6 +12,9 @@ async function bounded(response,limit){
  for await(const chunk of response.body){size+=chunk.length;if(size>limit)throw Error('ETH_NODE_ANSWER');chunks.push(chunk);}
  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
+// The bank owner: "There must be a refresh button" - its question (fresh) asks the node again once the last answer is 5 seconds
+// old; sooner, it gets that answer, so taps never press on the node.
+export const ETH_NODE_FRESH_MS=5000;
 // One answer for every reader within 30 seconds, so a page left open never presses on the node.
 export function createEthNodeStatus({url=ETH_NODE_URL,fetcher=fetch,now=()=>Date.now(),cacheMs=30000,timeoutMs=4000}={}){
  let cached=null,pending=null;
@@ -33,8 +36,8 @@ export function createEthNodeStatus({url=ETH_NODE_URL,fetcher=fetch,now=()=>Date
    return {state:latestBlockAt&&now()-Date.parse(latestBlockAt)<=ETH_NODE_STALE_MS?'synced':'behind',block,peers,latestBlockAt,checkedAt};
   }catch{return {state:'unreachable',checkedAt};}
  }
- return function status(){
-  if(cached&&now()-cached.at<cacheMs)return Promise.resolve(cached.value);
+ return function status({fresh=false}={}){
+  if(cached&&now()-cached.at<(fresh?ETH_NODE_FRESH_MS:cacheMs))return Promise.resolve(cached.value);
   return pending??=read().then(value=>{cached={at:now(),value};return value;}).finally(()=>{pending=null;});
  };
 }

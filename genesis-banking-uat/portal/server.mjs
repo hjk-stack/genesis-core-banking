@@ -628,8 +628,9 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
    if(req.method==='GET'&&path==='/api/fin-terminal/telemetry')return send(res,200,{...await finTerminal.telemetry(actor),listener:await finListener.status(actor)});
    // Screen B's Fiat-to-Crypto/Stablecoin Selector: the accounts' conversion wallets, the live rates and the transfers converted.
    if(req.method==='GET'&&path==='/api/fin-terminal/converter')return send(res,200,await finTerminal.converter(actor));
-   // The bank's own Ethereum node at the foot of the last page (public/fin-node.mjs): read only, for the FinTerminal's own users.
-   if(req.method==='GET'&&path==='/api/fin-terminal/node')return send(res,200,{node:await ethNode()});
+   // The bank's own Ethereum node at the foot of the last page (public/fin-node.mjs): read only, for the FinTerminal's own users;
+   // ?fresh=1 from its ↻ (the bank owner: "There must be a refresh button").
+   if(req.method==='GET'&&path==='/api/fin-terminal/node')return send(res,200,{node:await ethNode({fresh:url.searchParams.get('fresh')==='1'})});
    // Page 1's FIAT Converter: the live rate of the "+" wallet chosen and the tokens the amount converts to.
    if(req.method==='GET'&&path==='/api/fin-terminal/quote')return send(res,200,await finTerminal.quote(actor,
     {tokenWalletId:url.searchParams.get('tokenWalletId'),currency:url.searchParams.get('currency'),amount:url.searchParams.get('amount')}));

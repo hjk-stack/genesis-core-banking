@@ -15,17 +15,26 @@ export function createFinNode({root=document,request,view=root.defaultView||glob
  const box=root.querySelector('[data-fin-node]'),page=box?.closest('[data-fin-screen]');if(!box||!page)return null;
  const words=box.querySelector('[data-fin-node-state]'),detail=box.querySelector('[data-fin-node-detail]');
  const when=value=>value?new Date(value).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'medium'}):'';
- let timer=0,asking=false;
+ let timer=0,asking=null,askingFresh=false,again=false;
  function paint(node){
   const known=STATES.includes(node?.state);box.dataset.state=known?node.state:'unreachable';words.textContent=nodeWords(node);
   detail.textContent=known?[Number.isSafeInteger(node.peers)?node.peers+' peers':'',node.latestBlockAt?'latest block '+when(node.latestBlockAt):'',
    node.checkedAt?'checked '+when(node.checkedAt):''].filter(Boolean).join(' · '):'';
   art?.reading(node,words.textContent);
  }
- async function ask(){
-  if(asking)return;asking=true;
-  try{paint((await request('GET','/api/fin-terminal/node'))?.node);}catch{paint(null);}finally{asking=false;}
+ // The bank owner: "There must be a refresh button" - ↻ at the end of the line asks the bank to read the node at once (fresh) and
+ // turns until the answer is here. A tap while the half-minute question is out asks once more right after it.
+ function ask(fresh=false){
+  if(fresh)box.dataset.reading='';
+  if(asking){if(fresh&&!askingFresh)again=true;return asking;}
+  askingFresh=fresh;
+  asking=request('GET','/api/fin-terminal/node'+(fresh?'?fresh=1':'')).then(answer=>paint(answer?.node)).catch(()=>paint(null)).finally(()=>{
+   asking=null;askingFresh=false;
+   if(again){again=false;void ask(true);}else delete box.dataset.reading;
+  });
+  return asking;
  }
+ box.querySelector('[data-fin-node-refresh]')?.addEventListener('click',()=>void ask(true));
  // Only while the last page is the one shown and the window is in view.
  function follow(){
   view.clearInterval(timer);timer=0;
