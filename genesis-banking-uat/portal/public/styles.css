@@ -289,3 +289,7 @@ textarea{box-sizing:border-box;width:100%;font:inherit;border:1px solid #d6dbe3;
 .treasury-tile-actions{display:flex;border-top:1px solid var(--line)}
 .treasury-tile-actions button{flex:1;border:0;border-radius:0;background:transparent;padding:10px}
 .treasury-tile-actions button+button{border-left:1px solid var(--line)}
+/* The bank owner: "We need having an undo possibility for such mistakes" - a deleted holding stays as a grey tile until restored. */
+.treasury-deleted .treasury-tile{background:#f1f2f4;box-shadow:none}.treasury-deleted .treasury-tile:hover{box-shadow:none}
+.treasury-deleted .treasury-tile-kicker,.treasury-deleted .treasury-tile-open strong,.treasury-deleted .treasury-tile-value{color:#7a828d}
+.treasury-deleted .treasury-tile-actions button{color:var(--red);font-weight:700}

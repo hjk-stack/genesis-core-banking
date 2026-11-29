@@ -171,6 +171,7 @@ const messages={...BASKET_MESSAGES,...ROBOT_MESSAGES,...CRYPTO_MESSAGES,...INDEX
  NOSTRO_GATEWAY_ALREADY_LINKED:'This card gateway is linked to another NOSTRO account.',
  REGISTER_DESTINATION_EXISTS:'This holder already has a position in this security. Select that portfolio row to edit it.',
  REGISTER_IN_USE:'This holding has reserved units or an active order.',
+ REGISTER_NOT_RESTORABLE:'This holding is no longer deleted. Refresh the Treasury page.',
  TREASURY_SECURITY_SHARED:'This security is in another portfolio or an open order. Update the shared instrument separately.',
  FORBIDDEN:'You do not have access to this action.',REQUEST_FAILED:'This action could not be completed. Reference this request in Administration.',
  CSRF:'Refresh the page and submit again.',TOO_MANY_ATTEMPTS:'Please wait before trying to sign in again.',
@@ -637,7 +638,7 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
    if(req.method!=='POST')return send(res,405,{code:'METHOD_NOT_ALLOWED'});
    if(digest(req.headers['x-csrf-token']||'')!==session.csrf_hash)fault('CSRF',null,403);
    if(path==='/api/crypto/institutional-solana-wallet')return send(res,200,await institutionalReceiver(core,actor,true,req.headers['idempotency-key']));
-   if(path==='/api/portfolio/register'&&!privateDesk)fault('FORBIDDEN',null,403);
+   if((path==='/api/portfolio/register'||path==='/api/portfolio/register/restore')&&!privateDesk)fault('FORBIDDEN',null,403);
    if(path==='/api/portfolio/treasury-book'&&!privateDesk)fault('FORBIDDEN',null,403);
    if(path.startsWith(BANK_CONVERTER_PREFIX+'/')){const result=await converterRequest();return send(res,result.status,result.data);}
    if(privateDesk&&(['/api/crypto/securities/demo-convert','/api/crypto/securities/prepare','/api/crypto/securities/wallet'].includes(path)||path==='/api/crypto/actions/review'&&legacyConversionAction(body.action)))fault('LEGACY_CONVERTER_ARCHIVED',null,403);
@@ -735,7 +736,7 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
     'checkouts/capture':'captureCheckout','checkouts/release':'releaseCheckout','checkouts/refund':'refundCheckout',
     cards:'registerCard',terminals:'registerTerminal','cards/authorize':'authorizeCard','cards/capture':'settleCard','cards/reverse':'settleCard'};
    routes['accounts/open']='openAccount';
-   Object.assign(routes,{'portfolio/register':'ratifyPortfolioRegister','portfolio/exchange-security':'resolveExchangeSecurity','portfolio/catalogue/sync':'syncSecurities','portfolio/securities':'addSecurity','portfolio/positions':'recordPosition','portfolio/treasury-book':'bookTreasurySecurity','portfolio/treasury-source':'registerTreasurySecuritySource','portfolio/treasury-source/edit':'editTreasurySecuritySource','portfolio/orders/review':'reviewSecurityOrder','portfolio/orders/submit':'submitSecurityOrder','portfolio/orders/cancel':'cancelSecurityOrder'});
+   Object.assign(routes,{'portfolio/register':'ratifyPortfolioRegister','portfolio/register/restore':'restorePortfolioRegister','portfolio/exchange-security':'resolveExchangeSecurity','portfolio/catalogue/sync':'syncSecurities','portfolio/securities':'addSecurity','portfolio/positions':'recordPosition','portfolio/treasury-book':'bookTreasurySecurity','portfolio/treasury-source':'registerTreasurySecuritySource','portfolio/treasury-source/edit':'editTreasurySecuritySource','portfolio/orders/review':'reviewSecurityOrder','portfolio/orders/submit':'submitSecurityOrder','portfolio/orders/cancel':'cancelSecurityOrder'});
    Object.assign(routes,{'crypto/trading/index-policy':'saveIndexPolicy','crypto/trading/validate-providers':'validateRobotProviders','crypto/trading/configure':'configureRobot','crypto/trading/toggle':'toggleRobot','crypto/trading/delegate-wallet':'delegateWalletTrading','crypto/trading/select-wallet':'selectWalletTrading','crypto/trading/revoke-wallet':'revokeWalletTrading','crypto/approve':'approveCrypto','crypto/activate':'activateCrypto','crypto/wallet/visibility':'setCryptoWalletVisibility','crypto/suspense/release':'releaseSuspense','crypto/suspense/return':'returnSuspense','crypto/suspense/wallets':'createSuspenseWallet','crypto/wallet':'cryptoWallet','crypto/balance':'cryptoChainBalance','crypto/check-network':'checkCryptoNetwork','crypto/markets/refresh':'refreshCryptoMarkets','crypto/securities/demo-convert':'convertDemoSecurity','crypto/securities/prepare':'prepareRealSecurity','crypto/securities/wallet':'createSecurityWallet','crypto/securities/package':'cryptoContractPackage','crypto/robot/channels':'createRollingChannel','crypto/actions/cancel':'cancelCryptoReview','crypto/actions/review':'prepareCryptoAction','crypto/actions/submit':'submitCryptoAction','crypto/actions/broadcast':'broadcastCryptoAction','crypto/actions/confirm':'confirmCryptoAction'});
    routes['crypto/deposits/reconcile']='reconcileCryptoDeposit';
    routes['crypto/trading/tests']='runTradingTest';

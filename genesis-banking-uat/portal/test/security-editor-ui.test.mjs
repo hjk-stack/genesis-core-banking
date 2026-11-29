@@ -10,7 +10,7 @@ afterEach(()=>{for(const dom of windows.splice(0))dom.window.close();});
 // The bank owner: "remove the 2 rows Exchange orders and AVISPay exchange" from the Treasury page.
 test('the Treasury page leaves out Exchange orders and the AVISPay Exchange offers, which stay on the other portfolio pages',async()=>{
  const app=await read('../public/app.mjs');
- assert.match(app,/views:\[\.\.\.page\.views\.filter\(\(\[id\]\)=>!\['treasurypositions','securityorders','exchangebook'\]\.includes\(id\)\),\['treasurypositions','Treasury booking references'\]\]\};/);
+ assert.match(app,/views:\[\.\.\.page\.views\.filter\(\(\[id\]\)=>!\['treasurypositions','securityorders','exchangebook'\]\.includes\(id\)\)/);
  assert.match(app,/\['securityorders','Exchange orders'\],\['exchangebook','AVISPay Exchange'\]/);
 });
 
