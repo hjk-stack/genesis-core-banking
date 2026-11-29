@@ -63,12 +63,12 @@ export async function portfolioWallet(core,position){
  const wallets=target&&validAddress('SOLANA',target.address)?[{id:target.id,address:target.address,managed:true,qr:await QRCode.toDataURL(target.address,{margin:4,width:160})}]:[];
  const [balance]=receipt?.status==='BOOKED'&&wallets.some(w=>w.address===receipt.wallet_address)
   ?await portfolioWalletBalances(core,[position.position_id]):[];
- return {wallets,userId:String(owner),positionId:position.position_id,bookingId:position.treasury_booking_id||null,recordId:receipt?.record_id||null,...balance};
+ return {wallets,userId:String(owner),positionId:position.position_id,bookingId:position.treasury_booking_id||null,recordId:receipt?.record_id||null,issuanceStatus:receipt?.status||null,...balance};
 }
 
 export async function portfolioWalletBalances(core,ids){
  if(!ids.length)return [];
- return (await core.pool.query(`SELECT s.position_id,l.account_id AS "accountId",l.currency_code AS currency,
+ return (await core.pool.query(`SELECT s.position_id,l.account_id AS "accountId",l.currency_code AS currency,l.wallet_visible AS visible,
    (l.available_balance-l.locked_balance)::text AS spendable,
    COALESCE((SELECT sum(quantity) FROM avis_core_v2.wallet_trading_delegations d WHERE d.account_id=l.account_id AND d.state='ACTIVE'),0)::text AS allowance
    FROM avis_core_v2.solana_rolling_issuances s JOIN avis_core_v2.portfolio_positions p USING(position_id)

@@ -90,6 +90,11 @@ test('prepared Treasury record signs to its existing wallet, retries the same by
  assert.equal((await query("SELECT count(*)::int AS n FROM avis_core_v2.onchain_transactions WHERE tx_hash=$1",[signed.signature])).rows[0].n,1);
  assert.deepEqual(receipts[0],{mint:signed.mint,signature:signed.signature});
 
+ const routes=await core.list(actor,'portfoliosecuritywallets');
+ const firstCard=routes.find(r=>r.position_id===positionId),secondCard=routes.find(r=>r.position_id===secondHolding.positionId);
+ assert.deepEqual([firstCard.address,secondCard.address],[wallet.address,wallet.address]);
+ assert.deepEqual([firstCard.status,firstCard.mint,firstCard.recordId],['BOOKED',signed.mint,id]);
+ assert.notEqual(firstCard.artId,secondCard.artId);
  const info=await portfolioWallet(core,ownerPosition);
  assert.equal(info.accountId,row.account_id);assert.equal(info.wallets[0].address,wallet.address);
  assert.equal(info.wallets.length,1);assert.match(info.wallets[0].qr,/^data:image\/png/);

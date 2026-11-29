@@ -37,15 +37,16 @@ export function priceBasket({quantity,lotQuantity,lotCost,unitPrice,markup=0,car
 }
 const offerSql=`SELECT o.offer_id,o.stock_account_id,o.proceeds_account_id,o.unit_price::text,s.currency_code AS asset,s.network,s.user_id AS seller,p.currency_code AS fiat,
  LEAST(s.available_balance-s.locked_balance,COALESCE(l.remaining,s.available_balance))::text AS available,
- l.quantity::text AS lot_quantity,l.cost_minor,l.gas_minor,l.remaining::text,l.deposit_journal,n.decimals,n.contract_address
+ b.issuance_journal,o.created_at AS offer_time,l.quantity::text AS lot_quantity,l.cost_minor,l.gas_minor,l.remaining::text,l.deposit_journal,n.decimals,n.contract_address
  FROM avis_core_v2.crypto_sale_offers o JOIN avis_core_v2.ledger_accounts s ON s.account_id=o.stock_account_id
  JOIN avis_core_v2.holder_identities h ON h.record_user_id=s.user_id AND h.account_role='INSTITUTION'
  JOIN avis_core_v2.ledger_accounts p ON p.account_id=o.proceeds_account_id
  JOIN avis_core_v2.crypto_assets a ON a.currency_code=s.currency_code
  JOIN avis_core_v2.crypto_asset_networks n ON n.asset_id=a.asset_id AND n.network=s.network AND n.approved AND n.verified_at IS NOT NULL
+ LEFT JOIN avis_core_v2.booked_security_stock b ON b.account_id=s.account_id
  LEFT JOIN avis_core_v2.crypto_basket_lots l USING(offer_id)
  WHERE o.is_active AND p.currency_code IN ('EUR','USD','GBP','CHF') AND
- (s.currency_code IN ('AG','AGi') OR (l.offer_id IS NOT NULL AND NOT EXISTS
+ (s.currency_code IN ('AG','AGi') OR b.issuance_journal IS NOT NULL OR (l.offer_id IS NOT NULL AND NOT EXISTS
  (SELECT 1 FROM avis_core_v2.crypto_wallet_deposits d WHERE d.journal_id=l.deposit_journal AND d.reorg_detected_at IS NOT NULL)
  AND NOT EXISTS (SELECT 1 FROM avis_core_v2.ledger_journals j WHERE j.reverses_journal_id=l.deposit_journal)))`;
 export class CryptoBasket {
@@ -56,9 +57,17 @@ export class CryptoBasket {
   admin(actor);const row=(await db.query("SELECT user_id FROM avis_core_v2.sovereign_users WHERE account_role='INSTITUTION' AND merged_into_user_id IS NULL AND full_name='AVISPay PLC'")).rows[0];
   if(!row)reject('BASKET_SESSION');return String(row.user_id);}
  // returnOrigin: the bank page of the Purchase window it is opened for (migration 068), where a card payment returns.
- async start(actor,returnOrigin=null){
+ async start(actor,returnOrigin=null,destinationAccount=null){
   const token=randomBytes(32).toString('hex'),buyer=await this.buyer(this.pool,actor);
-  await this.pool.query('INSERT INTO '+S+'crypto_basket_sessions(session_id,token_hash,buyer_id,opened_by,expires_at,return_origin) VALUES($1,$2,$3,$4,now()+interval \'4 hours\',$5)',[randomUUID(),digest(token),buyer,actor.id,returnOrigin]);
+  if(destinationAccount!==null){
+   if(!uuid(destinationAccount))fault('INVALID_FIELD','destinationAccount');
+   const target=await this.pool.query(`SELECT l.account_id FROM avis_core_v2.ledger_accounts l
+    JOIN avis_core_v2.crypto_assets a ON a.asset_id='rolling:'||l.currency_code AND a.source='SECURITY'
+    WHERE l.account_id=$1 AND l.user_id=$2 AND l.wallet_scope='CUSTODY' AND l.network='SOLANA'
+    AND l.owner_type='USER' AND l.account_category='LIABILITY' AND l.sub_account_code='CRYPTO'`,[destinationAccount,buyer]);
+   if(!target.rows.length)fault('CRYPTO_WALLET_REQUIRED','destinationAccount');
+  }
+  await this.pool.query('INSERT INTO '+S+'crypto_basket_sessions(session_id,token_hash,buyer_id,opened_by,expires_at,return_origin,destination_account) VALUES($1,$2,$3,$4,now()+interval \'4 hours\',$5,$6)',[randomUUID(),digest(token),buyer,actor.id,returnOrigin,destinationAccount]);
   return {token};
  }
  async session(db,token){if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))reject('BASKET_SESSION',null,401);
@@ -119,10 +128,22 @@ export class CryptoBasket {
   return this.core.operation(actor,'CHECKOUT_METAMASK_ROUTE',{region,method},key,async db=>{await db.query('UPDATE '+S+'crypto_basket_policy SET procurement_region=$1,procurement_method=$2,updated_by=$3,updated_at=now()',[region,method,actor.id]);return {region,method};});
  }
  async market(token,input,adminActor=null){
-  if(adminActor)admin(adminActor);else await this.session(this.pool,token);
+  if(adminActor)admin(adminActor);
+  const session=adminActor?null:await this.session(this.pool,token);
   if(!currencies.has(input.fiat))fault('INVALID_FIELD','fiat');
-  const asset=(await this.pool.query(`SELECT a.currency_code AS asset,n.* FROM avis_core_v2.crypto_assets a JOIN avis_core_v2.crypto_asset_networks n USING(asset_id) WHERE a.currency_code=$1 AND n.network=$2 AND n.approved AND n.verified_at IS NOT NULL`,[input.asset,input.network])).rows[0];
-  if(!asset)fault('CRYPTO_APPROVAL_REQUIRED','asset');const price=await this.tender.rate(this.pool,asset,input.fiat);
+  const asset=(await this.pool.query(`SELECT a.currency_code AS asset,a.source,n.* FROM avis_core_v2.crypto_assets a JOIN avis_core_v2.crypto_asset_networks n USING(asset_id) WHERE a.currency_code=$1 AND n.network=$2 AND n.approved AND n.verified_at IS NOT NULL`,[input.asset,input.network])).rows[0];
+  if(!asset)fault('CRYPTO_APPROVAL_REQUIRED','asset');
+  if(asset.source==='SECURITY'&&asset.network==='SOLANA'){
+   if(!adminActor&&!session?.destination_account)reject('BASKET_WALLET','asset');
+   const row=(await this.pool.query(offerSql+` AND b.issuance_journal IS NOT NULL AND s.currency_code=$1 AND p.currency_code=$2
+    AND ($3::bigint IS NULL OR (s.user_id<>$3 AND EXISTS (SELECT 1 FROM avis_core_v2.ledger_accounts target
+     WHERE target.account_id=$5 AND target.currency_code=s.currency_code AND target.network=s.network))) AND s.available_balance-s.locked_balance>0
+    AND ($4::numeric IS NULL OR s.available_balance-s.locked_balance>=$4) ORDER BY o.unit_price,o.created_at,o.offer_id LIMIT 1`,
+    [asset.asset,input.fiat,session?.buyer_id||null,input.quantity?decimal(money(input.quantity)):null,session?.destination_account||null])).rows[0];
+   if(!row)reject('BASKET_PRICE','asset');
+   return {asset:asset.asset,network:asset.network,fiat:input.fiat,rate:row.unit_price,observedAt:row.offer_time};
+  }
+  const price=await this.tender.rate(this.pool,asset,input.fiat);
   const gas=adminActor?await this.pricing.networkGas(asset.network).catch(()=>null):null;
   const policy=(await this.pool.query('SELECT * FROM '+S+'crypto_basket_policy')).rows[0];
   const card=input.method==='CARD'?(await this.pool.query('SELECT fee_bps,fixed_minor FROM '+S+'crypto_basket_card_terms WHERE fiat=$1',[input.fiat])).rows[0]:null;
@@ -147,8 +168,12 @@ export class CryptoBasket {
  async state(token){
   const session=await this.session(this.pool,token);
   const assets=(await this.pool.query(`SELECT a.currency_code AS asset,a.name,n.network,n.decimals FROM avis_core_v2.crypto_assets a JOIN avis_core_v2.crypto_asset_networks n USING(asset_id)
-   WHERE n.approved AND n.verified_at IS NOT NULL ORDER BY a.market_rank NULLS LAST,a.name,n.network`)).rows;
-  const offers=(await this.pool.query(offerSql+' ORDER BY o.created_at')).rows;
+   WHERE n.approved AND n.verified_at IS NOT NULL AND ($1::uuid IS NULL OR EXISTS
+    (SELECT 1 FROM avis_core_v2.ledger_accounts l WHERE l.account_id=$1 AND l.currency_code=a.currency_code AND l.network=n.network))
+   ORDER BY a.market_rank NULLS LAST,a.name,n.network`,[session.destination_account])).rows;
+  const offers=(await this.pool.query(offerSql+` AND (b.issuance_journal IS NULL OR (s.user_id<>$2 AND EXISTS
+   (SELECT 1 FROM avis_core_v2.ledger_accounts target WHERE target.account_id=$1 AND target.currency_code=s.currency_code AND target.network=s.network)))
+   ORDER BY o.created_at`,[session.destination_account,session.buyer_id])).rows;
   const card=(await this.pool.query('SELECT fiat FROM '+S+'crypto_basket_card_terms')).rows;
   const routes=(await this.pool.query(transferRoutesSql)).rows;
   const orders=(await this.pool.query(`SELECT order_id AS id,status,asset,network,quantity::text,fiat,method,request_key AS "requestKey",expires_at AS "expiresAt",terms->>'total' AS total,terms->>'principal' AS principal,terms->>'fee' AS fee,terms->'pay' AS pay,tender_wallet AS "walletId",CASE WHEN status='AWAITING_TRANSFER' THEN terms->'bankRoute' END AS transfer FROM avis_core_v2.crypto_basket_orders
@@ -170,8 +195,12 @@ export class CryptoBasket {
    const card=input.method==='CARD'?(await db.query('SELECT * FROM '+S+'crypto_basket_card_terms WHERE fiat=$1',[input.fiat])).rows[0]:null;
    if(input.method==='CARD'&&!card)reject('BASKET_CARD','method');
    const policy=(await db.query('SELECT * FROM '+S+'crypto_basket_policy')).rows[0];
-   const rows=(await db.query(offerSql+' AND s.currency_code=$1 AND s.network=$2 AND p.currency_code=$3 AND s.available_balance-s.locked_balance >= $4 AND (l.remaining IS NULL OR l.remaining >= $4) ORDER BY o.created_at,o.offer_id LIMIT 1',[asset,network,input.fiat,decimal(qty)])).rows;
-   const offer=rows[0],available=offer&&(own(asset)||policy.markup_bps>0&&offer.gas_minor!==null);
+   if(s.destination_account){
+    const destination=await db.query("SELECT 1 FROM "+S+"ledger_accounts WHERE account_id=$1 AND user_id=$2 AND currency_code=$3 AND network=$4 AND wallet_scope='CUSTODY'",[s.destination_account,s.buyer_id,asset,network]);
+    if(!destination.rows.length)reject('BASKET_WALLET','asset');
+   }
+   const rows=(await db.query(offerSql+' AND s.currency_code=$1 AND s.network=$2 AND p.currency_code=$3 AND s.available_balance-s.locked_balance >= $4 AND (l.remaining IS NULL OR l.remaining >= $4) AND (b.issuance_journal IS NULL OR ($5::uuid IS NOT NULL AND s.user_id<>$6)) ORDER BY CASE WHEN b.issuance_journal IS NOT NULL THEN o.unit_price END,o.created_at,o.offer_id LIMIT 1',[asset,network,input.fiat,decimal(qty),s.destination_account,s.buyer_id])).rows;
+   const offer=rows[0],available=offer&&(own(asset)||offer.issuance_journal||policy.markup_bps>0&&offer.gas_minor!==null);
    let bankRoute=null;
    if(bankTransfer(input.method)){
     const routes=(await db.query(transferRoutesSql+' AND b.currency_code=$1 ORDER BY b.bridge_id',[input.fiat])).rows;
@@ -183,12 +212,14 @@ export class CryptoBasket {
    const recent=await db.query("SELECT count(*)::int AS n FROM avis_core_v2.crypto_basket_orders WHERE buyer_id=$1 AND created_at>now()-interval '1 hour'",[s.buyer_id]);if(!prior&&recent.rows[0].n>=60)reject('BASKET_LIMIT');
    let terms=null;
    // AG and AGi at their fixed price, 1 Swiss franc each (checkout-crypto-tender.mjs); their sale offer names the treasury
-   // stock and the account paid. The purchase fee the administrator sets in percent applies to every coin, AG and AGi included
-   // (the bank owner: "Purchase of all the coins ... the fees are a % scroller selection", "Fees we nominate manually in %").
-   if(available){const external=!own(asset),fixed=external?null:await this.tender.rate(db,{asset,network},input.fiat);
-    terms={...priceBasket({quantity:input.quantity,lotQuantity:offer.lot_quantity,lotCost:offer.cost_minor,unitPrice:fixed?fixed.rate:offer.unit_price,markup:policy.markup_bps,cardBps:card?.fee_bps||0,fixedMinor:card?.fixed_minor||0}),
-    markupBps:policy.markup_bps,participationBps:external?policy.participation_bps:0,
-    bankRoute,publishableKey:card?.publishable_key||null,stock:offer.stock_account_id,proceeds:offer.proceeds_account_id,seller:String(offer.seller),source:external?'METAMASK':'TREASURY'};
+    // stock and the account paid. The purchase fee the administrator sets in percent applies to every coin, AG and AGi included
+    // (the bank owner: "Purchase of all the coins ... the fees are a % scroller selection", "Fees we nominate manually in %"); a booked
+    // security is sold at its registered offer's price.
+    if(available){const booked=Boolean(offer.issuance_journal),external=!own(asset)&&!booked;
+     const fixed=booked?{rate:offer.unit_price,observedAt:offer.offer_time}:external?null:await this.tender.rate(db,{asset,network},input.fiat);
+     terms={...priceBasket({quantity:input.quantity,lotQuantity:offer.lot_quantity,lotCost:offer.cost_minor,unitPrice:fixed?fixed.rate:offer.unit_price,markup:booked?0:policy.markup_bps,cardBps:card?.fee_bps||0,fixedMinor:card?.fixed_minor||0}),
+     markupBps:booked?0:policy.markup_bps,participationBps:external?policy.participation_bps:0,
+     bankRoute,publishableKey:card?.publishable_key||null,stock:offer.stock_account_id,proceeds:offer.proceeds_account_id,seller:String(offer.seller),source:booked?'BOOKED_SECURITY':external?'METAMASK':'TREASURY'};
     if(external){
      const price=await this.pricing.spot(offer,input.fiat);Object.assign(terms,breakdown(input.quantity,offer.lot_quantity,offer.cost_minor,offer.gas_minor,price.rate,policy.markup_bps,card?.fee_bps||0,card?.fixed_minor||0),{marketRate:price.rate,marketTime:price.observedAt});
     }else Object.assign(terms,{principal:decimal(BigInt(terms.costMinor),2),fee:decimal(BigInt(terms.totalMinor)-BigInt(terms.costMinor),2),marketRate:fixed.rate,marketTime:fixed.observedAt});
@@ -225,6 +256,10 @@ export class CryptoBasket {
   await db.query("UPDATE avis_core_v2.crypto_basket_orders SET status='RESERVED',reserved_journal=$2,expires_at=date_trunc('second',now())+interval '60 minutes' WHERE order_id=$1",[r.order_id,journal]);
  }
  async settle(db,r,source){
+  if(r.terms.source==='BOOKED_SECURITY'){
+   const stock=await db.query('SELECT 1 FROM '+S+'booked_security_stock WHERE account_id=$1',[r.terms.stock]);
+   if(!stock.rows.length){await db.query("UPDATE "+S+"crypto_basket_orders SET status='REVIEW' WHERE order_id=$1",[r.order_id]);return {id:r.order_id,status:'REVIEW'};}
+  }
   if(r.terms.source==='METAMASK'){
    const evidence=(await db.query(`SELECT l.deposit_journal FROM avis_core_v2.crypto_basket_lots l WHERE l.offer_id=$1
     AND NOT EXISTS(SELECT 1 FROM avis_core_v2.crypto_wallet_deposits d WHERE d.journal_id=l.deposit_journal AND d.reorg_detected_at IS NOT NULL)
@@ -232,9 +267,12 @@ export class CryptoBasket {
    if(!evidence){await db.query("UPDATE avis_core_v2.crypto_basket_orders SET status='REVIEW' WHERE order_id=$1",[r.order_id]);return {id:r.order_id,status:'REVIEW'};}
   }
   const escrow=await this.core.networkAccount(db,'MARKETPLACE_ESCROW',r.asset,r.network,'CRYPTO_BASKET');
-  // The coins bought go into the buyer's Suspense wallet for the coin on its blockchain (the bank owner: "The purchased coins must be
-  // end up in a Suspension wallet"); a bank administrator moves them into the buyer's wallet once cleared (src/crypto-workspace.mjs).
-  const target=await cryptoLedgerAccount(db,{userId:r.buyer_id,currency:r.asset,network:r.network,scope:'SUSPENSE'});
+  // A security bought into the security wallet chosen for it (the session's destination) goes there; every other purchase goes into
+  // the buyer's Suspense wallet for the coin on its blockchain (the bank owner: "The purchased coins must be end up in a Suspension
+  // wallet"), and a bank administrator moves it into the buyer's wallet once cleared (src/crypto-workspace.mjs).
+  const session=(await db.query('SELECT destination_account FROM '+S+'crypto_basket_sessions WHERE session_id=$1 AND buyer_id=$2',[r.session_id,r.buyer_id])).rows[0];
+  if(!session)reject('BASKET_SESSION');
+  const target=session.destination_account||await cryptoLedgerAccount(db,{userId:r.buyer_id,currency:r.asset,network:r.network,scope:'SUSPENSE'});
   const journal=await this.core.post(db,{id:'system:crypto-basket'},'basket-sale:'+r.order_id,'CRYPTO_BASKET_PURCHASE',r.order_id,
    [...(Array.isArray(source)?source:source?[entry(source,'DEBIT',r.terms.total),entry(r.terms.proceeds,'CREDIT',r.terms.total)]:[]),...lines(r,escrow,target)]);
   await db.query("UPDATE avis_core_v2.crypto_basket_orders SET status='PAID',settlement_journal=$2 WHERE order_id=$1",[r.order_id,journal]);

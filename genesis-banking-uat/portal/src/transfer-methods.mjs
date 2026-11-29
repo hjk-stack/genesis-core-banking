@@ -297,7 +297,7 @@ export class TransferMethods extends PaymentRegister {
   const price=decimal(money(input.unitPrice));
   return this.operation(actor,'REGISTER_CRYPTO_OFFER',input,key,async db=>{
    const stock=(await db.query(`SELECT a.*,u.account_role FROM avis_core_v2.ledger_accounts a JOIN avis_core_v2.sovereign_users u USING(user_id)
-    WHERE a.account_id=$1 AND a.owner_type='USER' AND a.wallet_scope='FUNDING' AND a.account_category='LIABILITY' AND a.network IS NOT NULL`,[input.stockAccountId])).rows[0];
+    WHERE a.account_id=$1 AND a.owner_type='USER' AND (a.wallet_scope='FUNDING' OR EXISTS (SELECT 1 FROM avis_core_v2.booked_security_stock b WHERE b.account_id=a.account_id)) AND a.account_category='LIABILITY' AND a.network IS NOT NULL`,[input.stockAccountId])).rows[0];
    const proceeds=await this.route(db,input.proceedsAccount,input.fiatCurrency,'proceedsAccount');
    if(stock?.account_role!=='INSTITUTION'||String(stock.user_id)!==String(proceeds.user_id))fault('CRYPTO_STOCK_REQUIRED','stockAccountId');
    const id=randomUUID();await db.query('INSERT INTO avis_core_v2.crypto_sale_offers(offer_id,stock_account_id,proceeds_account_id,unit_price) VALUES($1,$2,$3,$4)',[id,stock.account_id,proceeds.ledger_account_id,price]);return {id};
@@ -320,8 +320,8 @@ export class TransferMethods extends PaymentRegister {
  }
  async list(actor,view){
   if(!actor?.admin)fault('FORBIDDEN',null,403);
-  if(view==='cryptoholdings')return (await this.pool.query(`SELECT a.account_id,a.user_id,u.full_name,u.account_role,a.currency_code,a.network,a.available_balance::text,a.locked_balance::text
-   FROM avis_core_v2.ledger_accounts a JOIN avis_core_v2.sovereign_users u USING(user_id) WHERE a.owner_type='USER' AND a.network IS NOT NULL AND a.wallet_scope='FUNDING' AND a.account_category='LIABILITY' ORDER BY a.user_id,a.currency_code,a.network LIMIT 500`)).rows;
+  if(view==='cryptoholdings')return (await this.pool.query(`SELECT a.account_id,a.wallet_scope,a.user_id,u.full_name,u.account_role,a.currency_code,a.network,a.available_balance::text,a.locked_balance::text
+   FROM avis_core_v2.ledger_accounts a JOIN avis_core_v2.sovereign_users u USING(user_id) WHERE a.owner_type='USER' AND a.network IS NOT NULL AND (a.wallet_scope='FUNDING' OR EXISTS (SELECT 1 FROM avis_core_v2.booked_security_stock b WHERE b.account_id=a.account_id)) AND a.account_category='LIABILITY' ORDER BY a.user_id,a.currency_code,a.network LIMIT 500`)).rows;
   if(view==='transfercards')return (await this.pool.query(`SELECT c.card_id,c.user_id,u.full_name,c.last_four_digits,c.card_type,c.card_rail_mode,a.currency_code,COALESCE(p.available_balance,0)::text AS available_balance,
    COALESCE((SELECT sum(g.amount) FROM avis_core_v2.coded_card_debits g WHERE g.card_id=c.card_id AND g.status IN ('ACTIVE','LOCKED')),0)::text AS offline_reserved
    FROM avis_core_v2.avis_cards c JOIN avis_core_v2.sovereign_users u USING(user_id) JOIN avis_core_v2.ledger_accounts a ON a.account_id=c.funding_account_id

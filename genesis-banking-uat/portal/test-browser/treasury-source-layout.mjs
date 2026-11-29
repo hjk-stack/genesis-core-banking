@@ -179,6 +179,14 @@ for(const width of [1440,834,390])test('recorded Treasury source registers throu
   const visible=await page.locator('.security-conversion > div').first().evaluate(el=>Object.fromEntries([...el.querySelectorAll('dt')].map(dt=>[dt.textContent,dt.nextElementSibling.textContent])));
   const optic=page.getByRole('img',{name:'Rolling trade loop'});await optic.scrollIntoViewIfNeeded();
   assert.ok(await optic.evaluate(c=>c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(v=>v>0)));
+  const picture=()=>optic.evaluate(c=>c.toDataURL());
+  const idle=await picture();await page.waitForTimeout(100);assert.equal(await picture(),idle);
+  await optic.focus();await page.keyboard.press('ArrowRight');assert.notEqual(await picture(),idle);
+  const setStage=state=>optic.evaluate((c,state)=>c.dispatchEvent(new CustomEvent('security-optic-state',{detail:{state}})),state);
+  await setStage('submitting');await page.waitForTimeout(120);const spinning=await picture();
+  await page.waitForTimeout(150);assert.notEqual(await picture(),spinning);
+  await setStage('booked');const settled=await picture();await page.waitForTimeout(120);assert.equal(await picture(),settled);
+
   assert.equal(visible['Issued volume'],'100,000,000');assert.equal(visible['Value per share'],'2.75 CHF');
   assert.equal(visible['Custody reference'],source.source_reference);assert.equal(visible.ISIN,'US0378331005');
   await page.getByRole('button',{name:'Convert Portfolio security',exact:true}).click();
