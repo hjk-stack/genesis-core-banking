@@ -37,7 +37,9 @@ before(async()=>{
 });
 after(async()=>{await browser?.close();await new Promise(resolve=>server?.close(resolve));await db?.close();});
 
-const SELECTS=new Set(['messageType','priority','chargeBearer','settlement','regulatoryCountry','regulatoryCode']);
+// The bank owner, of the currency: "that is the selector for showing the available NOSTRO and Common - Suspens accounts" -
+// chosen from the currencies the accounts hold, as the other choices.
+const SELECTS=new Set(['messageType','priority','chargeBearer','settlement','regulatoryCountry','regulatoryCode','currency']);
 for(const width of [260,390,820,1440])test('the composer on '+(width<500?'a phone':width<1000?'an iPad':'a computer')+' ('+width+'px): form and XML in step, accounts chosen, checked, saved, opened again, a used UETR refused',async()=>{
  const context=await browser.newContext({viewport:{width,height:900}}),page=await context.newPage(),errors=[];
  page.on('pageerror',error=>errors.push(error.message));

@@ -1,5 +1,6 @@
-// The FinTerminal's "Access & 4-Eyes" (src/fin-access.mjs): the administrators the bank owner authorised in avis.land's User access
-// management, by name; the 4-Eyes checker's two PINs, each made here by the administrator holding it and shown with their name; and
+// The FinTerminal's "Access & 4-Eyes" (src/fin-access.mjs): the administrator signed in, by name, alone (the bank owner: "show only the
+// actual bank admin using the interface and not all bank admins at ones"); the 4-Eyes checker's two PINs, each made here by the
+// administrator holding it and shown with their name; and
 // its switch, which only the owner works and which shows the owner's name. The bank owner: "4 Eyes is 2 pins ... the pin creation
 // must be directly on the GUI for both PINs" and "Login se the GUI must sow my name on it".
 const LOOK=30000;
@@ -25,8 +26,8 @@ export function createFinAccess({root=document,request,view=root.defaultView||gl
  }
  function paint(data){
   if(!data||typeof data!=='object')return;
-  const administrators=data.administrators||[],owner=administrators.find(person=>person.owner)?.name||'';
-  names.textContent=[...administrators.filter(person=>person.owner),...administrators.filter(person=>!person.owner)].map(person=>person.name).join(' · ');
+  const owner=data.ownerName||'';
+  names.textContent=data.you?.name||'';
   const on=data.fourEyes?.on===true;
   fourEyes.dataset.state=on?'ON':'OFF';fourEyes.setAttribute('aria-pressed',String(on));
   fourEyes.textContent='4-EYES: '+(on?'ON':'OFF')+((data.fourEyes?.by||owner)?' · '+(data.fourEyes?.by||owner):'');

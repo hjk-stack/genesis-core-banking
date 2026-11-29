@@ -32,7 +32,10 @@ export class FinAccess {
    this.pool.query('SELECT four_eyes,four_eyes_changed_by,four_eyes_changed_at FROM avis_core_v2.fin_terminal_mode WHERE mode_id=1'),
    this.pool.query('SELECT slot,holder_name,set_at,locked_until>now() AS locked FROM avis_core_v2.fin_terminal_pins ORDER BY slot')]);
   const switched=mode.rows[0]||{};
-  return {you:{name:you.name,owner:you.owner===true},administrators:(you.administrators||[]).map(({name,owner})=>({name,owner:owner===true})),
+  // The administrator signed in, by name, alone (the bank owner: "show only the actual bank admin using the interface and not all bank
+  // admins at ones"); the owner's name for the 4-Eyes switch.
+  const ownerName=you.owner===true?you.name:(you.administrators||[]).find(person=>person?.owner===true)?.name||null;
+  return {you:{name:you.name,owner:you.owner===true},ownerName,
    fourEyes:{on:switched.four_eyes===true,by:switched.four_eyes_changed_by||null,at:switched.four_eyes_changed_at?new Date(switched.four_eyes_changed_at).toISOString():null},
    pins:[1,2].map(slot=>{const row=pins.rows.find(item=>Number(item.slot)===slot);
     return {slot,holder:row?.holder_name||null,setAt:row?new Date(row.set_at).toISOString():null,locked:row?.locked===true};})};
