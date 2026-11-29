@@ -28,12 +28,14 @@ html,body{margin:0;min-height:100%;background:var(--fin-ground);color:var(--fin-
 .fin-ledger li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;font-size:12px;color:var(--fin-muted)}
 .fin-ledger li span{min-width:0;overflow-wrap:anywhere}
 .fin-ledger li strong{font:600 15px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fin-text);white-space:nowrap}
-/* The bank's own Ethereum node at the foot of the last page (fin-node.mjs): one line, its light green when caught up, grey while
-   it syncs or starts, red when behind or not reachable. */
+/* The bank's own Ethereum node at the foot of the last page (fin-node.mjs): one line, its light green when caught up, orange while
+   it syncs or starts, red when behind or not reachable. Orange as the node's artwork: asked "Should it turn orange to match the
+   artwork?", the bank owner: "Yea". */
 .fin-node{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:16px 0 0;padding:12px;border:1px solid var(--fin-line);border-radius:8px;background:var(--fin-ground)}
 .fin-node h2{margin:0;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--fin-orange)}
 .fin-node-light{flex:0 0 auto;width:9px;height:9px;border-radius:50%;background:var(--fin-muted)}
 .fin-node[data-state=synced] .fin-node-light{background:var(--fin-right)}
+.fin-node[data-state=syncing] .fin-node-light,.fin-node[data-state=starting] .fin-node-light{background:var(--fin-orange)}
 .fin-node[data-state=behind] .fin-node-light,.fin-node[data-state=unreachable] .fin-node-light{background:var(--fin-wrong)}
 .fin-node-state{font:600 14px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fin-text);overflow-wrap:anywhere}
 .fin-node-detail{min-width:0;font-size:12px;color:var(--fin-muted);overflow-wrap:anywhere}

@@ -33,6 +33,16 @@ test('its words: caught up, syncing, starting, behind, or not reachable',()=>{
  for(const node of [undefined,null,{},{state:'unreachable'},{state:'example'}])assert.equal(nodeWords(node),'Not reachable');
 });
 
+// Asked "Should it turn orange to match the artwork?", the bank owner: "Yea".
+test('its light: green caught up, orange while it syncs or starts, red when behind or not reachable',async()=>{
+ const css=(await readFile(new URL('../public/fin-terminal.css',import.meta.url),'utf8')).replace(/\/\*[\s\S]*?\*\//g,'');
+ const light=state=>[...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+  .filter(([,selector])=>selector.split(',').some(one=>one.trim()==='.fin-node[data-state='+state+'] .fin-node-light'))
+  .map(([,,body])=>/background:([^;}]+)/.exec(body)?.[1]).at(-1);
+ assert.deepEqual(['synced','syncing','starting','behind','unreachable'].map(light),
+  ['var(--fin-right)','var(--fin-orange)','var(--fin-orange)','var(--fin-wrong)','var(--fin-wrong)']);
+});
+
 test('asked when the last page is shown, every 30 seconds while it stays in view, never while hidden',async()=>{
  const dom=await terminal(),doc=dom.window.document,page=doc.querySelector('[data-fin-screen="ip"]'),box=doc.querySelector('[data-fin-node]');
  let answer={node:NODE},next=1;const asked=[],timers=new Map();
