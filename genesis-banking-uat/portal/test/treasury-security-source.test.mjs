@@ -266,7 +266,7 @@ test('ratifying an unlinked opening with an existing portfolio row carries the c
  const {portfolioConverterAssets}=await import('../src/rolling-converter-portfolio-source.mjs');
  const receipt=await source({quantity:'100'}),instrument=await security();
  const original=await core.recordPosition(admin,{userId:'1',securityId:instrument.id,quantity:'100',issuingPrice:'1',marketPrice:'2',reference:key()},key());
- const input={action:'save',bookingId:receipt.booking_id,securityId:instrument.id,positionId:original.id,version:1,userId:'1',name:'Ratified stock',shortName:'RAT',kind:'share',assetClass:'corporate-stock',currency:'CHF',isin:'',cusip:'',wkn:'A12345',denomination:'1',quoteBasis:'UNIT',quantity:'100',issuingPrice:'2',marketPrice:'3.50',portfolioValue:'350',haircut:'7.25',issuerName:'Registered issuer',issuerId:'123456789',deliveryTerms:'Registered wallet only',sellingTerms:'Limit orders',sourceReference:'Corrected reference',dateOfIssue:'2026-06-03',reference:'Board revision'};
+ const input={action:'save',bookingId:receipt.booking_id,securityId:instrument.id,positionId:original.id,version:1,userId:'1',name:'Ratified stock',shortName:'RAT',kind:'share',assetClass:'corporate-stock',currency:'CHF',isin:'',cusip:'',wkn:'A12345',denomination:'1',quoteBasis:'UNIT',quantity:'100',issuingPrice:'2',marketPrice:'3.50',portfolioValue:'350',dedicated:'40',haircut:'7.25',issuerName:'Registered issuer',issuerId:'123456789',deliveryTerms:'Registered wallet only',sellingTerms:'Limit orders',sourceReference:'Corrected reference',dateOfIssue:'2026-06-03',reference:'Board revision'};
  const before=await financialState(),op=key();
  const save=await core.ratifyPortfolioRegister(admin,input,op);
  assert.equal((await position(original.id)).register_terms.deliveryTerms,'Registered wallet only');
@@ -275,16 +275,62 @@ test('ratifying an unlinked opening with an existing portfolio row carries the c
  assert.deepEqual(await core.ratifyPortfolioRegister(admin,input,op),save);
  const assets=async()=>portfolioConverterAssets(await core.list(admin,'securitypositions'),[],await core.list(admin,'treasurypositions'));
  const value=(await assets()).find(a=>a.sourceReference==='Corrected reference');
- assert.ok(value.linked);assert.deepEqual([value.symbol,value.issuerName,value.isinOrWkn,value.issuerId,value.dateOfIssue,value.haircut,value.totalValue,value.amount],['RAT','Registered issuer','A12345','123456789','2026-06-03','7.25','350.00','350.00']);
+ // The converter takes the dedicated converter amount (40 of the 100 units); a haircut is never a Treasury term.
+ assert.ok(value.linked);assert.deepEqual([value.symbol,value.issuerName,value.isinOrWkn,value.issuerId,value.dateOfIssue,value.haircut,value.totalValue,value.amount,value.availableQuantity],['RAT','Registered issuer','A12345','123456789','2026-06-03',undefined,'350.00','140.00','40']);
+ assert.equal('haircut' in (await position(original.id)).register_terms,false);
  await assert.rejects(core.ratifyPortfolioRegister(admin,input,key()),e=>e.code==='POSITION_CHANGED');
- await core.ratifyPortfolioRegister(admin,{...input,version:2,wkn:'',issuerId:'',haircut:'0',sellingTerms:''},key());
+ // A dedicated amount is reserved: the holding cannot be deleted until it is released.
+ await assert.rejects(core.ratifyPortfolioRegister(admin,{...input,version:2,action:'remove'},key()),e=>e.code==='REGISTER_IN_USE');
+ await core.ratifyPortfolioRegister(admin,{...input,version:2,wkn:'',issuerId:'',dedicated:'0',sellingTerms:''},key());
  assert.equal((await position(original.id)).register_terms.sellingTerms,undefined);
- const cleared=(await assets()).find(a=>a.key===value.key);assert.equal(cleared.issuerId,'');assert.equal(cleared.isinOrWkn,'');assert.equal(cleared.haircut,'0');
+ const cleared=(await assets()).find(a=>a.key===value.key);assert.equal(cleared.issuerId,'');assert.equal(cleared.isinOrWkn,'');assert.equal(cleared.amount,'');
  await core.ratifyPortfolioRegister(admin,{...input,version:3,action:'remove'},key());
  assert.ok(!(await assets()).some(a=>a.key===value.key));assert.ok(!(await core.list(admin,'securitypositions')).some(p=>p.position_id===original.id));
  assert.equal((await position(original.id)).register_removed,true);
  assert.equal((await pool.query('SELECT count(*)::int AS n FROM avis_core_v2.portfolio_movements WHERE position_id=$1',[original.id])).rows[0].n,4);
  assert.deepEqual(await financialState(),before);
+});
+
+// The bank owner: "should be called dedicated converter amount and in the treasury should be going to register the dedicated
+// amount (there is a blocking register section)", "Calls 'reserved units'", and "In account selector must be 'Portfolio Account'
+// as the account number is wrong (Yellow marked is the security account)".
+test('the dedicated converter amount joins the reserved units and the Portfolio Account names a Correspondent Bank Register account',async()=>{
+ const {portfolioConverterAssets}=await import('../src/rolling-converter-portfolio-source.mjs');
+ const instrument=await security({name:'Example holding',shortName:'EXH'});
+ const opened=await core.recordPosition(admin,{userId:'1',securityId:instrument.id,quantity:'100',issuingPrice:'1',marketPrice:'2',reference:key()},key());
+ const units=async()=>{const p=await position(opened.id);return [p.quantity,p.reserved_quantity,p.converter_quantity].map(Number);};
+ const register=institutionName=>core.registerCashAccount(admin,{institutionType:'CORRESPONDENT_BANK',institutionName,bic:'EXMPCHZZ',accountNumber:'EXAMPLE-'+key(),currency:'CHF',reference:'Securities Custodial'},key());
+ const custody=await register('Example Custody Bank'),closed=await register('Example Closed Bank');
+ await pool.query('UPDATE avis_core_v2.external_cash_accounts SET is_active=false WHERE cash_account_id=$1',[closed.id]);
+ // 20 units are held by an open order and stay locked whatever the dedicated amount.
+ await pool.query('UPDATE avis_core_v2.portfolio_positions SET reserved_quantity=20 WHERE position_id=$1',[opened.id]);
+ const save=async extra=>{const p=await position(opened.id);return core.ratifyPortfolioRegister(admin,holding({positionId:opened.id,bookingId:p.treasury_booking_id||'',securityId:instrument.id,userId:'1',version:p.version,sourceReference:'EXAMPLE-DEDICATED',...extra}),key());};
+ const refused=(extra,code,field)=>assert.rejects(save(extra),e=>e.code===code&&e.field===field);
+ await save({dedicated:'30',custodyAccountId:custody.id});
+ assert.deepEqual(await units(),[100,50,30]);assert.equal((await position(opened.id)).custody_cash_account_id,custody.id);
+ const listed=(await core.list(admin,'securitypositions')).find(p=>p.position_id===opened.id);
+ assert.deepEqual([Number(listed.converter_quantity),listed.custody_cash_account_id],[30,custody.id]);
+ const [asset]=portfolioConverterAssets([listed],[],await core.list(admin,'treasurypositions'));
+ assert.deepEqual([asset.amount,asset.availableQuantity,asset.totalValue],['60.00','30','200.00']);
+ // The dedicated amount comes only out of the free units; the registered units never fall under the locked ones.
+ await refused({dedicated:'81'},'CONVERTER_AMOUNT_TOO_HIGH','dedicated');
+ await refused({quantity:'40',portfolioValue:'80',dedicated:'30'},'CONVERTER_AMOUNT_TOO_HIGH','dedicated');
+ await refused({quantity:'19',portfolioValue:'38',dedicated:'0'},'SECURITY_QUANTITY_RESERVED','quantity');
+ await refused({dedicated:'1.5'},'SECURITY_QUANTITY_PRECISION','dedicated');
+ // A save that does not name them keeps the dedicated amount and the Portfolio Account.
+ await save({});assert.deepEqual(await units(),[100,50,30]);assert.equal((await position(opened.id)).custody_cash_account_id,custody.id);
+ await save({dedicated:'80'});assert.deepEqual(await units(),[100,100,80]);
+ for(const custodyAccountId of ['not-an-account',randomUUID(),closed.id])await refused({custodyAccountId},'INVALID_FIELD','custodyAccountId');
+ // An account closed after it was picked stays with the holding.
+ await pool.query('UPDATE avis_core_v2.external_cash_accounts SET is_active=false WHERE cash_account_id=$1',[custody.id]);
+ await save({custodyAccountId:custody.id,dedicated:'10'});assert.deepEqual(await units(),[100,30,10]);
+ await save({custodyAccountId:''});assert.equal((await position(opened.id)).custody_cash_account_id,null);
+ // Coins have no converter amount and no custody account.
+ const coin=await security({name:'Example coin',shortName:'EXC',kind:'token'});
+ const token=extra=>core.ratifyPortfolioRegister(admin,holding({securityId:coin.id,userId:'1',name:'Example coin',shortName:'EXC',kind:'token',...extra}),key());
+ await assert.rejects(token({dedicated:'1'}),e=>e.code==='INVALID_FIELD'&&e.field==='dedicated');
+ await pool.query('UPDATE avis_core_v2.external_cash_accounts SET is_active=true WHERE cash_account_id=$1',[custody.id]);
+ await assert.rejects(token({dedicated:'0',custodyAccountId:custody.id}),e=>e.code==='INVALID_FIELD'&&e.field==='custodyAccountId');
 });
 
 test('manual booking, custody assignment, deletion and re-registration use the same audited register',async()=>{

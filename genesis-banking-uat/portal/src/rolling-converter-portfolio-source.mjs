@@ -63,13 +63,16 @@ export function portfolioConverterAssets(rows,metadata=[],treasury=[]){
   const assetClass=manual.assetClass||classes[p?.kind]||'',m=p?matchMetadata(p,metadata,assetClass):null;
   const asset={key,name:text(p?.name||t.asset_name),symbol:text(p?.short_name||t.asset_code,80),assetClass,
    issuerName:text(manual.issuerName??m?.issuerName),issuerId:text(manual.issuerId??m?.issuerId,40),isinOrWkn:text(p?(p.isin||manual.wkn):t.isin,12),
-   currency:text(p?.currency_code,3),amount:p?amountOf(p):'',totalValue:p?amountOf(p,p.quantity):'',
+   // The bank owner: "we only working in tranches even we have in treasury the full amount": the converter takes the dedicated
+   // converter amount set in the holding's editor, never the whole holding.
+   currency:text(p?.currency_code,3),amount:p?amountOf(p,p.converter_quantity??'0'):'',totalValue:p?amountOf(p,p.quantity):'',
    unitValue:p&&positive(p.market_price)&&p.quote_basis==='UNIT'?quantity(p.market_price):p?amountOf(p,'1'):'',
    cusip:text(p?.cusip,9),issuingPrice:quantity(p?.issuing_price),sourceReference:text(manual.sourceReference??t.source_reference??p?.treasury_source_reference),
    dateOfIssue:text(manual.dateOfIssue??m?.dateOfIssue,10),amountOpen:false,
-   quantity:quantity(p?.quantity??t.quantity),availableQuantity:quantity(p?.available_quantity),marketPrice:quantity(p?.market_price),
+   quantity:quantity(p?.quantity??t.quantity),availableQuantity:quantity(p?.converter_quantity),marketPrice:quantity(p?.market_price),
    denomination:quantity(p?.denomination),quoteBasis:text(p?.quote_basis,10),source:'Treasury / Portfolio Management',linked:Boolean(p),...(unresolved?{issuanceEligible:false}:{})};
-  if(manual.haircut)asset.haircut=manual.haircut;
+  // "for holdings Haircut must be off from treasury ... The haircut is to be registered in the left side of the converter":
+  // the haircut comes with each conversion, never from the Treasury register.
   const revision=hash(JSON.stringify([String(p?.version??''),asset]));
   return {...asset,revision,...(p?{positionRef:positionKey(p.position_id),artId:hash('AVISPay security art v1:'+p.security_id.toLowerCase())}:{})};
  });

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {PGlite} from '@electric-sql/pglite';
-import {Keypair,Transaction} from '@solana/web3.js';
+import {Keypair,SystemProgram,Transaction} from '@solana/web3.js';
 import {TOKEN_PROGRAM_ID,ASSOCIATED_TOKEN_PROGRAM_ID} from '@solana/spl-token';
 import {PROGRAM_ID as METADATA_PROGRAM} from '@metaplex-foundation/mpl-token-metadata';
 import bs58 from 'bs58';
@@ -46,6 +46,8 @@ test('prepared Treasury record signs to its existing wallet, retries the same by
  const core=new EvmWalletTransfers(pool,{secretEnv:env,chain});
  const security=await core.addSecurity(actor,{name:'Fixture Treasury shares',shortName:'FXT',kind:'share',currency:'CHF',denomination:'1',quoteBasis:'UNIT',isin:metadata[0].isinOrWkn},randomUUID());
  const {bookingId,positionId}=await core.bookTreasurySecurity(actor,{sourceMode:'MANUAL',securityId:security.id,userId:'1',quantity:'80',issuingPrice:'1.5',marketPrice:'2.5',reference:'test custody'},randomUUID());
+ // The holding editor's dedicated converter amount (saved through the register in test/treasury-security-source.test.mjs).
+ await query('UPDATE avis_core_v2.portfolio_positions SET reserved_quantity=80,converter_quantity=80 WHERE position_id=$1',[positionId]);
  const registerWallet=async(user)=>{
   const w=newWallet('SOLANA');
   const address=(await query("INSERT INTO avis_core_v2.user_deposit_addresses(user_id,network,public_address) VALUES($1,'SOLANA',$2) RETURNING address_id::text AS id",[user,w.address])).rows[0];
@@ -75,6 +77,10 @@ test('prepared Treasury record signs to its existing wallet, retries the same by
  record.solana.volume='171';
  await assert.rejects(invoke(),/differs from the registered net collateral/);
  record.solana.volume='170';
+ // The haircut typed on the converter is the one the record was prepared with; never another.
+ record.treasurySnapshot=portfolioSnapshot({...a,haircut:'10.00'});
+ await assert.rejects(invoke(),/differs from the prepared token record/);
+ record.treasurySnapshot=portfolioSnapshot({...a,haircut:'15.00'});
  const quote=await invoke();assert.deepEqual(quote.wallets,[wallet]);
  const issue={action:'issue',addressId:wallet.id,revision:quote.revision},refresh={action:'refresh'};
  await assert.rejects(invoke({...issue,addressId:extraId}),/existing Solana wallet/);
@@ -82,7 +88,8 @@ test('prepared Treasury record signs to its existing wallet, retries the same by
  const mainnet=cluster;cluster='devnet';await assert.rejects(invoke(issue),/mainnet/);cluster=mainnet;
  await assert.rejects(invoke(issue),/lost RPC response/);
  const signed=await invoke(refresh);assert.equal(signed.status,'SIGNED');assert.deepEqual(receipts,[]);
- assert.equal((await query('SELECT reserved_quantity::int AS n FROM avis_core_v2.portfolio_positions WHERE position_id=$1',[positionId])).rows[0].n,80);
+ // Signing hands the dedicated units to this issuance: they stay reserved, the converter amount is used up.
+ assert.deepEqual((await query('SELECT reserved_quantity::int AS r,converter_quantity::int AS c FROM avis_core_v2.portfolio_positions WHERE position_id=$1',[positionId])).rows[0],{r:80,c:0});
  const tx=Transaction.from(Buffer.from(wire,'base64')),ata=tx.instructions[4].keys[1].pubkey.toBase58();
  receipt={transaction:[wire,'base64'],blockTime:1800000000,meta:{err:null,postTokenBalances:[{accountIndex:tx.compileMessage().accountKeys.findIndex(k=>k.toBase58()===ata),mint:signed.mint,owner:other.address,uiTokenAmount:{decimals:6,amount:'170000000'}}]}};
  await assert.rejects(invoke(refresh),/receipt does not match/);
@@ -153,4 +160,27 @@ test('prepared Treasury record signs to its existing wallet, retries the same by
  assert.equal(Number((await portfolioWallet(core,ownerPosition)).spendable),169.25);
  await core.revokeWalletTrading(actor,{delegationId:delegate.id||delegate.delegationId},randomUUID());
  assert.equal(Number((await portfolioWallet(core,ownerPosition)).spendable),169.5);
+});
+
+test('an issuance that never lands hands its units back to the dedicated converter amount; they stay reserved',async t=>{
+ const sql=new PGlite();t.after(()=>sql.close());
+ const query=(...args)=>sql.query(...args),client={query,exec:s=>sql.exec(s),release(){}},pool={query,connect:async()=>client};
+ await migrate(client);
+ const payer=Keypair.generate(),tx=new Transaction({feePayer:payer.publicKey,recentBlockhash:Keypair.generate().publicKey.toBase58()});
+ tx.add(SystemProgram.transfer({fromPubkey:payer.publicKey,toPubkey:payer.publicKey,lamports:1}));tx.sign(payer);
+ const answers={getGenesisHash:'5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',getTransaction:null,getBlockHeight:300,getSignatureStatuses:{value:[null]},
+  isBlockhashValid:{context:{slot:40},value:false},getAccountInfo:{value:null}};
+ const chain={request:async(network,method)=>{assert.equal(network,'SOLANA');assert.ok(method in answers,method);return answers[method];}};
+ const core=new EvmWalletTransfers(pool,{secretEnv:{AVIS_WALLET_ENCRYPTION_KEY:'offline-solana-regression-key-for-generated-wallet'},chain}),actor={id:'converter-test',admin:true};
+ const security=await core.addSecurity(actor,{name:'Fixture Treasury shares',shortName:'FXT',kind:'share',currency:'CHF',denomination:'1',quoteBasis:'UNIT',isin:'US0378331005'},randomUUID());
+ const {positionId}=await core.bookTreasurySecurity(actor,{sourceMode:'MANUAL',securityId:security.id,userId:'1',quantity:'80',issuingPrice:'1.5',marketPrice:'2.5',reference:'test custody'},randomUUID());
+ // 30 dedicated units went to the signed issuance; 50 more were dedicated afterwards.
+ await query('UPDATE avis_core_v2.portfolio_positions SET reserved_quantity=80,converter_quantity=50 WHERE position_id=$1',[positionId]);
+ const address=(await query("INSERT INTO avis_core_v2.user_deposit_addresses(user_id,network,public_address) VALUES(1,'SOLANA',$1) RETURNING address_id",[payer.publicKey.toBase58()])).rows[0];
+ const id='AVRT-20261129-ABC123';
+ await query(`INSERT INTO avis_core_v2.solana_rolling_issuances(record_id,token_name,position_id,source_quantity,address_id,wallet_address,mint,token_account,signature,transaction_base64,last_valid_height,status)
+  VALUES($1,'Fixture',$2,30,$3,$4,'fixture-mint','fixture-account',$5,$6,200,'SIGNED')`,[id,positionId,address.address_id,payer.publicKey.toBase58(),bs58.encode(tx.signature),tx.serialize().toString('base64')]);
+ const result=await solanaBooking(core)({id,actor,method:'POST',body:{action:'refresh'},key:randomUUID(),readTerms:async()=>assert.fail('no terms are read'),publish:async()=>assert.fail('nothing is published')});
+ assert.equal(result.status,'FAILED');
+ assert.deepEqual((await query('SELECT reserved_quantity::int AS r,converter_quantity::int AS c FROM avis_core_v2.portfolio_positions WHERE position_id=$1',[positionId])).rows[0],{r:80,c:80});
 });

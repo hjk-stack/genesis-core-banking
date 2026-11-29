@@ -6,13 +6,13 @@ import {treasuryRegisterTable} from '../public/portfolio.mjs';
 import {createRollingConverterAdminClient,legacyConversionAction,BANK_CONVERTER_PREFIX} from '../src/rolling-converter-admin-client.mjs';
 import {verifyConverterRequest,CONVERTER_ADMIN_PREFIX} from '../src/rolling-converter-service-auth.mjs';
 import {portfolioConverterAssets,portfolioKey,positionKey} from '../src/rolling-converter-portfolio-source.mjs';
-import {allowedConverterMessage} from '../public/rolling-converter-admin.mjs';
+import {allowedConverterMessage,conversionRequest} from '../public/rolling-converter-admin.mjs';
 const env={AVIS_ROLLING_CONVERTER_SECRET:'fixture-only-rolling-converter-key-not-production'};
 const actor={id:'fixture-admin',admin:true};
 const bookingId='44444444-4444-4444-8444-444444444444',stockBooking='55555555-5555-4555-8555-555555555555';
-const position={user_id:'1',treasury_booking_id:bookingId,position_id:'11111111-1111-4111-8111-111111111111',security_id:'22222222-2222-4222-8222-222222222222',account_role:'INSTITUTION',name:'Registered bond',short_name:'GENESIS',isin:'USU3712QAA05',kind:'bond',currency_code:'USD',quantity:'500000.000000000000000000',available_quantity:'400000.000000000000000000',market_price:'98.000000000000000000',denomination:'1000.000000000000000000',quote_basis:'PERCENT',version:7};
+const position={user_id:'1',treasury_booking_id:bookingId,position_id:'11111111-1111-4111-8111-111111111111',security_id:'22222222-2222-4222-8222-222222222222',account_role:'INSTITUTION',name:'Registered bond',short_name:'GENESIS',isin:'USU3712QAA05',kind:'bond',currency_code:'USD',quantity:'500000.000000000000000000',available_quantity:'100000.000000000000000000',converter_quantity:'400000.000000000000000000',market_price:'98.000000000000000000',denomination:'1000.000000000000000000',quote_basis:'PERCENT',version:7};
 const metadata=[{isinOrWkn:position.isin,assetClass:'bond',currency:'USD',issuerName:'GENESIS Collateral House Company',issuerId:'529900OWORDQKD4NG590',dateOfIssue:'2026-06-03',canonical:true,amount:'5000000000.00'}];
-const stock={...position,treasury_booking_id:stockBooking,position_id:'33333333-3333-4333-8333-333333333333',kind:'share',name:'AVISPay PLC shares',short_name:'AVIPSTN',isin:null,quantity:'100000000.000000000000000000',available_quantity:'100000000.000000000000000000',market_price:'0',currency_code:'CHF',quote_basis:'UNIT',denomination:'1'};
+const stock={...position,treasury_booking_id:stockBooking,position_id:'33333333-3333-4333-8333-333333333333',kind:'share',name:'AVISPay PLC shares',short_name:'AVIPSTN',isin:null,quantity:'100000000.000000000000000000',available_quantity:'0',converter_quantity:'100000000.000000000000000000',market_price:'0',currency_code:'CHF',quote_basis:'UNIT',denomination:'1'};
 const treasury=[{booking_id:bookingId,position_id:position.position_id,security_id:position.security_id,owner_user_id:'1',asset_class:'SECURITY',asset_name:position.name,quantity:position.quantity,destination:'TREASURY_PORTFOLIO'},{booking_id:stockBooking,position_id:stock.position_id,security_id:stock.security_id,owner_user_id:'1',asset_class:'SECURITY',asset_name:stock.name,quantity:stock.quantity,destination:'TREASURY_PORTFOLIO'}];
 test('Treasury-linked portfolio holdings alone supply quantity, market value, identity and source; no new balances',()=>{
  const rows=[position,stock,{...position,position_id:randomUUID(),kind:'token'},{...position,position_id:randomUUID(),kind:'crypto'},{...position,position_id:randomUUID(),account_role:'CUSTOMER'},{...position,position_id:randomUUID(),quantity:'0'}];
@@ -27,6 +27,14 @@ test('Treasury-linked portfolio holdings alone supply quantity, market value, id
  assert.equal(JSON.stringify(assets).includes(position.position_id),false);
  assert.deepEqual(rows,before);
  assert.notEqual(portfolioConverterAssets([{...position,version:8}],metadata,treasury)[0].revision,assets[0].revision);
+ // The bank owner: "we only working in tranches even we have in treasury the full amount": only the dedicated converter
+ // amount converts - never the units free in the holding, and nothing when no amount is dedicated.
+ for(const [converter_quantity,units] of [['0','0'],[undefined,'']]){
+  const [none]=portfolioConverterAssets([{...position,converter_quantity}],metadata,treasury);
+  assert.deepEqual([none.amount,none.availableQuantity,none.totalValue],['',units,'490000000.00']);
+ }
+ assert.deepEqual(['amount','availableQuantity'].map(k=>portfolioConverterAssets([{...position,converter_quantity:'10000'}],metadata,treasury)[0][k]),['9800000.00','10000']);
+ assert.equal(portfolioConverterAssets([{...position,register_terms:{haircut:'7.25'}}],metadata,treasury)[0].haircut,undefined);
 });
 test('only the authorized bank administration can prepare a freshly resolved portfolio snapshot',async()=>{
  let calls=0,positions=[position],posted=null;
@@ -48,7 +56,7 @@ test('only the authorized bank administration can prepare a freshly resolved por
   assert.ok((await request({...input,...changes})).status>=400);
  }
  assert.equal(calls,1);
- positions=[{...position,available_quantity:'200000',version:8}];
+ positions=[{...position,converter_quantity:'200000',version:8}];
  assert.equal((await request(input)).status,409);
  assert.equal(posted,null);
  positions=[position];
@@ -62,6 +70,12 @@ test('bridge messages are confined to current portfolio selections and retired i
  assert.equal(allowedConverterMessage('/assets',undefined),true);
  assert.equal(allowedConverterMessage('/records',{asset:asset.key,revision:asset.revision}),true);
  assert.equal(allowedConverterMessage('/records',{asset:asset.key,revision:asset.revision,amount:'1000'}),false);
+ assert.equal(allowedConverterMessage('/records',{asset:asset.key,revision:asset.revision,haircut:'12.5'}),true);
+ const convert={type:'avis-rolling-convert',asset:asset.key,revision:asset.revision};
+ assert.deepEqual(conversionRequest({...convert,haircut:'12,5'},asset.key),{asset:asset.key,revision:asset.revision,haircut:'12,5'});
+ assert.deepEqual(conversionRequest(convert,asset.key),{asset:asset.key,revision:asset.revision});
+ for(const message of [{...convert,haircut:'abc'},{...convert,haircut:12.5},{...convert,haircut:'100'},{...convert,revision:'x'},{...convert,type:'other'}])assert.equal(conversionRequest(message,asset.key),null);
+ assert.equal(conversionRequest(convert,positionKey(position.position_id)),null);
  assert.equal(allowedConverterMessage('/records/AVRT-20261128-A1B2C3/loop',{legs:4,channels:2,legValue:'25'}),true);
  for(const path of ['/records/../wallets','/records?x=1','https://evil.invalid','/portfolio/positions'])assert.equal(allowedConverterMessage(path,{}),false);
  for(const action of ['HUB','DEPLOY','CAP','MINT'])assert.equal(legacyConversionAction(action),true);
@@ -93,11 +107,11 @@ test('Treasury and Portfolio Management are one private banking workspace; sourc
 });
 
 test('stock value per share and full holding value are separate from available collateral',()=>{
- const share={...stock,market_price:'2.75',issuing_price:'1.00',cusip:'',available_quantity:'80000000'};
+ const share={...stock,market_price:'2.75',issuing_price:'1.00',cusip:'',converter_quantity:'80000000'};
  const result=portfolioConverterAssets([share],metadata,[{...treasury[1],source_reference:'recorded custody receipt'}])[0];
  assert.equal(result.unitValue,'2.75');assert.equal(result.totalValue,'275000000.00');assert.equal(result.amount,'220000000.00');
  assert.equal(result.issuingPrice,'1');assert.equal(result.sourceReference,'recorded custody receipt');
- assert.equal(portfolioConverterAssets([{...share,available_quantity:'0'}],metadata,[treasury[1]])[0].totalValue,'275000000.00');
+ assert.equal(portfolioConverterAssets([{...share,converter_quantity:'0'}],metadata,[treasury[1]])[0].totalValue,'275000000.00');
 });
 
 test('bank settlement publishes signed receipts privately; browser routes cannot supply a receipt or signing instruction',async()=>{
@@ -151,21 +165,27 @@ test('catalogue recovery enriches an unchanged selection while stale valuations 
  assert.equal(writes[0].revision,enriched.revision);
  catalogue=[{...metadata[0],dateOfIssue:'2026-06-04'}];
  assert.equal((await prepare(enriched)).status,409);
- rows=[{...position,available_quantity:'200000'}];
+ rows=[{...position,converter_quantity:'200000'}];
  assert.equal((await prepare(bankOnly)).status,409);
  assert.equal(writes.length,1);
 });
 
-test('ratified position terms feed the signed converter without an Exchange catalogue read',async()=>{
+test('ratified position terms feed the signed converter without an Exchange catalogue read; the haircut comes with the conversion',async()=>{
  let snapshot;
+ // A haircut left in older register terms is not a Treasury term any more ("for holdings Haircut must be off from treasury").
  const row={...position,register_terms:{issuerName:'Ratified issuer',issuerId:'ABCD',dateOfIssue:'2026-05-01',haircut:'4.25'}};
  const req=createRollingConverterAdminClient({env,readPositions:async()=>[row],readTreasury:async()=>[{...treasury[0],manually_ratified:true}],fetcher:async(url,options)=>{
   assert.equal(options.method,'POST');snapshot=JSON.parse(options.body).portfolio;return Response.json({status:'PREPARED'},{status:201});
  }});
  const base={actor,privateDesk:true},list=await req({...base,method:'GET',path:BANK_CONVERTER_PREFIX+'/assets'});
- const [asset]=list.data.assets;
- const response=await req({...base,method:'POST',path:BANK_CONVERTER_PREFIX+'/records',body:{asset:asset.key,revision:asset.revision},idempotencyKey:randomUUID()});
- assert.equal(response.status,201);assert.deepEqual([snapshot.issuerName,snapshot.dateOfIssue,snapshot.haircut,snapshot.amount],['Ratified issuer','2026-05-01','4.25','392000000.00']);
+ const [asset]=list.data.assets;assert.equal(asset.haircut,undefined);
+ const prepare=extra=>req({...base,method:'POST',path:BANK_CONVERTER_PREFIX+'/records',body:{asset:asset.key,revision:asset.revision,...extra},idempotencyKey:randomUUID()});
+ assert.equal((await prepare({})).status,201);assert.equal('haircut' in snapshot,false);
+ assert.equal((await prepare({haircut:'12,5'})).status,201);
+ assert.deepEqual([snapshot.issuerName,snapshot.dateOfIssue,snapshot.haircut,snapshot.amount,snapshot.revision],['Ratified issuer','2026-05-01','12.50','392000000.00',asset.revision]);
+ snapshot=null;
+ for(const haircut of ['95.01','abc','1.234','-1',''])assert.equal((await prepare({haircut})).status,400);
+ assert.equal(snapshot,null);
 });
 
 test('a directly registered Portfolio Management position feeds the selector, wallet and conversion without a legacy opening receipt',async()=>{
@@ -175,7 +195,7 @@ test('a directly registered Portfolio Management position feeds the selector, wa
   readWallet:p=>({positionId:p.position_id}),fetcher:async(_url,options)=>{snapshots.push(JSON.parse(options.body));return Response.json({id:'selected'},{status:201});}});
  const call=(suffix,options)=>request({method:'GET',path:BANK_CONVERTER_PREFIX+suffix,actor,privateDesk:true,...options});
  const {data:{assets}}=await call('/assets');assert.equal(assets.length,1);
- const [a]=assets;assert.deepEqual([a.key,a.amount,a.totalValue,a.unitValue,a.currency,a.haircut],[key,'10000000000.00','10000000000.00','100','CHF','15']);
+ const [a]=assets;assert.deepEqual([a.key,a.amount,a.totalValue,a.unitValue,a.currency,a.haircut],[key,'10000000000.00','10000000000.00','100','CHF',undefined]);
  assert.deepEqual((await call('/wallet/'+key)).data,{positionId:manual.position_id,asset:key,name:manual.name});
  assert.equal((await call('/wallet/'+key,{privateDesk:false})).status,403);
  assert.equal((await call('/records',{method:'POST',idempotencyKey:randomUUID(),body:{asset:key,revision:a.revision}})).status,201);
@@ -211,6 +231,22 @@ test('one bank confirmation prepares the named security and issues only to its i
  assert.equal((await handler({...input,body:{...input.body,address:'7'.repeat(42)}})).status,409);
  assert.deepEqual(actions,[]);
  assert.deepEqual((await handler(input)).data,{id,status:'SIGNED'});assert.deepEqual(actions,['prepare','issue']);
+});
+
+test('the haircut typed on the converter travels with one conversion and never books a record prepared under another',async()=>{
+ const row={...position,register_terms:{issuerName:'Fixture issuer',haircut:'4.25'}},address='8'.repeat(42),id='AVRT-20261128-ABCDEF';
+ const asset=portfolioConverterAssets([row],[],treasury)[0],actions=[];let prepared='7.50';
+ const handler=createRollingConverterAdminClient({env,readPositions:async()=>[row],readTreasury:async()=>treasury,readWallet:async()=>({wallets:[{id:'52',address}]}),
+  fetcher:async(_url,opts)=>{actions.push('prepare '+JSON.parse(opts.body).portfolio.haircut);return Response.json({id,assetKey:asset.key,haircutPct:prepared},{status:201});},
+  booking:async({method})=>{if(method==='GET')return {status:'PREPARED',revision:asset.revision,wallets:[{id:'52',address}]};actions.push('issue');return {id,status:'SIGNED'};}});
+ const convert=extra=>handler({actor,privateDesk:true,method:'POST',path:BANK_CONVERTER_PREFIX+'/convert',idempotencyKey:randomUUID(),body:{asset:asset.key,revision:asset.revision,address,...extra}});
+ for(const haircut of ['95.01','x','','1.234',{}])assert.equal((await convert({haircut})).status,422);
+ assert.deepEqual(actions,[]);
+ assert.deepEqual((await convert({haircut:'7,5'})).data,{id,status:'SIGNED'});assert.deepEqual(actions,['prepare 7.50','issue']);
+ // A record still prepared under another haircut is never issued under the one typed now.
+ prepared='10.00';actions.length=0;
+ const stale=await convert({haircut:'7.5'});
+ assert.equal(stale.status,409);assert.match(stale.data.message,/10\.00 % haircut/);assert.deepEqual(actions,['prepare 7.50']);
 });
 
  test('confirmation status remains independent of the hidden animation status',()=>{
