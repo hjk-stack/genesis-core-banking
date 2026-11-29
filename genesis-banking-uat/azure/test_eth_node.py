@@ -35,6 +35,8 @@ SYNCING = {'geth': 'active', 'lighthouse': 'active', 'block': 0, 'peers': 7, 'sy
 INSTALLED = {'geth': '1.17.10', 'lighthouse': 'v8.3.3', 'lighthouse_sha256': 'ab' * 32, 'data_gib': 1007}
 WRITES = ('create', 'update', 'delete', 'attach', 'invoke', 'add-record', 'remove-record')
 ZONE_ID = NETWORK + 'privateDnsZones/' + node.ZONE
+DISK_ID = GROUP + '/providers/Microsoft.Compute/disks/genesis-eth-node-data'
+VM_ID = GROUP + '/providers/Microsoft.Compute/virtualMachines/' + VM
 
 
 def answer(result=None, said=()):
@@ -53,8 +55,9 @@ class FakeAzure:
 
     def __init__(self, members=1, disk=True, running=True, node_prefix='172.16.0.0/24', rules=(SSH, OUTBOUND), joined=False,
                  mode='Flexible', installed=INSTALLED, status=SYNCING, install_said=(), named=False, record_ip='172.16.0.4',
-                 dns=()):
+                 dns=(), size_listed=True, existing_disk=False):
         self.members, self.disk, self.running, self.node_prefix, self.mode = members, disk, running, node_prefix, mode
+        self.size_listed, self.existing_disk = size_listed, existing_disk
         self.rules = [dict(rule) for rule in rules]
         self.joined, self.installed, self.status, self.install_said = joined, installed, status, install_said
         self.named, self.record_ip, self.dns = named, record_ip, list(dns)
@@ -73,14 +76,20 @@ class FakeAzure:
             return ([{'name': VM + str(index or ''), 'virtualMachineScaleSet': {'id': SCALE_SET_ID}} for index in range(self.members)]
                     + [{'name': 'another-machine', 'virtualMachineScaleSet': None}])
         if args[:2] == ('vm', 'show'):
-            disks = [{'lun': 1, 'name': 'genesis-eth-node_data', 'diskSizeGb': 1024,
-                      'managedDisk': {'storageAccountType': 'PremiumV2_LRS'}}] if self.disk else []
+            disks = [{'lun': 1, 'name': 'genesis-eth-node-data', 'diskSizeGb': 1024 if self.size_listed else None,
+                      'managedDisk': {'storageAccountType': 'PremiumV2_LRS', 'id': DISK_ID}}] if self.disk else []
             if self.disk == 2:
                 disks.insert(0, {'lun': 0, 'name': 'genesis-eth-node_first', 'diskSizeGb': 1024,
                                  'managedDisk': {'storageAccountType': 'Premium_LRS'}})
             return {'name': VM, 'location': 'italynorth', 'zones': ['1'], 'hardwareProfile': {'vmSize': 'Standard_E2s_v6'},
                     'powerState': 'VM running' if self.running else 'VM deallocated', 'storageProfile': {'dataDisks': disks},
                     'networkProfile': {'networkInterfaces': [{'id': NIC}]}}
+        if args[:2] == ('disk', 'show'):
+            assert args[args.index('--ids') + 1] == DISK_ID
+            return {'id': DISK_ID, 'name': 'genesis-eth-node-data', 'diskSizeGB': 1024, 'managedBy': VM_ID}
+        if args[:2] == ('disk', 'list'):
+            return [{'name': 'another-disk', 'diskSizeGB': 64}] + (
+                [{'id': DISK_ID, 'name': 'genesis-eth-node-data', 'diskSizeGB': 1024, 'managedBy': VM_ID}] if self.existing_disk else [])
         if args[:3] == ('network', 'nic', 'show'):
             return {'id': NIC, 'networkSecurityGroup': {'id': NSG},
                     'ipConfigurations': [{'subnet': {'id': SUBNET}, 'privateIPAddress': '172.16.0.4'}]}
@@ -221,6 +230,28 @@ class EthNodeTests(unittest.TestCase):
         self.assertEqual(attach[:3], ('vm', 'disk', 'attach'))
         self.assertEqual([fake.value(attach, flag) for flag in ('--vm-name', '--name', '--lun', '--caching')],
                          [VM, 'genesis-eth-node-data', '0', 'None'])
+
+    def test_a_disk_the_machine_lists_without_its_size_is_read_from_the_disk_and_never_made_twice(self):
+        # Seen after the first apply: Azure listed the attached Premium SSD v2 disk without its size, plan said "none",
+        # and a second apply would have made the disk again.
+        quiet = FakeAzure(size_listed=False)
+        self.assertIn('Data disk: 1024 GiB on LUN 1, kept.', run(quiet, 'plan'))
+        self.assertEqual(quiet.writes(), [])
+        bank_only = {'name': 'bank-rpc-only', 'direction': 'Inbound', 'access': 'Allow', 'priority': 100, 'protocol': 'Tcp',
+                     'sourceAddressPrefix': '10.60.0.0/23', 'destinationAddressPrefix': '*', 'destinationPortRange': '8545'}
+        closed = {'name': 'no-other-inbound', 'direction': 'Inbound', 'access': 'Deny', 'priority': 4096, 'protocol': '*',
+                  'sourceAddressPrefix': '*', 'destinationAddressPrefix': '*', 'destinationPortRange': '*'}
+        into_bank = {'name': 'no-way-into-bank', 'direction': 'Outbound', 'access': 'Deny', 'priority': 100, 'protocol': '*',
+                     'sourceAddressPrefix': '*', 'destinationAddressPrefixes': ['10.60.0.0/16'], 'destinationPortRange': '*'}
+        second = FakeAzure(size_listed=False, rules=(bank_only, closed, into_bank), joined=True)
+        run(second, 'apply')
+        self.assertFalse([call for call in second.writes() if call[:2] in (('disk', 'create'), ('vm', 'disk'))])
+        # A disk of the job's name that the machine does not list at all: apply stops before any change.
+        hidden = FakeAzure(disk=False, existing_disk=True)
+        with self.assertRaises(node.Refused) as stopped:
+            run(hidden, 'apply')
+        self.assertIn('genesis-eth-node-data exists already', str(stopped.exception))
+        self.assertEqual(hidden.writes(), [])
 
     def test_a_second_run_changes_no_rule_and_no_network_and_installs_again(self):
         bank_only = {'name': 'bank-rpc-only', 'direction': 'Inbound', 'access': 'Allow', 'priority': 100, 'protocol': 'Tcp',
