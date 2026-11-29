@@ -1,7 +1,7 @@
 import {createAbiqGenerator} from './abiq-generator.mjs';
 import {createCryptoWorkspace} from './crypto-workspace.mjs';
 import {readExchangeIntent} from './exchange-intent.mjs';
-import {createPortfolio,securitiesTable,stockRegisterTable,treasuryRegisterTable,securityOrdersTable,securityBookTable} from './portfolio.mjs';
+import {createPortfolio,securitiesTable,securityTiles,coinTiles,treasuryRegisterTable,securityOrdersTable,securityBookTable} from './portfolio.mjs';
 import {nostroRegisterTable,nostroMovementsTable,intermediaryFields,bindIntermediaryFields,combinedNostroInput,createNostroStatements} from './nostro-clearing.mjs';
 import {checkoutIpRegister,checkoutIpAdminControls,createCheckoutIpAdminControls,bindCheckoutIp,checkoutIpHandlerUrl,checkoutIpFingerprint,replaceCheckoutIpRegister,createCheckoutIpProof,expireCheckoutIpControls} from './checkout-ip.mjs';
 import {finTerminalControls,createFinTerminalSwitch,FIN_TERMINAL_CHANNEL,FIN_TERMINAL_PATH,FIN_TERMINAL_RETURN} from './fin-terminal-switch.mjs';
@@ -281,7 +281,7 @@ clearing:[['provider_reference','Statement'],['currency_code','Currency'],['open
 const pages={
 fx:{title:'Fiat converter',subtitle:'AVISPay treasury quotes, commission and settlement between your currency accounts.',actions:[['fxquote','Get quote'],['fxexecute','Execute conversion'],['fxcancel','Cancel quote'],['fxrefresh','Refresh reference rates']],views:[['fxquotes','Conversion quotes & settlements'],['fxrates','Published reference rates']]},
 accounts:{title:'Accounts & ABIQ',subtitle:'Account summaries, currency accounts and backoffice account management.',actions:[['customer','Open account'],['currency','Add currencies'],['abiqgenerator','Generate ABIQ number'],['accountcleanup','Review legacy accounts'],['customerprofile','Account holder details'],['suspense','Move to suspense'],['cashaccount','Register NOSTRO']],views:[['accountsummaries','Account summary'],['backofficeaccounts','Backoffice accounts'],['nostroclearing','NOSTRO Clearing'],['nostromovements','Internal clearing ledger']]},
-portfolio:{title:'Portfolio management',subtitle:'Securities, investment values and exchange orders.',actions:[['recordsecurity','Record holding'],['buysecurity','Buy'],['sellsecurity','Sell'],['syncsecurities','Refresh Green Bond catalogue']],views:[['treasurypositions','AVISPay PLC Treasury opening positions'],['securitypositions','Securities portfolio'],['securityorders','Exchange orders'],['exchangebook','AVISPay Exchange'],['portfolio','Portfolio holdings']]},
+portfolio:{title:'Portfolio management',subtitle:'Securities, investment values and exchange orders.',actions:[['recordsecurity','Record holding'],['buysecurity','Buy'],['sellsecurity','Sell'],['syncsecurities','Refresh Green Bond catalogue']],views:[['treasurypositions','AVISPay PLC Treasury opening positions'],['securitypositions','Securities portfolio'],['securityorders','Exchange orders'],['exchangebook','AVISPay Exchange'],['portfolio','Coins Holdings']]},
 payments:{title:'Payments',subtitle:'Register, review and transfer payments from your accounts.',actions:[['newpayment','New payment']],views:[['checkoutip','IP-to-IP checkout activations'],['checkoutipaccounts','IP-to-IP receiving accounts'],['nostroclearing','Registered correspondent banks'],['paymentregister','Payment register'],['bankpayments','Bank payments & settlement'],['bankroutes','IBAN to ABIQ routing'],['transactions','Account activity']]},
 marketplace:{title:'Marketplace City',subtitle:'Business shops, multi-shop checkout and escrow settlement.',actions:[['shop','Register shop'],['checkout','Create checkout'],['release','Release escrow'],['refund','Refund checkout']],views:[['shops','Merchant shops'],['checkouts','Checkout & settlement']]},
 cards:{title:'Cards',subtitle:'Card accounts, balances and payment activity.',actions:[['issuecard','Activate card account'],['loadcard','Load card'],['externalcard','Register external card'],['loadexternal','Load external card'],['card','Register existing card'],['redeemcode','Redeem card code'],['cancelcode','Release coded debit'],['opencardmessage','Open encrypted card'],['offlinekeys','Offline keys'],['allowance','Offline allowance'],['offlineclose','Release allowance']],views:[['cardaccounts','Card accounts'],['codedcards','Code-secured card debits'],['offlinegrants','Offline allowances']]},
@@ -350,7 +350,9 @@ html+=results.map((r,i)=>{
  if(view==='terminals')return posTerminalsTable(rows);
  if(view==='cardaccounts')return cardAccountTable(rows);
  if(view==='treasurypositions'&&unifiedTreasuryPage())return treasuryRegisterTable(rows);
- if(view==='securitypositions')return (identity.admin?stockRegisterTable(cache.treasurypositions,rows):'')+securitiesTable(rows,identity.admin);
+ // The bank owner: "Redesign the pages into a modern treasury page. All different holdings are in popup tiles" (portfolio.mjs).
+ if(view==='securitypositions')return unifiedTreasuryPage()?securityTiles(rows):securitiesTable(rows,identity.admin);
+ if(view==='portfolio'&&unifiedTreasuryPage())return coinTiles(rows);
  if(view==='securityorders')return securityOrdersTable(rows);
  if(view==='exchangebook')return securityBookTable(rows);
  return table(view,page.views[i][1],rows)+(view==='portfolio'&&!rows.length?'<p class="panel-empty">No investment holdings recorded yet.</p>':'');
