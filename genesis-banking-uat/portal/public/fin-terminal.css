@@ -39,6 +39,13 @@ html,body{margin:0;min-height:100%;background:var(--fin-ground);color:var(--fin-
 .fin-node[data-state=behind] .fin-node-light,.fin-node[data-state=unreachable] .fin-node-light{background:var(--fin-wrong)}
 .fin-node-state{font:600 14px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fin-text);overflow-wrap:anywhere}
 .fin-node-detail{min-width:0;font-size:12px;color:var(--fin-muted);overflow-wrap:anywhere}
+/* The node's artwork under its line (fin-node-art.mjs): turned by dragging, zoomed by pinching or scrolling; a tapped part's
+   live figure floats over it. */
+.fin-node-art{position:relative;flex:1 0 100%;height:360px;margin-top:4px;border-radius:6px;overflow:hidden}
+.fin-node-art canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+.fin-node-art canvas:active{cursor:grabbing}
+.fin-node-figure{position:absolute;z-index:1;max-width:calc(100% - 12px);padding:4px 8px;border:1px solid var(--fin-line);border-radius:6px;background:var(--fin-panel);font:600 12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fin-text);text-align:center;pointer-events:none}
+@media(max-width:640px){.fin-node-art{height:260px}}
 .fin-terminal-screens button{flex:0 0 auto;padding:7px 12px;border:1px solid var(--fin-line);border-radius:7px;background:transparent;color:var(--fin-muted);font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
 .fin-terminal-screens button:hover{color:var(--fin-text)}
 .fin-terminal-screens button[aria-selected=true]{border-color:var(--fin-orange);color:var(--fin-orange);background:rgba(245,159,11,.08)}

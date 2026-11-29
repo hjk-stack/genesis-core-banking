@@ -1,6 +1,8 @@
 // The bank owner: "We agreed mounting that at the ISO20022 last page". The bank's own Ethereum node (src/eth-node.mjs) at the
 // foot of the FinTerminal's last page, in one line: caught up or syncing, its block, its peers and when the bank checked it.
 // Asked when that page is shown and every 30 seconds while it stays in view; the bank answers from its own 30-second reading.
+// Each answer also feeds the node's artwork under the line (fin-node-art.mjs), which moves only while the line is asked.
+import {createFinNodeArt} from './fin-node-art.mjs';
 const EVERY=30000,STATES=['synced','syncing','starting','behind'];
 const number=value=>Number.isSafeInteger(value)?value.toLocaleString('en-US'):'—';
 export function nodeWords(node){
@@ -9,7 +11,7 @@ export function nodeWords(node){
   :state==='starting'?'Starting, no blocks yet':state==='behind'?'Behind, at block '+number(node.block):'Not reachable';
 }
 
-export function createFinNode({root=document,request,view=root.defaultView||globalThis}){
+export function createFinNode({root=document,request,view=root.defaultView||globalThis,art=createFinNodeArt({root,view})}){
  const box=root.querySelector('[data-fin-node]'),page=box?.closest('[data-fin-screen]');if(!box||!page)return null;
  const words=box.querySelector('[data-fin-node-state]'),detail=box.querySelector('[data-fin-node-detail]');
  const when=value=>value?new Date(value).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'medium'}):'';
@@ -18,6 +20,7 @@ export function createFinNode({root=document,request,view=root.defaultView||glob
   const known=STATES.includes(node?.state);box.dataset.state=known?node.state:'unreachable';words.textContent=nodeWords(node);
   detail.textContent=known?[Number.isSafeInteger(node.peers)?node.peers+' peers':'',node.latestBlockAt?'latest block '+when(node.latestBlockAt):'',
    node.checkedAt?'checked '+when(node.checkedAt):''].filter(Boolean).join(' · '):'';
+  art?.reading(node,words.textContent);
  }
  async function ask(){
   if(asking)return;asking=true;
@@ -26,7 +29,7 @@ export function createFinNode({root=document,request,view=root.defaultView||glob
  // Only while the last page is the one shown and the window is in view.
  function follow(){
   view.clearInterval(timer);timer=0;
-  if(page.hidden||root.visibilityState==='hidden')return;
+  const shown=!page.hidden&&root.visibilityState!=='hidden';art?.run(shown);if(!shown)return;
   void ask();timer=view.setInterval(()=>void ask(),EVERY);
  }
  return {start(){new view.MutationObserver(follow).observe(page,{attributes:true,attributeFilter:['hidden']});root.addEventListener('visibilitychange',follow);follow();},ask};
