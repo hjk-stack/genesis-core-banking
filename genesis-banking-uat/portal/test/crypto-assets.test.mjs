@@ -20,3 +20,20 @@ test('original AG and AGi artwork is served as PNG without exposing other filesy
   for(const path of ['/crypto-icons/other.png','/crypto-icons/../server.mjs','/crypto-icons/%2e%2e%2fserver.mjs'])assert.equal((await fetch(base+path)).status,404);
  }finally{await new Promise(resolve=>server.close(resolve));}
 });
+
+test('both converter entry points can load their 3D optic from the banking server',async()=>{
+ const server=createBankServer({pool:{query:async()=>({rows:[]})},authenticate:async()=>null});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const base='http://127.0.0.1:'+server.address().port;
+ try{
+  for(const path of ['/crypto-workspace.mjs','/rolling-converter-admin.mjs']){
+   const entry=await fetch(base+path);
+   assert.equal(entry.status,200);
+   assert.match(await entry.text(),/from '\.\/security-optic\.mjs'/);
+  }
+  const optic=await fetch(base+'/security-optic.mjs');
+  assert.equal(optic.status,200);
+  assert.match(optic.headers.get('content-type'),/javascript/);
+  assert.match(await optic.text(),/export function mountSecurityOptic/);
+ }finally{await new Promise(resolve=>server.close(resolve));}
+});

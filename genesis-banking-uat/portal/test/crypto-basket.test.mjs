@@ -202,3 +202,41 @@ test('AG and AGi are purchased from the AVIS treasury at 1 Swiss franc each, in 
  }
  assert.deepEqual([await balance(cash.CHF),await balance(cash.EUR)],[41,44.68],'paid from the buyer\'s AVISPay accounts');
 });
+
+test('a security wallet purchase session binds the quote and settlement to its Solana custody account',async()=>{
+ const {cryptoLedgerAccount}=await import('../src/crypto/rolling-ledger.mjs');
+ const currency='AVRT-20261129-123ABC',assetId='rolling:'+currency;
+ await db.query("INSERT INTO avis_core_v2.crypto_assets(asset_id,currency_code,name,source) VALUES($1,$2,'Test security','SECURITY')",[assetId,currency]);
+ await db.query("INSERT INTO avis_core_v2.crypto_asset_networks(asset_id,network,decimals,approved,verified_at) VALUES($1,'SOLANA',6,true,now())",[assetId]);
+ const account=await cryptoLedgerAccount(db,{userId:buyer.customerUserId,currency,network:'SOLANA',scope:'CUSTODY'});
+ await assert.rejects(engine.start(other,null,account),/CRYPTO_WALLET_REQUIRED/);
+ const {token}=await engine.start(buyer,null,account);
+ assert.deepEqual((await engine.state(token)).assets.map(a=>[a.asset,a.network]),[[currency,'SOLANA']]);
+ await assert.rejects(order(token),/BASKET_WALLET/);
+ const inquiry=await engine.quote(token,{requestKey:key(),asset:currency,network:'SOLANA',quantity:'1',fiat:'EUR',method:'ACCOUNT'});
+ assert.equal(inquiry.status,'SOURCING');
+ const stockAccount=await cryptoLedgerAccount(db,{userId:issuer.userId,currency,network:'SOLANA',scope:'CUSTODY'});
+ const proceedsAccount='TN89AVIP000978000011000101';
+ const offerInput={stockAccountId:stockAccount,proceedsAccount,fiatCurrency:'EUR',unitPrice:'3'};
+ await assert.rejects(core.registerCryptoOffer(admin,offerInput,key()),/CRYPTO_STOCK_REQUIRED/);
+ const security=(await db.query("INSERT INTO avis_core_v2.portfolio_securities(name,short_name,currency_code,denomination,quote_basis,kind,source,created_by) VALUES('Test shares','T','EUR',1,'UNIT','share','MANUAL','test') RETURNING security_id")).rows[0];
+ const position=(await db.query("INSERT INTO avis_core_v2.portfolio_positions(user_id,security_id,quantity,issuing_price,market_price) VALUES($1,$2,1,3,3) RETURNING position_id",[issuer.userId,security.security_id])).rows[0];
+ const mint='test-fixture-security-mint';
+ await db.query("UPDATE avis_core_v2.crypto_asset_networks SET contract_address=$2 WHERE asset_id=$1 AND network='SOLANA'",[assetId,mint]);
+ const journal=await core.post(db,admin,key(),'SECURITY_TOKEN_MINT',currency,[entry(await core.networkAccount(db,'HOT_WALLET',currency,'SOLANA','TEST'),'DEBIT','1'),entry(stockAccount,'CREDIT','1')]);
+ const wallet=(await db.query("INSERT INTO avis_core_v2.user_deposit_addresses(user_id,network,public_address) VALUES($1,'SOLANA','security-sale-test-receiver') RETURNING address_id",[issuer.userId])).rows[0];
+ await db.query(`INSERT INTO avis_core_v2.solana_rolling_issuances(record_id,token_name,position_id,source_quantity,address_id,wallet_address,mint,token_account,signature,transaction_base64,last_valid_height,status,journal_id)
+ VALUES($1,'Test security',$2,1,$3,'security-sale-test-receiver',$4,'fixture-account','fixture-signature','Zg==',1,'BOOKED',$5)`,[currency,position.position_id,wallet.address_id,mint,journal]);
+ await core.registerCryptoOffer(admin,offerInput,key());
+ const quoteInput={asset:currency,network:'SOLANA',quantity:'1',fiat:'EUR',method:'ACCOUNT'};
+ const ownSession=await engine.start(other,null,stockAccount);
+ assert.equal((await engine.quote(ownSession.token,{...quoteInput,requestKey:key()})).status,'SOURCING');
+ const price=await engine.market(token,quoteInput);assert.equal(Number(price.rate),3);
+ const quote=await engine.quote(token,{...quoteInput,requestKey:inquiry.requestKey});
+ assert.equal(quote.status,'QUOTED');assert.equal(quote.total,'3.00');
+ const result=await engine.confirmAccount(buyer,{id:quote.id,total:quote.total});assert.equal(result.status,'PAID');
+ assert.equal((await engine.confirmAccount(buyer,{id:quote.id,total:quote.total})).journalId,result.journalId);
+ const balance=async id=>Number((await db.query('SELECT available_balance FROM avis_core_v2.ledger_accounts WHERE account_id=$1',[id])).rows[0].available_balance);
+ assert.equal(await balance(stockAccount),0);assert.equal(await balance(account),1);
+ assert.equal((await engine.quote(token,{...quoteInput,requestKey:key()})).status,'SOURCING');
+});
