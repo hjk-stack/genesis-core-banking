@@ -1,6 +1,6 @@
-// The bank owner: "Just mount the status on the last page" (the IP handler's Access rights) and, for the node, "The
-// address must be a dedicated URL". GENESIS's own Ethereum node (genesis-banking-uat/azure/eth-node.py) answers on its own
-// name, known only inside the bank's network. The bank asks it how far it is, nothing else.
+// The bank owner: "We agreed mounting that at the ISO20022 last page" (the FinTerminal's, public/fin-node.mjs) and, for the
+// node, "The address must be a dedicated URL". GENESIS's own Ethereum node (genesis-banking-uat/azure/eth-node.py) answers on
+// its own name, known only inside the bank's network. The bank asks it how far it is, nothing else.
 export const ETH_NODE_URL='http://eth-node.genesis.internal:8545';
 const CALLS=[['eth_syncing',[]],['eth_blockNumber',[]],['net_peerCount',[]],['eth_getBlockByNumber',['latest',false]]];
 // Mainnet makes a block every 12 seconds: a node whose newest block is older than this is behind, whatever it says.

@@ -6,9 +6,10 @@ import pg from 'pg';
 import {migrate} from '../src/migrate.mjs';
 import {createBankServer} from '../server.mjs';
 import {createEthNodeStatus,ETH_NODE_URL,ETH_NODE_STALE_MS} from '../src/eth-node.mjs';
+import {finTerminalOwner} from './helpers/fin-example.mjs';
 
-// The bank owner: "Just mount the status on the last page" (the IP handler's Access rights) and "The address must be a
-// dedicated URL". The node's answers are made up; it is asked at its own name in the bank's network.
+// The bank owner: "The address must be a dedicated URL" and "We agreed mounting that at the ISO20022 last page". The node's
+// answers are made up; it is asked at its own name in the bank's network.
 const NOW=Date.parse('2026-11-29T12:00:00Z'),hex=n=>'0x'+n.toString(16);
 const answers=({syncing=false,block=23456789,peers=25,timestamp=NOW/1000-12}={})=>[
  {jsonrpc:'2.0',id:3,result:{number:hex(block),timestamp:hex(block?timestamp:0)}},
@@ -84,18 +85,27 @@ before(async()=>{
 });
 after(async()=>{if(db)await db.close();else await pool.end()});
 
-test('only the IP handler, signed, reads the node status from the bank',async()=>{
- const server=createBankServer({pool,authenticate:async()=>null,secureCookies:false,
-  transferOptions:{ipHandlerServiceFetcher:jwks,posServiceFetcher:jwks,ethNode:{fetcher:node(answers()),now:()=>NOW}}});
- await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const base='http://127.0.0.1:'+server.address().port;
- const path='/api/services/checkout-ip/nodeStatus',body=Buffer.from('{}');
- const post=authorization=>fetch(base+path,{method:'POST',headers:{'content-type':'application/json',...(authorization?{authorization}:{})},body});
+// The bank owner: "We agreed mounting that at the ISO20022 last page" - the FinTerminal's own users read the node there; avis.land's
+// IP handler, the wrong place, no longer can.
+test('the FinTerminal\'s last page reads the node for its own users alone, and the IP handler no longer does',async()=>{
+ const admin={id:'eth-node-admin',username:'eth-node-admin',admin:true},servers=[];
+ async function bank(person){
+  const server=createBankServer({pool,authenticate:async()=>admin,finTerminalAccess:async()=>person,secureCookies:false,
+   transferOptions:{ipHandlerServiceFetcher:jwks,posServiceFetcher:jwks,ethNode:{fetcher:node(answers()),now:()=>NOW}}});
+  servers.push(server);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const base='http://127.0.0.1:'+server.address().port;
+  const login=await fetch(base+'/api/login',{method:'POST',headers:{origin:base,'content-type':'application/json'},body:JSON.stringify({username:admin.username,password:'fixture'})});
+  assert.equal(login.status,200);return {base,cookie:login.headers.get('set-cookie').split(';')[0]};
+ }
  try{
-  assert.equal((await post()).status,401);
-  assert.equal((await post(token(path,body,false))).status,401);
-  assert.equal((await post(token('/api/services/checkout-ip/context',body))).status,401);
-  assert.equal((await fetch(base+path)).status,405);
-  const answer=await post(token(path,body));assert.equal(answer.status,200);
+  const {base,cookie}=await bank(finTerminalOwner),read=headers=>fetch(base+'/api/fin-terminal/node',{headers});
+  assert.ok([401,403].includes((await read({})).status),'not signed in');
+  const answer=await read({cookie});assert.equal(answer.status,200);
   assert.deepEqual(await answer.json(),{node:{state:'synced',block:23456789,peers:25,latestBlockAt:'2026-11-29T11:59:48.000Z',checkedAt:'2026-11-29T12:00:00.000Z'}});
- }finally{await new Promise(resolve=>server.close(resolve));}
+  const script=await fetch(base+'/fin-node.mjs');assert.equal(script.status,200);assert.match(await script.text(),/export function createFinNode/);
+  const other=await bank({...finTerminalOwner,finTerminal:false});
+  assert.equal((await fetch(other.base+'/api/fin-terminal/node',{headers:{cookie:other.cookie}})).status,403,'a bank administrator without FinTerminal access');
+  const path='/api/services/checkout-ip/nodeStatus',body=Buffer.from('{}');
+  const signed=await fetch(base+path,{method:'POST',headers:{'content-type':'application/json',authorization:token(path,body)},body});
+  assert.notEqual(signed.status,200,'avis.land\'s IP handler reads no node any more');
+ }finally{for(const server of servers)await new Promise(resolve=>server.close(resolve));}
 });

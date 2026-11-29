@@ -213,7 +213,8 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
  const basket=new CryptoBasket(core,stripePos),storeWallet=new StoreWallet(basket);
  const posControl=new CheckoutPosControl(pool),ipControl=new CheckoutIpControl(pool),posAuth=new CheckoutPosAuthenticator(pool,{fetcher:transferOptions.posServiceFetcher||fetch});
  const ipHandlerAuth=new CheckoutIpHandlerAuthenticator(pool,{fetcher:transferOptions.ipHandlerServiceFetcher||transferOptions.posServiceFetcher||fetch});
- // The node's status for the IP handler's last page (src/eth-node.mjs): read only, at the node's dedicated address.
+ // The node's status for the FinTerminal's last page (src/eth-node.mjs, public/fin-node.mjs): read only, at the node's dedicated
+ // address. The bank owner: "We agreed mounting that at the ISO20022 last page" - no longer avis.land's IP handler.
  const ethNode=createEthNodeStatus(transferOptions.ethNode);
  const workstationFetcher=transferOptions.workstationFetcher||fetch;
  const workstationAuth=new WorkstationAdmissionAuthenticator(pool,{fetcher:workstationFetcher});
@@ -366,7 +367,7 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
     if(!value||typeof value!=='object'||Array.isArray(value))fault('INVALID_FIELD',null,400);
     return send(res,200,await ipControl[ipService[1]](service,value));
    }
-   const ipHandler=/^\/api\/services\/checkout-ip\/(registerDraft|context|processing|claim|receivingAccounts|selectReceivingAccount|selectNostroAccount|nodeStatus)$/.exec(path);
+   const ipHandler=/^\/api\/services\/checkout-ip\/(registerDraft|context|processing|claim|receivingAccounts|selectReceivingAccount|selectNostroAccount)$/.exec(path);
    if(ipHandler){
     if(req.method!=='POST')return send(res,405,{code:'METHOD_NOT_ALLOWED'});
     if(!req.headers['content-type']?.startsWith('application/json'))fault('INVALID_FIELD',null,415);
@@ -376,7 +377,6 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
     let input;try{input=JSON.parse(raw.toString('utf8'));}catch{fault('INVALID_FIELD',null,400);}
     if(!input||typeof input!=='object'||Array.isArray(input))fault('INVALID_FIELD',null,400);
     if(ipHandler[1]==='registerDraft')return send(res,200,await registerHandlerDraft(pool,service,input));
-    if(ipHandler[1]==='nodeStatus')return send(res,200,{node:await ethNode()});
     return send(res,200,await ipControl[ipHandler[1]](service,input));
    }
    if(req.method==='GET'&&path==='/readyz'){await pool.query('SELECT 1');return send(res,200,{status:'ready',release});}
@@ -427,7 +427,7 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
    }
    // The standard AVIS favicon, the same files as avis.land's (the bank owner: "The page Bank.AVISpay.online must have the standard
    // Favicon").
-   if(req.method==='GET'&&['/','/card-message','/fin-terminal','/favicon.ico','/favicon-32.png','/favicon-180.png','/fin-terminal.mjs','/fin-terminal.css','/fin-terminal-switch.mjs','/fin-message.mjs','/fin-composer.mjs','/fin-peer.mjs','/fin-settlement.mjs','/fin-converter.mjs','/fin-access.mjs','/fin-wire.mjs','/app.mjs','/open-account-register.mjs','/payment-wizard.mjs','/card-message.mjs','/cards.mjs','/accounts.mjs','/abiq-number.mjs','/abiq-generator.mjs','/account-cleanup.mjs','/portfolio-register.mjs','/portfolio.mjs','/nostro-clearing.mjs','/checkout-ip.mjs','/nostro-clearing.mjs','/exchange-intent.mjs','/crypto-workspace.mjs','/rolling-converter-admin.mjs','/security-optic.mjs','/crypto-basket.mjs','/treasury-source.mjs','/wallet-trading-scroller.mjs','/wallet-trading-scroller.css','/trading-panel.mjs','/approved-robot.mjs','/approved-robot.css','/trading-testing.mjs','/trading-live.mjs','/index-advice.mjs','/crypto.css','/styles.css','/crypto-icons/ag.png','/crypto-icons/agi.png','/crypto-icons/avispay.webp','/crypto-icons/robot-approved.jpg'].includes(path)){
+   if(req.method==='GET'&&['/','/card-message','/fin-terminal','/favicon.ico','/favicon-32.png','/favicon-180.png','/fin-terminal.mjs','/fin-terminal.css','/fin-terminal-switch.mjs','/fin-message.mjs','/fin-composer.mjs','/fin-peer.mjs','/fin-settlement.mjs','/fin-converter.mjs','/fin-access.mjs','/fin-wire.mjs','/fin-node.mjs','/app.mjs','/open-account-register.mjs','/payment-wizard.mjs','/card-message.mjs','/cards.mjs','/accounts.mjs','/abiq-number.mjs','/abiq-generator.mjs','/account-cleanup.mjs','/portfolio-register.mjs','/portfolio.mjs','/nostro-clearing.mjs','/checkout-ip.mjs','/nostro-clearing.mjs','/exchange-intent.mjs','/crypto-workspace.mjs','/rolling-converter-admin.mjs','/security-optic.mjs','/crypto-basket.mjs','/treasury-source.mjs','/wallet-trading-scroller.mjs','/wallet-trading-scroller.css','/trading-panel.mjs','/approved-robot.mjs','/approved-robot.css','/trading-testing.mjs','/trading-live.mjs','/index-advice.mjs','/crypto.css','/styles.css','/crypto-icons/ag.png','/crypto-icons/agi.png','/crypto-icons/avispay.webp','/crypto-icons/robot-approved.jpg'].includes(path)){
     const page=['/','/card-message','/fin-terminal'].includes(path),file=path==='/'?'index.html':page?'public'+path+'.html':'public'+path;
     const body=await readFile(new URL(file,import.meta.url));
     // Always present the deployed UAT revision's current application source after an update.
@@ -622,6 +622,8 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
    if(req.method==='GET'&&path==='/api/fin-terminal/telemetry')return send(res,200,{...await finTerminal.telemetry(actor),listener:await finListener.status(actor)});
    // Screen B's Fiat-to-Crypto/Stablecoin Selector: the accounts' conversion wallets, the live rates and the transfers converted.
    if(req.method==='GET'&&path==='/api/fin-terminal/converter')return send(res,200,await finTerminal.converter(actor));
+   // The bank's own Ethereum node at the foot of the last page (public/fin-node.mjs): read only, for the FinTerminal's own users.
+   if(req.method==='GET'&&path==='/api/fin-terminal/node')return send(res,200,{node:await ethNode()});
    // Page 1's FIAT Converter: the live rate of the "+" wallet chosen and the tokens the amount converts to.
    if(req.method==='GET'&&path==='/api/fin-terminal/quote')return send(res,200,await finTerminal.quote(actor,
     {tokenWalletId:url.searchParams.get('tokenWalletId'),currency:url.searchParams.get('currency'),amount:url.searchParams.get('amount')}));
