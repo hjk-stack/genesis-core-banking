@@ -226,9 +226,10 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
  const server=http.createServer(async(req,res)=>{
   const requestId=randomBytes(8).toString('hex');
   // The Super Admin's protocol (src/admin-activity.mjs): what a bank administrator sent - a sign-in, a sign-out, any action - written
-  // once the bank has answered it, done or refused.
+  // once the bank has answered it, done or refused. Only when it is known whose it is (AVIS's principal, by which the register reads
+  // it): a request from a device no administrator is admitted on is no one's, and is written nowhere.
   const trail={};
-  res.once('finish',()=>{if(trail.who&&trail.path)void recordActivity(pool,{...trail,status:res.statusCode})
+  res.once('finish',()=>{if(trail.who?.principal&&trail.path)void recordActivity(pool,{...trail,status:res.statusCode})
    .catch(error=>console.error(JSON.stringify({requestId,operation:'ADMIN_ACTIVITY',code:error.code||'ADMIN_ACTIVITY_WRITE'})));});
   res.setHeader('X-Request-Id',requestId);res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Cache-Control','no-store');res.setHeader('Referrer-Policy','same-origin');
