@@ -5,6 +5,7 @@ import {createFinSettlement} from './fin-settlement.mjs';
 import {createFinConverter} from './fin-converter.mjs';
 import {createFinAccess} from './fin-access.mjs';
 import {createFinWire} from './fin-wire.mjs';
+import {createFinNode} from './fin-node.mjs';
 
 // The FinTerminal window opened by its switch on the Payments page (fin-terminal-switch.mjs). It shares the bank's sign-in
 // and shows itself only to a signed-in bank administrator the bank owner gave FinTerminal access (src/fin-access.mjs); its address
@@ -64,7 +65,8 @@ export async function startFinTerminal({root=document,fetcher=fetch,windowApi=ro
   if(!composer){composer=createFinComposer({root,request,onTransacted:()=>{void settlement?.refresh();void peer?.look();},onRefused:()=>void access?.refresh()});composer?.start();
    peer=createFinPeer({root,request,onRegistered:peers=>wire?.setPeers(peers),onChosen:chosen=>composer?.peer(chosen)});void peer?.start();settlement=createFinSettlement({root,request});settlement?.start();createFinConverter({root,request})?.start();
    wire=createFinWire({root,request,onDispatched:()=>{void settlement?.refresh();void peer?.look();},onRefused:()=>void access?.refresh()});
-   access=createFinAccess({root,request,onState:state=>{wire?.access(state);composer?.access(state);}});access?.start();void wire?.start();}
+   access=createFinAccess({root,request,onState:state=>{wire?.access(state);composer?.access(state);}});access?.start();void wire?.start();
+   createFinNode({root,request})?.start();}
  }
  // Sign out by hand ("The bank must have login and log off operative"): the bank session and its sign-in end (server.mjs
  // /api/logout), every bank page of this browser is told, and this one leaves. Refused, it says so and stays.
