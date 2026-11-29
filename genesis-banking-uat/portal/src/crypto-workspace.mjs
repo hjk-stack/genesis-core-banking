@@ -231,6 +231,22 @@ export class CryptoWorkspace extends SecuritiesPortfolio {
  async createRollingChannel(actor,input,key){actualAdmin(actor);const amount=decimal(money(input.securityAmount)),gross=decimal(money(input.grossValue));if(!['AG','AGi'].includes(input.settlementAsset)||!/^\d{1,18}$/.test(String(input.channel)))fault('CRYPTO_CHANNEL','channel');return this.operation(actor,'ROLLING_CHANNEL',input,key,async db=>{const card=(await db.query('SELECT * FROM avis_core_v2.crypto_security_cards WHERE card_id=$1',[input.cardId])).rows[0];if(!card)fault('CRYPTO_SECURITY','cardId');const user=card.user_id||(await db.query("SELECT user_id FROM avis_core_v2.sovereign_users WHERE account_role='INSTITUTION' ORDER BY user_id LIMIT 1")).rows[0]?.user_id;if(!user)fault('CRYPTO_SOURCE_REQUIRED','userId');const id=randomUUID();await db.query('INSERT INTO avis_core_v2.crypto_rolling_channels(channel_id,card_id,user_id,chain_channel,settlement_asset,security_amount,gross_value) VALUES($1,$2,$3,$4,$5,$6,$7)',[id,card.card_id,user,String(input.channel),input.settlementAsset,amount,gross]);return {id};});}
  async list(actor,view){
   if(!actor?.admin)fault('FORBIDDEN',null,403);
+  if(view==='portfoliosecuritywallets'){
+   actualAdmin(actor);
+   return (await this.pool.query(`SELECT p.position_id,p.security_id,d.address_id::text AS id,d.public_address AS address,
+    p.user_id::text AS "userId",i.record_id AS "recordId",i.status,i.mint,i.journal_id,i.signature,
+    t.asset_code,COALESCE(c.card_id,old.card_id) AS legacy_card_id
+    FROM avis_core_v2.portfolio_positions p JOIN avis_core_v2.sovereign_users u USING(user_id)
+    JOIN avis_core_v2.portfolio_securities s USING(security_id)
+    LEFT JOIN avis_core_v2.treasury_opening_positions t ON t.booking_id=p.treasury_booking_id
+    LEFT JOIN avis_core_v2.institution_security_wallets w ON w.user_id=p.user_id
+    LEFT JOIN avis_core_v2.solana_rolling_issuances i ON i.position_id=p.position_id AND i.status IN ('SIGNED','BOOKED')
+    LEFT JOIN avis_core_v2.user_deposit_addresses d ON d.address_id=COALESCE(i.address_id,w.address_id) AND d.user_id=p.user_id AND d.network='SOLANA'
+    LEFT JOIN LATERAL (SELECT card_id FROM avis_core_v2.crypto_security_cards WHERE position_id=p.position_id AND mode='DEMO' ORDER BY sort_order LIMIT 1) c ON true
+    LEFT JOIN LATERAL (SELECT card_id FROM avis_core_v2.crypto_security_cards WHERE symbol='aAVISP' AND mode='DEMO' AND (user_id IS NULL OR user_id=p.user_id) ORDER BY sort_order LIMIT 1) old ON t.asset_code='AVISPAY-PLC-SHARES'
+    WHERE NOT p.register_removed AND u.account_role='INSTITUTION' AND s.kind NOT IN ('crypto','token')
+    AND NOT EXISTS(SELECT 1 FROM avis_core_v2.treasury_register_retirements rr WHERE rr.booking_id=p.treasury_booking_id)`)).rows.map(row=>({...row,artId:securityArtId(row.security_id)}));
+  }
   if(view==='tradingallowances')return walletTradingAllowances(this.pool,actor);
   if(view==='walletdelegations')return (await this.pool.query(`SELECT delegation_id,account_id,user_id,currency_code,network,quantity::text,consent_at,state
    FROM avis_core_v2.wallet_trading_delegations WHERE ($1::bigint IS NULL OR user_id=$1) AND (state='ACTIVE' OR delegation_id IN

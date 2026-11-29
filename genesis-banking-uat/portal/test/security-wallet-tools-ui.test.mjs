@@ -38,12 +38,12 @@ async function setup({cardRows=cards(),wallets=[],action}={}){
 test('all stored security slots are standard wallet cards and only the highlighted Treasury strip is removed',async()=>{
  const ui=await setup(),securityDesk=document.querySelector('#crypto-security-desk');
  assert.equal(document.querySelector('.crypto-stock-register'),null);assert.equal(document.querySelector('[data-stock-convert]'),null);
- assert.equal(securityDesk.querySelectorAll('article[data-security]').length,10);assert.equal(securityDesk.querySelectorAll('[data-security-details]').length,10);assert.equal(securityDesk.querySelectorAll('[data-security-create]').length,10);
+ assert.equal(securityDesk.querySelectorAll('article[data-security]').length,10);assert.equal(securityDesk.querySelectorAll('[data-security-details]').length,10);assert.equal(securityDesk.querySelectorAll('[data-security-create]').length,0);
  assert.equal(ui.card(ui.views.cryptosecurities[1].card_id).querySelector('strong').textContent,'Security wallet 02');
  assert.doesNotMatch(securityDesk.textContent,/Demo security|DEMO0|Demo wallet|99,999,999/);
  assert.match(ui.card(ui.views.cryptosecurities[0].card_id).textContent,/Source holding30,000,000,000 units/);
- assert.equal(ui.card(ui.views.cryptosecurities[1].card_id).querySelector('dd').textContent,'—');
- assert.ok(document.querySelector('.security-conversion'));assert.equal(document.querySelectorAll('[data-security-send]').length,0);
+ assert.equal(ui.card(ui.views.cryptosecurities[1].card_id).querySelector('[data-security-solana-receive]').disabled,false);
+ assert.ok(document.querySelector('.security-conversion'));assert.equal(document.querySelectorAll('[data-security-send]:not(:disabled)').length,0);
  assert.equal(ui.calls.some(call=>call.input),false,'opening the scroller cannot create wallets or holdings');
 });
 
@@ -66,21 +66,21 @@ test('wrong holder, chain, token, address or account scope never exposes a secur
 });
 
 test('Create receiving wallet requires the chosen institution and EVM chain and retries the same request identity',async()=>{
- let attempts=0;const ui=await setup({action:async(path,input,key,views)=>{
+ const stored=cards();stored[1].network='POLYGON';let attempts=0;const ui=await setup({cardRows:stored,action:async(path,input,key,views)=>{
   if(path!=='crypto/securities/wallet')return undefined;
   if(++attempts===1)throw Error('Retry this wallet request.');
   const card=views.cryptosecurities.find(c=>c.card_id===input.cardId);Object.assign(card,{user_id:input.userId,network:input.network,wallet_address_id:'created-address',wallet_public_address:otherAddress});
   return {address_id:'created-address',user_id:input.userId,network:input.network,public_address:otherAddress};
  }}),id=ui.views.cryptosecurities[1].card_id;
  await ui.card(id).querySelector('[data-security-create]').onclick();let dialog=document.querySelector('dialog'),form=dialog.querySelector('form');
- assert.equal(dialog.parentElement,document.body);assert.equal(form.elements.userId.value,'');assert.equal(form.elements.network.value,'');assert.deepEqual([...form.elements.userId.options].map(o=>o.value),['','1','2']);assert.deepEqual([...form.elements.network.options].map(o=>o.value),['','ETHEREUM','POLYGON']);
+ assert.equal(dialog.parentElement,document.body);assert.equal(form.elements.userId.value,'');assert.equal(form.elements.network.value,'POLYGON');assert.deepEqual([...form.elements.userId.options].map(o=>o.value),['','1','2']);assert.deepEqual([...form.elements.network.options].map(o=>o.value),['','POLYGON']);
  form.elements.userId.value='2';form.elements.network.value='POLYGON';await form.onsubmit({preventDefault(){}});assert.equal(form.querySelector('.form-error').textContent,'Retry this wallet request.');assert.equal(document.querySelector('[data-crypto-error]').textContent,'');
  await form.onsubmit({preventDefault(){}});const requests=ui.calls.filter(c=>c.path==='crypto/securities/wallet');assert.equal(requests.length,2);assert.equal(requests[0].key,requests[1].key);assert.deepEqual(requests[0].input,{userId:'2',network:'POLYGON',cardId:id});
  assert.equal(document.querySelector('dialog'),null);assert.equal(ui.card(id).querySelector('.security-wallet-address').textContent,otherAddress);assert.ok(ui.card(id).querySelector('[data-security-receive]'));assert.equal(ui.card(id).querySelector('[data-security-send]'),null);assert.equal(ui.views.cryptosecurities[1].token_quantity,'99999999','wallet creation cannot change saved holdings');
 });
 
 test('wallet creation cancellation has no API mutation and a delayed response cannot reopen a closed window',async()=>{
- const pending=deferred(),ui=await setup({action:async path=>path==='crypto/securities/wallet'?pending.promise:undefined}),id=ui.views.cryptosecurities[2].card_id;
+ const stored=cards();stored[2].network='ETHEREUM';const pending=deferred(),ui=await setup({cardRows:stored,action:async path=>path==='crypto/securities/wallet'?pending.promise:undefined}),id=ui.views.cryptosecurities[2].card_id;
  await ui.card(id).querySelector('[data-security-create]').onclick();document.querySelector('[data-cancel]').click();assert.equal(ui.calls.some(c=>c.path==='crypto/securities/wallet'),false);
  await ui.card(id).querySelector('[data-security-create]').onclick();const dialog=document.querySelector('dialog'),form=dialog.querySelector('form');form.elements.userId.value='1';form.elements.network.value='ETHEREUM';const saving=form.onsubmit({preventDefault(){}});await form.onsubmit({preventDefault(){}});dialog.querySelector('[aria-label=Close]').click();pending.resolve({address_id:'late',user_id:'1',network:'ETHEREUM',public_address:address});await saving;
  assert.equal(document.querySelector('dialog'),null);assert.equal(ui.calls.filter(c=>c.path==='crypto/securities/wallet').length,1);
@@ -120,20 +120,17 @@ test('an existing EVM wallet on the card is never offered as an issuance destina
  assert.equal(el.querySelector('[name=addressId],[name=network]'),null);assert.doesNotMatch(el.textContent,/ETHEREUM|Institution blockchain wallet/);assert.match(el.textContent,/Solana/);
 });
 
-test('selected security shows a trading optic and its exact Solana code separately from the contract fingerprint',async()=>{
+test('the Solana card opens its QR, copy and share tools in Receive and keeps them out of the converter details',async()=>{
  const wallet={id:'41',userId:'1',address:'So11111111111111111111111111111111111111112',qr:'data:image/png;base64,YWJj'};
- const rows=cards();rows[0].solanaWallets=[wallet];rows[0].conversion_code='0x'+'6'.repeat(64);
- const ui=await setup({cardRows:rows}),detail=document.querySelector('.security-conversion');
- assert.ok(detail.children[1].querySelector('canvas[aria-label="Rolling trade loop"]'));
- const right=detail.children[2].querySelector('[data-solana-address]');
- assert.equal(right.querySelector('code').textContent,wallet.address);assert.equal(right.querySelector('img').src,wallet.qr);
- await right.querySelector('button').onclick();assert.deepEqual(ui.copied,[wallet.address]);
- await ui.card(rows[1].card_id).querySelector('[data-security-details]').onclick();
- assert.equal(document.querySelector('[data-solana-address]').textContent,'—');
- assert.equal(document.querySelector('[data-solana-address] img'),null);
- assert.ok(!ui.calls.some(call=>call.key));
+ const rows=cards();rows[0].solanaWallets=[wallet];
+ const ui=await setup({cardRows:rows,action:path=>path==='crypto/wallet'?{address_id:wallet.id,user_id:'1',network:'SOLANA',public_address:wallet.address,qr:wallet.qr}:undefined});
+ const detail=document.querySelector('.security-conversion'),card=ui.card(rows[0].card_id);
+ assert.ok(detail.children[1].querySelector('canvas[tabindex="0"]'));assert.doesNotMatch(detail.textContent,/Solana receiving address|Copy address/);
+ assert.doesNotMatch(card.textContent,/aAVISP|Available|Reserved|Receiving wallet|Create receiving wallet|Details|Delivery standard|Selling terms/);
+ const receive=card.querySelector('[data-security-solana-receive]');await receive.onclick();
+ const popup=document.querySelector('dialog');assert.equal(popup.querySelector('img').src,wallet.qr);
+ await popup.querySelector('[data-security-copy]').onclick();await popup.querySelector('[data-security-share]').onclick();assert.deepEqual(ui.copied,[wallet.address]);assert.ok(ui.shared[0].text.includes(wallet.address));
 });
-
 test('wallet card displays the registered delivery and selling terms and authorizes the same custody account as the principal wallet',async()=>{
  const item=booked(),w=custody({asset_source:'SECURITY'});
  item.sourceHolding={userId:'1',deliveryTerms:'Delivery to the named custodian',sellingTerms:'Limit order in CHF'};
@@ -149,4 +146,22 @@ test('wallet card displays the registered delivery and selling terms and authori
  const consent=popup.querySelector('[data-consent]');consent.checked=true;consent.onchange();
  await popup.querySelector('[data-confirm]').onclick();
  assert.deepEqual(ui.calls.find(c=>c.path==='crypto/trading/delegate-wallet').input,{accountId:w.account_id,amount:'2',consent:true});
+});
+
+test('Portfolio positions share a receiver while the security scroller routes Send to each booked SPL account',async()=>{
+ const ui=await setup({cardRows:[]}),addr='So11111111111111111111111111111111111111112';
+ const positions=['Shares','Notes'].map((name,i)=>({position_id:'34000000-0000-4000-8000-'+String(i+1).padStart(12,'0'),security_id:'sec'+i,user_id:'1',name,short_name:name,account_role:'INSTITUTION',kind:'share',quantity:'100',currency_code:'CHF'}));
+ ui.views.securitypositions=positions;
+ ui.views.portfoliosecuritywallets=positions.map((p,i)=>({...p,id:'41',address:addr,userId:'1',recordId:'AVRT-20261129-00000'+i,status:'BOOKED',mint:'mint'+i,artId:String(i+1).repeat(64)}));
+ ui.views.cryptowallets=ui.views.portfoliosecuritywallets.map((r,i)=>custody({account_id:'account'+i,network:'SOLANA',public_address:addr,address_id:'41',asset_source:'SECURITY',currency_code:r.recordId,asset_id:'rolling:'+r.recordId,contract_address:r.mint}));
+ await ui.remount();
+ for(let i=0;i<2;i++){
+  const card=ui.card('position:'+positions[i].position_id);
+  assert.equal(card.querySelector('strong').textContent,positions[i].name);
+  assert.match(card.querySelector('img').src,new RegExp(ui.views.portfoliosecuritywallets[i].artId));
+  for(const tool of ['delegate','buy','solana-receive','hide','send'])assert.equal(card.querySelector('[data-security-'+tool+']').disabled,false);
+  assert.ok(!card.textContent.includes(addr));
+  card.querySelector('[data-security-send]').click();assert.equal(ui.sent.at(-1).account_id,'account'+i);
+  document.querySelector('dialog [aria-label=Close]').click();
+ }
 });
