@@ -9,6 +9,23 @@ import {issueError,mainnet,mintReceipt,signMint,signedMintBaseUnits} from './cry
 const table='avis_core_v2.solana_rolling_issuances';
 const readAttempt=async(db,id,lock=false)=>(await db.query('SELECT * FROM '+table+' WHERE record_id=$1'+(lock?' FOR UPDATE':''),[id])).rows[0];
 const summary=r=>({id:r.record_id,status:r.status,wallet:r.wallet_address,mint:r.mint,signature:r.signature,journalId:r.journal_id});
+// Mirror the registered portfolio valuation in integer cents. Never trust a supplied mint quantity.
+const defaultHaircuts=Object.freeze({'corporate-stock':'15',bond:'10',cds:'5',cash:'1','real-world-assets':'20','real-estate':'25',airplanes:'30',ships:'30',industry:'30',commodity:'15',future:'20',jewelry:'25',patents:'40',technology:'40','distressed-assets':'55'});
+const moneyText=n=>String(n/100n)+'.'+String(n%100n).padStart(2,'0');
+export function validateCollateralQuantity(asset,record){
+ const pct=String(asset.haircut??defaultHaircuts[asset.assetClass]??'');
+ const match=/^(\d{1,2})(?:[.,](\d{1,2}))?$/.exec(pct);
+ if(!match||!/^\d{1,15}\.\d{2}$/.test(asset.amount))issueError('Review the registered collateral valuation.',409);
+ const bps=BigInt(match[1])*100n+BigInt((match[2]||'').padEnd(2,'0'));
+ if(bps>9500n)issueError('Review the registered collateral haircut.',409);
+ const gross=BigInt(asset.amount.replace('.','')),retention=10000n-bps,net=gross*retention/10000n,supply=net/100n,credit=net*retention/10000n;
+ if(supply<1n||supply*1000000n>18446744073709551615n||
+   record.haircutPct!==moneyText(bps)||record.marginHaircutBps!==Number(bps)||
+   record.netCollateral!==moneyText(net)||record.creditLine!==moneyText(credit)||
+   record.faceValuePerToken!=='1.00'||record.tokenSupply!==String(supply)||record.tokenVolume!==String(supply)||
+   record.solana?.volume!==String(supply)||record.solana?.baseUnits!==String(supply*1000000n))
+  issueError('Prepared token quantity differs from the registered net collateral. Prepare the holding again.',409);
+}
 async function source(db,record,bookingId,positionId,metadata,lock=false){
  const row=(await db.query(`SELECT p.position_id,p.user_id,p.security_id,p.treasury_booking_id,p.version,p.register_terms,u.account_role,
    p.quantity::text,(p.quantity-p.reserved_quantity)::text AS available_quantity,p.issuing_price::text,p.market_price::text,
@@ -26,6 +43,7 @@ async function source(db,record,bookingId,positionId,metadata,lock=false){
    (asset.haircut!==undefined&&Number(asset.haircut)!==Number(record.haircutPct))||
    (snap&&['assetClass','unitValue','totalValue','quantity','availableQuantity','quoteBasis','marketPrice','denomination','sourceReference','cusip','issuingPrice','haircut','artId','name'].some(k=>k in snap&&snap[k]!==asset[k])))
   issueError('The current Treasury holding differs from the prepared token record.',409);
+ validateCollateralQuantity(asset,record);
  return {asset,row};
 }
 async function book(core,db,actor,r,receipt){
