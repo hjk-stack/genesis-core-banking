@@ -29,7 +29,15 @@ export function portfolioSources(rows,treasury){
  for(const t of treasury){
   if(t&&!sources.some(s=>s.key===portfolioKey(t.booking_id))&&!t.position_id&&!t.register_removed&&t.asset_class==='SECURITY'&&t.destination==='TREASURY_PORTFOLIO'&&uuid.test(t.booking_id)&&positive(t.quantity))sources.push({t,key:portfolioKey(t.booking_id)});
  }
- return sources;
+ // A resolved holding wins over a conflicting historical reference. Never expose
+ // two selectable rows with the same stable booking key.
+ const resolved=new Set(sources.filter(s=>!s.unresolved).map(s=>s.key));
+ const seen=new Set();
+ return sources.filter(s=>{
+  if(s.unresolved&&resolved.has(s.key))return false;
+  if(seen.has(s.key))return false;
+  seen.add(s.key);return true;
+ });
 }
 function amountOf(p,heldQuantity=p.available_quantity){
  if(!positive(heldQuantity)||!positive(p.market_price)||!positive(p.denomination)||!['UNIT','PERCENT'].includes(p.quote_basis))return '';
