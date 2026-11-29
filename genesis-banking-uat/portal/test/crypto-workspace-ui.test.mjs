@@ -367,14 +367,11 @@ test('a failed wallet read does not ask an existing customer to create a first c
  assert.equal(document.querySelector('[data-market-read-error]').textContent,'');
 });
 
-test('Private bank administration mounts the original rolling converter and retains legacy stock cards in a closed spare section',async()=>{
+test('Private bank administration mounts the rolling converter without a spare technology control',async()=>{
  const security={card_id:'legacy',name:'AVISPay PLC',symbol:'aAVISP',mode:'DEMO',state:'DRAFT',dossier:{assetType:'STOCK'},actions:[]};
  await mount({cryptosecurities:[security]},()=>{},()=>{throw new Error('Unexpected action');},()=>({admin:true}), 'https://bank.avispay.online');
  const archive=document.querySelector('#crypto-security-desk'),frame=document.querySelector('#crypto-rolling-desk iframe');
- assert.equal(archive.tagName,'DETAILS');assert.equal(archive.open,false);
- assert.ok(archive.querySelector('[data-security="legacy"]'));
- assert.equal(archive.querySelector('[data-security-create]'),null);
- assert.equal(archive.querySelector('[data-real-prepare]'),null);
+ assert.equal(archive,null);assert.doesNotMatch(document.body.textContent,/Spare technology/);
  assert.equal(frame.getAttribute('src'),'https://avis.land/exchange/converter/admin-embed');
  assert.equal(frame.getAttribute('referrerpolicy'),'origin');
  workspace.close();assert.equal(document.querySelector('#crypto-rolling-desk iframe'),null);
