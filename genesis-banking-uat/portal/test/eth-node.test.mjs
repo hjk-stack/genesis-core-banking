@@ -5,7 +5,7 @@ import {PGlite} from '@electric-sql/pglite';
 import pg from 'pg';
 import {migrate} from '../src/migrate.mjs';
 import {createBankServer} from '../server.mjs';
-import {createEthNodeStatus,ETH_NODE_URL,ETH_NODE_STALE_MS} from '../src/eth-node.mjs';
+import {createEthNodeStatus,ETH_NODE_URL,ETH_NODE_STALE_MS,ETH_NODE_FRESH_MS} from '../src/eth-node.mjs';
 import {finTerminalOwner} from './helpers/fin-example.mjs';
 
 // The bank owner: "The address must be a dedicated URL" and "We agreed mounting that at the ISO20022 last page". The node's
@@ -63,6 +63,16 @@ test('one answer serves every reader for 30 seconds, and readers at the same tim
  now+=2000;await status();assert.equal(calls.length,2);
 });
 
+// The bank owner: "There must be a refresh button".
+test('a refresh asks the node again once the last answer is 5 seconds old; sooner, it gets that answer',async()=>{
+ let now=NOW;const calls=[],status=createEthNodeStatus({fetcher:node(answers(),calls),now:()=>now});
+ assert.equal(ETH_NODE_FRESH_MS,5000);
+ await status();assert.equal(calls.length,1);
+ now+=ETH_NODE_FRESH_MS-1;await status({fresh:true});assert.equal(calls.length,1,'within 5 seconds: the answer at hand');
+ now+=1;await Promise.all([status({fresh:true}),status({fresh:true})]);assert.equal(calls.length,2,'then one new question, shared');
+ now+=10000;await status();assert.equal(calls.length,2,'the half-minute readers keep their 30 seconds');
+});
+
 const {privateKey,publicKey}=generateKeyPairSync('ed25519'),kid='eth-node-test-key';
 const jwks=async()=>Response.json({keys:[{...publicKey.export({format:'jwk'}),kid,alg:'Ed25519',use:'sig'}]});
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -114,4 +124,22 @@ test('the FinTerminal\'s last page reads the node for its own users alone, and t
   const signed=await fetch(base+path,{method:'POST',headers:{'content-type':'application/json',authorization:token(path,body)},body});
   assert.notEqual(signed.status,200,'avis.land\'s IP handler reads no node any more');
  }finally{for(const server of servers)await new Promise(resolve=>server.close(resolve));}
+});
+
+// The bank owner: "There must be a refresh button".
+test('the FinTerminal\'s ↻ reads the node at once through the same route, at most once in 5 seconds',async()=>{
+ let now=NOW;const calls=[],admin={id:'eth-node-admin',username:'eth-node-admin',admin:true};
+ const server=createBankServer({pool,authenticate:async()=>admin,finTerminalAccess:async()=>finTerminalOwner,secureCookies:false,
+  transferOptions:{ethNode:{fetcher:node(answers(),calls),now:()=>now}}});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const base='http://127.0.0.1:'+server.address().port;
+ try{
+  const login=await fetch(base+'/api/login',{method:'POST',headers:{origin:base,'content-type':'application/json'},body:JSON.stringify({username:admin.username,password:'fixture'})});
+  assert.equal(login.status,200);const cookie=login.headers.get('set-cookie').split(';')[0];
+  const read=async query=>{const answer=await fetch(base+'/api/fin-terminal/node'+query,{headers:{cookie}});assert.equal(answer.status,200);return (await answer.json()).node;};
+  assert.equal((await read('')).state,'synced');assert.equal(calls.length,1);
+  now+=6000;await read('');assert.equal(calls.length,1,'the half-minute reading');
+  assert.equal((await read('?fresh=1')).checkedAt,new Date(now).toISOString());assert.equal(calls.length,2,'↻ asks the node at once');
+  await read('?fresh=1');assert.equal(calls.length,2,'a second tap within 5 seconds gets that answer');
+  assert.ok([401,403].includes((await fetch(base+'/api/fin-terminal/node?fresh=1')).status),'never without the bank\'s sign-in');
+ }finally{await new Promise(resolve=>server.close(resolve));}
 });

@@ -43,6 +43,35 @@ test('its light: green caught up, orange while it syncs or starts, red when behi
   ['var(--fin-right)','var(--fin-orange)','var(--fin-orange)','var(--fin-wrong)','var(--fin-wrong)']);
 });
 
+// The bank owner: "There must be a refresh button".
+test('↻ at the end of the line reads the node at once and turns until the answer is here',async()=>{
+ const dom=await terminal(),doc=dom.window.document,page=doc.querySelector('[data-fin-screen="ip"]'),box=doc.querySelector('[data-fin-node]');
+ const button=box.querySelector('[data-fin-node-refresh]'),turning=()=>box.hasAttribute('data-reading');
+ assert.deepEqual([button.tagName,button.type,button.textContent],['BUTTON','button','↻']);
+ assert.ok(button.getAttribute('aria-label'));assert.equal(button.hasAttribute('title'),false,'no explainer text');
+ assert.equal(button.previousElementSibling,box.querySelector('[data-fin-node-detail]'),'at the end of the line');
+ assert.equal(button.nextElementSibling,box.querySelector('[data-fin-node-art]'),'above the artwork');
+ const css=await readFile(new URL('../public/fin-terminal.css',import.meta.url),'utf8');
+ assert.match(css,/\.fin-node\[data-reading\] \.fin-node-refresh\{animation:fin-node-turn [^}]*infinite\}/);
+ const asked=[],waiting=[];
+ const request=(method,path)=>{asked.push(path);return new Promise((resolve,reject)=>waiting.push({resolve,reject}));};
+ const view={MutationObserver:dom.window.MutationObserver,setInterval:()=>1,clearInterval:()=>{}};
+ createFinNode({root:doc,request,view,art:null}).start();page.hidden=false;await settle();
+ assert.deepEqual(asked,['/api/fin-terminal/node']);assert.equal(turning(),false);
+ // A tap while the half-minute question is out: it turns at once, and one question at once follows that one, however many taps.
+ button.click();button.click();assert.equal(turning(),true);assert.equal(asked.length,1);
+ waiting.shift().resolve({node:NODE});await settle();
+ assert.deepEqual(asked,['/api/fin-terminal/node','/api/fin-terminal/node?fresh=1']);assert.equal(turning(),true,'turning while the node is read');
+ button.click();await settle();assert.equal(asked.length,2,'a tap while that question is out asks nothing more');
+ waiting.shift().resolve({node:{state:'syncing',block:17477944,highest:26521505,peers:8,latestBlockAt:null,checkedAt:null}});await settle();
+ assert.equal(turning(),false,'it stops with the answer');
+ assert.deepEqual([box.dataset.state,box.querySelector('[data-fin-node-state]').textContent],['syncing','Syncing, block 17,477,944 of 26,521,505']);
+ // On its own, a tap asks at once; a refused question stops it too, and says so.
+ button.click();await settle();assert.deepEqual(asked.slice(2),['/api/fin-terminal/node?fresh=1']);assert.equal(turning(),true);
+ waiting.shift().reject(Object.assign(new Error('example refusal'),{status:503}));await settle();
+ assert.equal(turning(),false);assert.deepEqual([box.dataset.state,box.querySelector('[data-fin-node-state]').textContent],['unreachable','Not reachable']);
+});
+
 test('asked when the last page is shown, every 30 seconds while it stays in view, never while hidden',async()=>{
  const dom=await terminal(),doc=dom.window.document,page=doc.querySelector('[data-fin-screen="ip"]'),box=doc.querySelector('[data-fin-node]');
  let answer={node:NODE},next=1;const asked=[],timers=new Map();
