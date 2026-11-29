@@ -58,12 +58,12 @@ export function portfolioConverterAssets(rows,metadata=[],treasury=[]){
    denomination:quantity(p?.denomination),quoteBasis:text(p?.quote_basis,10),source:'Treasury / Portfolio Management',linked:Boolean(p)};
   if(manual.haircut)asset.haircut=manual.haircut;
   const revision=hash(JSON.stringify([String(p?.version??''),asset]));
-  return {...asset,revision,...(p?{positionRef:positionKey(p.position_id)}:{})};
+  return {...asset,revision,...(p?{positionRef:positionKey(p.position_id),artId:hash('AVISPay security art v1:'+p.security_id.toLowerCase())}:{})};
  });
 }
 export function portfolioSnapshot(asset){
  const fields=["key","assetClass","issuerName","issuerId","isinOrWkn","currency","amount","dateOfIssue","revision",
   "unitValue","totalValue","cusip","issuingPrice","sourceReference","quantity","availableQuantity","marketPrice","denomination","quoteBasis"];
  if(asset.haircut)fields.push("haircut");
- return Object.fromEntries(fields.map(field=>[field,asset[field]]));
+ return {...Object.fromEntries(fields.map(field=>[field,asset[field]])),...(asset.artId?{name:asset.name,artId:asset.artId}:{})};
 }

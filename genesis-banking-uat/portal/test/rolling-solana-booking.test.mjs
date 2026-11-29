@@ -8,7 +8,7 @@ import {PROGRAM_ID as METADATA_PROGRAM} from '@metaplex-foundation/mpl-token-met
 import bs58 from 'bs58';
 import {migrate} from '../src/migrate.mjs';
 import {EvmWalletTransfers} from '../src/crypto-wallet-transfers.mjs';
-import {portfolioWallet,createPortfolioWallet,positionSolanaReceiver} from '../src/rolling-converter-wallet.mjs';
+import {portfolioWallet,createPortfolioWallet,positionSolanaReceiver,institutionalReceiver} from '../src/rolling-converter-wallet.mjs';
 import {cryptoLedgerAccount} from '../src/crypto/rolling-ledger.mjs';
 import {newWallet,encryptKey} from '../src/crypto/networks.mjs';
 import {portfolioConverterAssets,portfolioSnapshot} from '../src/rolling-converter-portfolio-source.mjs';
@@ -62,6 +62,15 @@ test('prepared Treasury record signs to its existing wallet, retries the same by
  const extraId=(await query("INSERT INTO avis_core_v2.user_deposit_addresses(user_id,network,public_address,is_primary) VALUES(1,'SOLANA',$1,false) RETURNING address_id::text AS id",[extra.address])).rows[0].id;
  await query('INSERT INTO avis_core_v2.crypto_wallet_keys VALUES($1,$2,now())',[extraId,JSON.stringify(encryptKey(extra.key,'wallet:1:SOLANA',env))]);
  assert.deepEqual(await positionSolanaReceiver(core,actor,positionId),{address:wallet.address,network:'SOLANA'});
+ const institutional=await institutionalReceiver(core,actor,true,randomUUID());
+ assert.equal(institutional.address,wallet.address);
+ assert.deepEqual(await institutionalReceiver(core,actor),institutional);
+ await assert.rejects(institutionalReceiver(core,{...actor,customerUserId:'2'},true,randomUUID()));
+ const second=await core.addSecurity(actor,{name:'Second Treasury security',shortName:'SECOND',kind:'share',currency:'CHF',denomination:'1',quoteBasis:'UNIT'},randomUUID());
+ const secondHolding=await core.bookTreasurySecurity(actor,{sourceMode:'MANUAL',securityId:second.id,userId:'1',quantity:'20',issuingPrice:'2',marketPrice:'3',reference:'second custody'},randomUUID());
+ const secondPosition={position_id:secondHolding.positionId,user_id:'1'};
+ assert.equal((await createPortfolioWallet(core,actor,secondPosition,randomUUID())).address,wallet.address);
+ assert.equal((await positionSolanaReceiver(core,actor,secondHolding.positionId)).address,wallet.address);
  const quote=await invoke();assert.deepEqual(quote.wallets,[wallet]);
  const issue={action:'issue',addressId:wallet.id,revision:quote.revision},refresh={action:'refresh'};
  await assert.rejects(invoke({...issue,addressId:extraId}),/existing Solana wallet/);

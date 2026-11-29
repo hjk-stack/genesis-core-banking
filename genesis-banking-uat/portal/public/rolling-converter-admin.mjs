@@ -63,6 +63,38 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
    preview&&['SIGNED','BOOKED'].includes(preview.status)?{action:'refresh'}:undefined);
   void update();
  }
+ async function confirmConversion(asset,revision){
+  if(bookingDialog?.open)return;
+  const dialog=doc.createElement('dialog');bookingDialog=dialog;dialog.className='abiq-generator';
+  dialog.setAttribute('aria-label','Confirm Solana conversion');
+  dialog.innerHTML='<header><h2>Convert and book on Solana</h2><button type="button" data-close aria-label="Close">×</button></header><p data-security></p><p>Solana receiving wallet<br><code></code></p><p role="status">Reading registered holding…</p><button type="button" data-confirm disabled>Convert and book</button>';
+  dialog.onclose=()=>{dialog.remove();if(bookingDialog===dialog)bookingDialog=null;};
+  dialog.querySelector('[data-close]').onclick=()=>dialog.close();
+  doc.body.append(dialog);dialog.showModal();
+  const status=dialog.querySelector('[role=status]'),button=dialog.querySelector('[data-confirm]');
+  const notify=()=>{if(current())frame.contentWindow.postMessage({type:'avis-portfolio-wallet-updated'},SITE);};
+  try{
+   const [portfolio,wallet]=await Promise.all([api('crypto/rolling-converter/assets'),api('crypto/rolling-converter/wallet/'+asset)]);
+   if(!dialog.open||!current())return;
+   const holding=portfolio.assets.find(a=>a.key===asset&&a.revision===revision);
+   if(!holding||asset!==selectedAsset)throw Error('The selected holding changed. Refresh the portfolio.');
+   const address=wallet.wallets?.[0]?.address;
+   if(!address)throw Error('Register the institutional Solana receiving wallet for this holding.');
+   dialog.querySelector('[data-security]').textContent=holding.name+' · '+holding.availableQuantity+' units · '+holding.amount+' '+holding.currency;
+   dialog.querySelector('code').textContent=address;status.textContent='Issue one security token. The receiving wallet pays the Solana network fee and account rent.';
+   button.disabled=false;
+   button.onclick=async()=>{
+    if(button.disabled||!current()||asset!==selectedAsset)return;
+    button.disabled=true;status.textContent='Submitting conversion…';
+    try{
+     const booked=await api('crypto/rolling-converter/convert',{asset,revision,address});
+     notify();
+     if(!current()||!dialog.open)return;
+     dialog.close();openBooking(booked.id);
+    }catch(error){notify();if(dialog.open)status.textContent=error.message;}
+   };
+  }catch(error){if(dialog.open)status.textContent=error.message;}
+ }
  const seen=new Set(),pending=new Set();
  const current=()=>!closed&&frame.isConnected&&isCurrent();
  async function receive(event){
@@ -81,6 +113,9 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
    }catch(e){if(current())frame.contentWindow.postMessage({type:'avis-portfolio-wallet-error',asset:message.asset,error:String(e.message).slice(0,300)},SITE);}
    finally{pending.delete('wallet-action');}
    return;
+  }
+  if(message.type==='avis-rolling-convert'&&message.asset===selectedAsset&&/^portfolio:[0-9a-f]{64}$/.test(message.asset)&&/^[0-9a-f]{64}$/.test(message.revision)){
+   void confirmConversion(message.asset,message.revision);return;
   }
   if(message.type==='avis-rolling-wallet-booking'&&new RegExp('^'+RECORD+'$').test(message.record)){openBooking(message.record);return;}
   if(message.type==='avis-rolling-converter-resize'){

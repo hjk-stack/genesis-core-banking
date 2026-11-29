@@ -1,10 +1,11 @@
+import {randomUUID} from 'node:crypto';
 import {CONVERTER_WEB_ORIGIN,CONVERTER_ADMIN_PREFIX,converterAdminRoute,converterBody,signConverterRequest} from './rolling-converter-service-auth.mjs';
 import {portfolioConverterAssets,portfolioSnapshot,portfolioSources} from './rolling-converter-portfolio-source.mjs';
 export const BANK_CONVERTER_PREFIX='/api/crypto/rolling-converter';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const invalid=(status,message)=>({status,data:{code:'ROLLING_CONVERTER_REQUEST',message}});
 export function legacyConversionAction(action){return ['HUB','DEPLOY','CAP','MINT'].includes(action);}
-export function createRollingConverterAdminClient({env=process.env,fetcher=fetch,booking,readWallet,createWallet,readBalances,readPositions=async()=>{throw Error('Portfolio source is not configured');},readTreasury=async()=>{throw Error('Treasury source is not configured');}}={}){
+export function createRollingConverterAdminClient({env=process.env,fetcher=fetch,booking,readInstitution,readWallet,createWallet,readBalances,readPositions=async()=>{throw Error('Portfolio source is not configured');},readTreasury=async()=>{throw Error('Treasury source is not configured');}}={}){
  async function upstreamRequest({method,upstream,actor,body,idempotencyKey,timeoutMs=20000}){
   try{
    const raw=converterBody(method,body);
@@ -31,6 +32,25 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
   const upstream=CONVERTER_ADMIN_PREFIX+path.slice(BANK_CONVERTER_PREFIX.length);
 
   if(method==='POST'&&!UUID.test(idempotencyKey||''))return invalid(400,'Converter request identity is required.');
+  // Only the bank-owned confirmation invokes this route. The iframe cannot sign
+  // or supply a destination. Re-read the source and signer before issuance.
+  if(path===BANK_CONVERTER_PREFIX+'/convert'&&method==='POST'){
+   if(!body||Object.keys(body).some(k=>!['asset','revision','address'].includes(k))||
+      !/^portfolio:[a-f0-9]{64}$/.test(body.asset||'')||!/^([a-f0-9]{64})$/.test(body.revision||'')||
+      !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(body.address||''))return invalid(422,'Review the security and its Solana receiving address.');
+   const run=(method,suffix,input)=>request({method,path:BANK_CONVERTER_PREFIX+suffix,actor,privateDesk,body:input,idempotencyKey:randomUUID()});
+   const source=await run('GET','/wallet/'+body.asset);
+   if(source.status!==200||source.data.wallets?.[0]?.address!==body.address)return invalid(409,'The receiving wallet changed. Review the holding.');
+   const prepared=await run('POST','/records',{asset:body.asset,revision:body.revision});
+   if(prepared.status!==201&&prepared.status!==200)return prepared;
+   const id=prepared.data.id;
+   if(!/^AVRT-\d{8}-[A-F0-9]{6}$/.test(id)||prepared.data.assetKey!==body.asset)return invalid(502,'The prepared record does not match the selected holding.');
+   const quote=await run('GET','/solana/'+id);
+   if(quote.status!==200)return quote;
+   if(quote.data.status!=='PREPARED')return quote;
+   if(quote.data.revision!==body.revision||quote.data.wallets?.[0]?.address!==body.address)return invalid(409,'Review the updated holding before booking.');
+   return run('POST','/solana/'+id,{action:'issue',revision:quote.data.revision,addressId:quote.data.wallets[0].id});
+  }
   const positionRoute=/^\/position\/(portfolio:[0-9a-f]{64})$/.exec(path.slice(BANK_CONVERTER_PREFIX.length));
   if(positionRoute&&method==='GET'){
    const sources=portfolioSources(await readPositions(actor),await openingReceipts(actor));
@@ -98,7 +118,7 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
        asset.sellingTerms=p.register_terms?.sellingTerms||'';
       }
      }
-     return {status:200,data:{assets}};
+     return {status:200,data:{assets,...(readInstitution?{institutionalWallet:await readInstitution(actor)}:{})}};
     }
     const asset=assets.find(a=>a.key===body.asset);
     if(!asset)return invalid(404,'Select a registered Treasury security.');

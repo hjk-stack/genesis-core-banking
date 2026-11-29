@@ -2,15 +2,48 @@ import {fault} from './core.mjs';
 import QRCode from 'qrcode';
 import {encryptKey,newWallet,validAddress} from './crypto/networks.mjs';
 
-// Prefer the address bound to this issuance, then the position's registered
-// wallet, then the holder's primary managed Solana address. Oldest resolves ties.
+// A previous signature keeps its recorded signer. Every new security uses its
+// institution's pinned custody address, independent of changes to funding wallets.
 export async function solanaIssuanceWallet(db,position,addressId=null,lock=false){
  return (await db.query(`SELECT d.address_id::text AS id,d.address_id,d.user_id,d.network,d.public_address,d.public_address AS address,k.encrypted_key
    FROM avis_core_v2.user_deposit_addresses d JOIN avis_core_v2.crypto_wallet_keys k USING(address_id)
-   WHERE d.user_id=$1 AND d.network='SOLANA' AND ($2::bigint IS NULL OR d.address_id=$2)
-   ORDER BY EXISTS(SELECT 1 FROM avis_core_v2.crypto_security_cards c WHERE c.position_id=$3 AND c.wallet_address_id=d.address_id
-     AND c.user_id=d.user_id AND c.network='SOLANA') DESC,d.is_primary DESC,d.address_id LIMIT 1`+(lock?' FOR SHARE OF d,k':''),
-   [position.user_id,addressId,position.position_id])).rows[0];
+   LEFT JOIN avis_core_v2.institution_security_wallets w ON w.user_id=d.user_id AND w.address_id=d.address_id
+   WHERE d.user_id=$1 AND d.network='SOLANA' AND (d.address_id=$2 OR ($2::bigint IS NULL AND w.address_id IS NOT NULL))
+   LIMIT 1`+(lock?' FOR SHARE OF d,k':''),[position.user_id,addressId])).rows[0];
+}
+
+async function pinReceiver(core,db,owner){
+ await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['wallet:'+owner+':SOLANA']);
+ const current=await solanaIssuanceWallet(db,{user_id:owner});
+ if(current)return {address:current.address};
+ let target=(await db.query(`SELECT d.address_id,d.public_address FROM avis_core_v2.user_deposit_addresses d
+  JOIN avis_core_v2.crypto_wallet_keys k USING(address_id) WHERE d.user_id=$1 AND d.network='SOLANA'
+  ORDER BY d.is_primary DESC,d.address_id LIMIT 1 FOR SHARE OF d,k`,[owner])).rows[0];
+ if(!target){
+  const wallet=newWallet('SOLANA'),sealed=encryptKey(wallet.key,'wallet:'+owner+':SOLANA',core.secretEnv);
+  target=(await db.query(`INSERT INTO avis_core_v2.user_deposit_addresses(user_id,network,public_address,is_primary)
+   SELECT $1,'SOLANA',$2,NOT EXISTS(SELECT 1 FROM avis_core_v2.user_deposit_addresses WHERE user_id=$1 AND network='SOLANA' AND is_primary)
+   RETURNING address_id,public_address`,[owner,wallet.address])).rows[0];
+  await db.query('INSERT INTO avis_core_v2.crypto_wallet_keys(address_id,encrypted_key) VALUES ($1,$2)',[target.address_id,JSON.stringify(sealed)]);
+ }
+ await db.query('INSERT INTO avis_core_v2.institution_security_wallets(user_id,address_id) VALUES($1,$2)',[owner,target.address_id]);
+ return {address:target.public_address};
+}
+
+export async function institutionalReceiver(core,actor,provision=false,key){
+ if(!actor?.admin||actor.customerUserId)fault('FORBIDDEN',null,403);
+ const owner='1';
+ if(!provision){
+  const row=(await core.pool.query(`SELECT d.public_address AS address FROM avis_core_v2.institution_security_wallets w
+   JOIN avis_core_v2.sovereign_users u USING(user_id) JOIN avis_core_v2.user_deposit_addresses d ON d.address_id=w.address_id
+   WHERE u.user_id=$1 AND u.full_name='AVISPay PLC' AND u.account_role='INSTITUTION'`,[owner])).rows[0];
+  return {institution:'AVISPay PLC',network:'SOLANA',address:row?.address||null};
+ }
+ return core.operation(actor,'PROVISION_INSTITUTION_SOLANA',{owner},key,async db=>{
+  const named=await db.query("SELECT user_id FROM avis_core_v2.sovereign_users WHERE user_id=$1 AND full_name='AVISPay PLC' AND account_role='INSTITUTION' FOR SHARE",[owner]);
+  if(!named.rows.length)fault('TREASURY_OWNER_MISMATCH');
+  return {institution:'AVISPay PLC',network:'SOLANA',...await pinReceiver(core,db,owner)};
+ });
 }
 
 export async function positionSolanaReceiver(core,actor,positionId){
@@ -51,14 +84,6 @@ export async function createPortfolioWallet(core,actor,position,key){
   const row=(await db.query(`SELECT p.user_id FROM avis_core_v2.portfolio_positions p JOIN avis_core_v2.sovereign_users u USING(user_id)
    WHERE p.position_id=$1 AND p.user_id=$2 AND NOT p.register_removed AND u.account_role='INSTITUTION' FOR SHARE OF p,u`,[position.position_id,position.user_id])).rows[0];
   if(!row)fault('TREASURY_SECURITY_SOURCE','positionId');
-  const owner=row.user_id;
-  await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['wallet:'+owner+':SOLANA']);
-  const present=(await db.query("SELECT d.public_address FROM avis_core_v2.user_deposit_addresses d JOIN avis_core_v2.crypto_wallet_keys k USING(address_id) WHERE d.user_id=$1 AND d.network='SOLANA' ORDER BY d.is_primary DESC,d.address_id LIMIT 1",[owner])).rows[0];
-  if(present)return {address:present.public_address};
-  const wallet=newWallet('SOLANA'),sealed=encryptKey(wallet.key,'wallet:'+owner+':SOLANA',core.secretEnv);
-  const result=await db.query(`INSERT INTO avis_core_v2.user_deposit_addresses(user_id,network,public_address,is_primary)
-   SELECT $1,'SOLANA',$2,NOT EXISTS(SELECT 1 FROM avis_core_v2.user_deposit_addresses WHERE user_id=$1 AND network='SOLANA' AND is_primary) RETURNING address_id`,[owner,wallet.address]);
-  await db.query('INSERT INTO avis_core_v2.crypto_wallet_keys(address_id,encrypted_key) VALUES ($1,$2)',[result.rows[0].address_id,JSON.stringify(sealed)]);
-  return {address:wallet.address};
+  return pinReceiver(core,db,row.user_id);
  });
 }

@@ -24,7 +24,7 @@ async function source(db,record,bookingId,positionId,metadata,lock=false){
  if(!asset?.linked||asset.key!==record.assetKey||!asset.amount||asset.amount!==record.amount||asset.currency!==record.currency||
    (asset.isinOrWkn||'SPV-PRIVATE-PLACEMENT')!==record.isinOrWkn||asset.issuerName!==record.issuerName||asset.issuerId!==record.issuerId||asset.dateOfIssue!==record.dateOfIssue||
    (asset.haircut!==undefined&&Number(asset.haircut)!==Number(record.haircutPct))||
-   (snap&&['assetClass','unitValue','totalValue','quantity','availableQuantity','quoteBasis','marketPrice','denomination','sourceReference','cusip','issuingPrice','haircut'].some(k=>k in snap&&snap[k]!==asset[k])))
+   (snap&&['assetClass','unitValue','totalValue','quantity','availableQuantity','quoteBasis','marketPrice','denomination','sourceReference','cusip','issuingPrice','haircut','artId','name'].some(k=>k in snap&&snap[k]!==asset[k])))
   issueError('The current Treasury holding differs from the prepared token record.',409);
  return {asset,row};
 }
@@ -74,7 +74,7 @@ export function solanaBooking(core){
      const signed=await signMint(chain,record,wallet,secret);
      if(prior)await tx.query('DELETE FROM '+table+" WHERE record_id=$1 AND status='FAILED'",[id]);
      await tx.query('INSERT INTO '+table+`(record_id,token_name,position_id,source_quantity,address_id,wallet_address,mint,token_account,signature,transaction_base64,last_valid_height,status)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'SIGNED')`,[id,record.solana.name,row.position_id,asset.availableQuantity,wallet.address_id,wallet.public_address,signed.mint,signed.account,signed.signature,signed.wire,signed.height]);
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'SIGNED')`,[id,record.artId?record.tokenName:record.solana.name,row.position_id,asset.availableQuantity,wallet.address_id,wallet.public_address,signed.mint,signed.account,signed.signature,signed.wire,signed.height]);
      await tx.query('UPDATE avis_core_v2.portfolio_positions SET reserved_quantity=reserved_quantity+$2,version=version+1 WHERE position_id=$1',[row.position_id,asset.availableQuantity]);
      return {id,mint:signed.mint,signature:signed.signature};
     });

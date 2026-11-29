@@ -117,6 +117,13 @@ def main():
     def request(path, body=None, key=None):
         return release.api(opener, base, path, body, login['csrf'] if body is not None else None, key)
     evidence = verify_existing_wallets(request, sha)
+    receiver = request('/api/crypto/institutional-solana-wallet', {}, 'release-institution-wallet:' + sha)
+    stored = request('/api/crypto/institutional-solana-wallet')
+    if (receiver != stored or stored.get('institution') != 'AVISPay PLC' or stored.get('network') != 'SOLANA'
+            or not re.fullmatch(r'[1-9A-HJ-NP-Za-km-z]{32,44}', stored.get('address') or '')):
+        raise RuntimeError('INSTITUTION_SOLANA_RECEIVER_MISMATCH')
+    evidence['institutionSolanaWallet'] = stored
+    print('AVISPay PLC institutional Solana receiving address: ' + stored['address'])
     evidence['url'] = base
     destination = Path(os.environ.get('RUNNER_TEMP', '/tmp')) / 'avispay-crypto-wallet-evidence.json'
     destination.write_text(json.dumps(evidence, indent=2) + '\n', encoding='utf-8')

@@ -190,3 +190,25 @@ test('current positions carrying a verified receipt also load when the separate 
  assert.equal(result.status,200);assert.equal(result.data.assets[0].key,portfolioKey(stockBooking));assert.equal(result.data.assets[0].amount,'10000000000.00');
  assert.equal(result.data.assets[0].sourceReference,'PLC register');
 });
+
+test('one bank confirmation prepares the named security and issues only to its institutional receiver',async()=>{
+ const row={...position,register_terms:{issuerName:'Fixture issuer'}},address='8'.repeat(42),id='AVRT-20261128-ABCDEF';
+ const asset=portfolioConverterAssets([row],[],treasury)[0],actions=[];
+ const handler=createRollingConverterAdminClient({env,readPositions:async()=>[row],readTreasury:async()=>treasury,
+  readWallet:async()=>({wallets:[{id:'52',address}]}),
+  fetcher:async(url,opts)=>{
+   assert.equal(new URL(url).pathname,CONVERTER_ADMIN_PREFIX+'/records');
+   const snap=JSON.parse(opts.body).portfolio;assert.equal(snap.name,asset.name);assert.equal(snap.artId,asset.artId);
+   actions.push('prepare');return Response.json({id,assetKey:asset.key},{status:201});
+  },
+  booking:async({method,body})=>{
+   if(method==='GET')return {status:'PREPARED',revision:asset.revision,wallets:[{id:'52',address}]};
+   assert.deepEqual(body,{action:'issue',addressId:'52',revision:asset.revision});
+   actions.push('issue');return {id,status:'SIGNED'};
+  }});
+ const input={actor,privateDesk:true,method:'POST',path:BANK_CONVERTER_PREFIX+'/convert',idempotencyKey:randomUUID(),body:{asset:asset.key,revision:asset.revision,address}};
+ assert.equal(allowedConverterMessage('/convert',input.body),false);
+ assert.equal((await handler({...input,body:{...input.body,address:'7'.repeat(42)}})).status,409);
+ assert.deepEqual(actions,[]);
+ assert.deepEqual((await handler(input)).data,{id,status:'SIGNED'});assert.deepEqual(actions,['prepare','issue']);
+});
