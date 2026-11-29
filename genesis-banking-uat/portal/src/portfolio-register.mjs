@@ -135,3 +135,39 @@ export async function ratifyPortfolioRegister(core,actor,input,key){
   return {id:pid,positionId:pid,bookingId:booking,securityId:id,portfolioValue:total};
  });
 }
+
+// The bank owner, after deleting a holding by accident: "We need having an undo possibility for such mistakes". A deleted
+// holding keeps its prices, terms and history; its units are in its last movement and its Treasury booking in the delete request.
+// A holding retired by a holder change is not a deletion: its last register request is a save, so it is never listed.
+const lastMovement='SELECT quantity_delta,resulting_quantity,created_at FROM avis_core_v2.portfolio_movements WHERE position_id=p.position_id ORDER BY movement_id DESC LIMIT 1';
+const lastRequest="SELECT request FROM avis_core_v2.operation_requests WHERE operation='RATIFY_PORTFOLIO_REGISTER' AND request->>'positionId'=p.position_id::text ORDER BY created_at DESC LIMIT 1";
+const deleted=(joins='')=>`FROM avis_core_v2.portfolio_positions p ${joins} JOIN LATERAL (${lastMovement}) m ON m.resulting_quantity=0 AND m.quantity_delta<=0
+ JOIN LATERAL (${lastRequest}) o ON o.request->>'action'='remove' WHERE p.register_removed`;
+export async function deletedPortfolioPositions(db){
+ const rows=(await db.query(`SELECT p.position_id,p.user_id,u.full_name,s.security_id,s.name,s.short_name,s.kind,s.currency_code,s.isin,s.denomination::text,
+  s.quote_basis,p.market_price::text,(-m.quantity_delta)::text AS quantity,m.created_at AS deleted_at
+  ${deleted('JOIN avis_core_v2.portfolio_securities s USING(security_id) JOIN avis_core_v2.sovereign_users u ON u.user_id=p.user_id')} ORDER BY m.created_at DESC LIMIT 100`)).rows;
+ return rows.map(r=>({...r,portfolio_value:securityValue(r.quantity,r.denomination,r.market_price,r.quote_basis,r.currency_code)}));
+}
+export async function restorePortfolioRegister(core,actor,input,key){
+ if(!actor?.admin||actor.customerUserId)fault('FORBIDDEN',null,403);
+ const positionId=String(input?.positionId||'');
+ if(!uuid.test(positionId))fault('INVALID_FIELD','positionId');
+ const reference=input.reference?text(input.reference,'reference',128):'Register restore '+positionId;
+ return core.operation(actor,'RESTORE_PORTFOLIO_REGISTER',input,key,async db=>{
+  const one=async(sql,args)=>(await db.query(sql,args)).rows[0];
+  const p=await one('SELECT security_id,user_id FROM avis_core_v2.portfolio_positions WHERE position_id=$1 AND register_removed FOR UPDATE',[positionId]);
+  if(!p)fault('REGISTER_NOT_RESTORABLE','positionId',409);
+  await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['securities:'+p.security_id]);
+  const r=await one(`SELECT (-m.quantity_delta)::text AS quantity,o.request ${deleted()} AND p.position_id=$1`,[positionId]);
+  if(!r)fault('REGISTER_NOT_RESTORABLE','positionId',409);
+  // Its Treasury booking returns with it while that booking is still this holder's and no other holding's.
+  const bookingId=uuid.test(String(r.request.bookingId||''))?r.request.bookingId:null;
+  const source=bookingId&&await one(`SELECT t.booking_id FROM avis_core_v2.treasury_opening_positions t WHERE t.booking_id=$1 AND t.owner_user_id=$2
+   AND t.asset_class='SECURITY' AND t.destination='TREASURY_PORTFOLIO' AND NOT EXISTS (SELECT 1 FROM avis_core_v2.portfolio_positions o WHERE o.treasury_booking_id=t.booking_id) FOR UPDATE`,[bookingId,p.user_id]);
+  if(source)await db.query('DELETE FROM avis_core_v2.treasury_register_retirements WHERE booking_id=$1',[bookingId]);
+  await db.query('UPDATE avis_core_v2.portfolio_positions SET register_removed=false,quantity=$2,treasury_booking_id=$3,version=version+1,updated_at=now() WHERE position_id=$1',[positionId,r.quantity,source?bookingId:null]);
+  await db.query('INSERT INTO avis_core_v2.portfolio_movements(position_id,quantity_delta,resulting_quantity,reference,actor_id) VALUES($1,$2,$2,$3,$4)',[positionId,r.quantity,reference,actor.id]);
+  return {id:positionId,positionId,restored:true,quantity:r.quantity,bookingId:source?bookingId:null};
+ });
+}

@@ -30,6 +30,13 @@ export const coinKey=r=>String(r.currency_code)+'|'+String(r.network);
 export function coinTiles(rows){
  return `<section class="treasury-group" data-treasury-coins><div class="treasury-group-head"><h2>Coins Holdings</h2><span>${rows.length} holdings</span></div>${rows.length?`<div class="treasury-tiles">${rows.map(r=>`<article class="treasury-tile"><button type="button" class="treasury-tile-open" data-coin="${esc(coinKey(r))}" aria-label="${esc('Open '+r.currency_code+' · '+r.network)}"><span class="treasury-tile-kicker">${esc(r.network)}</span><strong>${esc(r.currency_code)}</strong><span class="treasury-tile-value">${esc(fmt(r.available_balance))}</span><span class="treasury-tile-meta">${esc(fmt(r.locked_balance))} reserved</span></button></article>`).join('')}</div>`:'<p class="panel-empty">No coins held yet.</p>'}</section>`;
 }
+// The bank owner, after deleting a holding by accident: "We need having an undo possibility for such mistakes". A deleted holding
+// stays as a grey tile, with its units as they were before the delete, until Restore brings it back; no group while none is deleted.
+export function deletedTiles(all){
+ const rows=securityRows(all);
+ if(!rows.length)return '';
+ return `<section class="treasury-group treasury-deleted" data-treasury-deleted><div class="treasury-group-head"><h2>Deleted holdings</h2><span>${rows.length} holdings</span></div><div class="treasury-tiles">${rows.map(r=>`<article class="treasury-tile"><div class="treasury-tile-open"><span class="treasury-tile-kicker">${esc(r.short_name||r.currency_code)}</span><strong>${esc(r.name)}</strong><span class="treasury-tile-value">${esc(fmt(r.portfolio_value))} ${esc(r.currency_code)}</span><span class="treasury-tile-meta">${esc(fmt(r.quantity))} units · deleted ${esc(new Date(r.deleted_at).toLocaleDateString())}</span></div><div class="treasury-tile-actions"><button type="button" data-restore="${esc(r.position_id)}" aria-label="${esc('Restore '+r.name)}">Restore</button></div></article>`).join('')}</div></section>`;
+}
 export function securityOrdersTable(rows){return `<section class="panel"><div class="panel-header"><h2>Exchange orders</h2><span>${rows.length} orders</span></div><div class="table-wrap"><table><thead><tr><th>Security</th><th>Side</th><th>Quantity</th><th>Price</th><th>Total</th><th>Payment</th><th>Reference</th><th>Status</th><th>Details</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.short_name)}</td><td>${esc(r.side)}</td><td>${esc(fmt(r.quantity))}</td><td>${esc(fmt(r.price))}</td><td>${esc(fmt(r.total))} ${esc(r.currency_code)}</td><td>${esc(r.payment_method)}</td><td>${esc(r.reference)}</td><td>${esc(r.status==='OPEN'?'Open':r.status==='FILLED'?'Executed':'Cancelled')}</td><td><button data-security-order="${esc(r.order_id)}">View order</button></td></tr>`).join('')}</tbody></table></div></section>`;}
 export function securityBookTable(rows){return `<details class="panel"><summary class="panel-header">AVISPay Exchange · Open buy and sell offers</summary><div class="table-wrap"><table><thead><tr><th>Security</th><th>Side</th><th>Quantity per order</th><th>Price</th><th>Currency</th><th>Orders</th><th>Trade</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.short_name)}</td><td>${r.side==='BUY'?'Buying':'Selling'}</td><td>${esc(fmt(r.quantity))}</td><td>${esc(fmt(r.price))}${r.quote_basis==='PERCENT'?'%':''}</td><td>${esc(r.currency_code)}</td><td>${esc(r.orders)}</td><td><button data-book-security="${esc(r.security_id)}" data-side="${r.side==='BUY'?'SELL':'BUY'}" data-quantity="${esc(r.quantity)}" data-price="${esc(r.price)}">${r.side==='BUY'?'Sell':'Buy'}</button></td></tr>`).join('')}</tbody></table></div></details>`;}
 
@@ -172,6 +179,12 @@ export function createPortfolio({api,getRows,data,refresh,notice,actionError=err
   bindAction('[data-security-order]',d=>viewOrder(d.securityOrder));
   bindAction('[data-coin]',d=>openCoin(d.coin));
   bindAction('[data-book-security]',d=>openTrade(d.side,d.bookSecurity,null,{quantity:d.quantity,price:d.price}));
+  // One tap restores a deleted holding; the button rests until the bank answers.
+  root.querySelectorAll('[data-restore]').forEach(button=>button.onclick=async()=>{
+   if(button.disabled)return;button.disabled=true;
+   try{const serial=epoch;await api('portfolio/register/restore',{positionId:button.dataset.restore},crypto.randomUUID());if(serial!==epoch)return;notice('Holding restored.');await refresh();}
+   catch(err){if(button.isConnected){button.disabled=false;actionError(err,button);}}
+  });
  }
  async function open(action){if(action==='treasurybook')return unifiedRegister()?registerCard({}):openTreasuryBooking();if(action==='syncsecurities'){const serial=epoch;await api('portfolio/catalogue/sync',{});if(serial!==epoch)return;notice('Green Bond catalogue refreshed.');await refresh();return;}if(action==='recordsecurity')return openRecord();return openTrade(action==='sellsecurity'?'SELL':'BUY');}
  async function fromExchange(intent){

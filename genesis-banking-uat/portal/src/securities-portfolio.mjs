@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {ratifyPortfolioRegister} from './portfolio-register.mjs';
+import {ratifyPortfolioRegister,restorePortfolioRegister,deletedPortfolioPositions} from './portfolio-register.mjs';
 import {AccountManagement} from './account-management.mjs';
 import {fault,text,money,decimal} from './core.mjs';
 import {ABIQ_PARTITIONS} from './avispay-core-accounts.mjs';
@@ -146,6 +146,7 @@ export class SecuritiesPortfolio extends AccountManagement {
   });
  }
  async ratifyPortfolioRegister(actor,input,key){return ratifyPortfolioRegister(this,actor,input,key);}
+ async restorePortfolioRegister(actor,input,key){return restorePortfolioRegister(this,actor,input,key);}
  async security(db,id){const s=(await db.query(securitySelect+' WHERE security_id=$1',[id])).rows[0];if(!s)fault('SECURITY_NOT_FOUND','securityId',404);return s;}
  // Register an already held security in the existing immutable Treasury register.
  // A catalogue instrument is not a holding. Quantity and source evidence are
@@ -415,8 +416,9 @@ export class SecuritiesPortfolio extends AccountManagement {
   const {dealerCash,dealerStock,...instruction}=r.instruction;return {...r,instruction};
  }
  async list(actor,view){
-  if(['securities','securitypositions','securityorders','exchangebook'].includes(view)){
+  if(['securities','securitypositions','securityorders','exchangebook','deletedpositions'].includes(view)){
    if(!actor?.admin)fault('FORBIDDEN',null,403);
+   if(view==='deletedpositions')return actor.customerUserId?[]:deletedPortfolioPositions(this.pool);
    if(view==='securities')return (await this.pool.query(securitySelect+' ORDER BY name,security_id')).rows;
    if(view==='securitypositions')return (await this.pool.query(positionSelect+' WHERE NOT p.register_removed AND ($1::bigint IS NULL OR p.user_id=$1) ORDER BY p.user_id,s.name',[actor.customerUserId||null])).rows.map(p=>({...p,portfolio_value:securityValue(p.quantity,p.denomination,p.market_price,p.quote_basis,p.currency_code)}));
    if(view==='exchangebook')return (await this.pool.query(`SELECT s.security_id,s.short_name,s.currency_code,s.denomination::text,s.quote_basis,o.side,o.price::text,o.quantity::text,count(*)::int AS orders FROM avis_core_v2.securities_orders o JOIN avis_core_v2.portfolio_securities s USING(security_id) WHERE o.status='OPEN' GROUP BY s.security_id,o.side,o.price,o.quantity ORDER BY s.short_name,o.side,o.price`)).rows;

@@ -1,7 +1,7 @@
 import {createAbiqGenerator} from './abiq-generator.mjs';
 import {createCryptoWorkspace} from './crypto-workspace.mjs';
 import {readExchangeIntent} from './exchange-intent.mjs';
-import {createPortfolio,securitiesTable,securityTiles,coinTiles,treasuryRegisterTable,securityOrdersTable,securityBookTable} from './portfolio.mjs';
+import {createPortfolio,securitiesTable,securityTiles,coinTiles,deletedTiles,treasuryRegisterTable,securityOrdersTable,securityBookTable} from './portfolio.mjs';
 import {nostroRegisterTable,nostroMovementsTable,intermediaryFields,bindIntermediaryFields,combinedNostroInput,createNostroStatements} from './nostro-clearing.mjs';
 import {checkoutIpRegister,checkoutIpAdminControls,createCheckoutIpAdminControls,bindCheckoutIp,checkoutIpHandlerUrl,checkoutIpFingerprint,replaceCheckoutIpRegister,createCheckoutIpProof,expireCheckoutIpControls} from './checkout-ip.mjs';
 import {finTerminalControls,createFinTerminalSwitch,FIN_TERMINAL_CHANNEL,FIN_TERMINAL_PATH,FIN_TERMINAL_RETURN} from './fin-terminal-switch.mjs';
@@ -320,8 +320,9 @@ function visiblePage(key){
    const page=pages.portfolio;
    return {...page,title:'Portfolio Management / Treasury',subtitle:'Registered securities, holdings and valuations in one Treasury register.',
     actions:[['treasurybook','Book holding'],...page.actions.filter(([id])=>id!=='recordsecurity')],
-    // The bank owner: "remove the 2 rows Exchange orders and AVISPay exchange" from the Treasury page.
-    views:[...page.views.filter(([id])=>!['treasurypositions','securityorders','exchangebook'].includes(id)),['treasurypositions','Treasury booking references']]};
+    // The bank owner: "remove the 2 rows Exchange orders and AVISPay exchange" from the Treasury page. Deleted holdings follow the
+    // securities ("We need having an undo possibility for such mistakes").
+    views:[...page.views.filter(([id])=>!['treasurypositions','securityorders','exchangebook'].includes(id)).flatMap(v=>v[0]==='securitypositions'?[v,['deletedpositions','Deleted holdings']]:[v]),['treasurypositions','Treasury booking references']]};
   }
   return pages[key]||pages.accounts;
  }
@@ -354,6 +355,7 @@ html+=results.map((r,i)=>{
  // The bank owner: "Redesign the pages into a modern treasury page. All different holdings are in popup tiles" (portfolio.mjs).
  if(view==='securitypositions')return unifiedTreasuryPage()?securityTiles(rows):securitiesTable(rows,identity.admin);
  if(view==='portfolio'&&unifiedTreasuryPage())return coinTiles(rows);
+ if(view==='deletedpositions')return deletedTiles(rows);
  if(view==='securityorders')return securityOrdersTable(rows);
  if(view==='exchangebook')return securityBookTable(rows);
  return table(view,page.views[i][1],rows)+(view==='portfolio'&&!rows.length?'<p class="panel-empty">No investment holdings recorded yet.</p>':'');

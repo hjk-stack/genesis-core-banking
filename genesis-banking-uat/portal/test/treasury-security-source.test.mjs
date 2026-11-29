@@ -347,6 +347,39 @@ test('the holder\'s existing booking is linked rather than stopping the save, an
  assert.equal(await bookingCount(receipt.source_reference),1);
 });
 
+// The bank owner, after deleting a holding by accident: "We need having an undo possibility for such mistakes".
+test('a deleted holding is listed with its units and restored exactly, Treasury booking included; a holder change is no deletion',async()=>{
+ const receipt=await source(),instrument=await security({name:'Example holding',shortName:'EXH'});
+ const original=await core.recordPosition(admin,{userId:'1',securityId:instrument.id,quantity:'100',issuingPrice:'1',marketPrice:'2',reference:key()},key());
+ const input=holding({bookingId:receipt.booking_id,positionId:original.id,securityId:instrument.id,version:1,userId:'1',sourceReference:receipt.source_reference,deliveryTerms:'DVP'});
+ await core.ratifyPortfolioRegister(admin,input,key());
+ const listed=async()=>(await core.list(admin,'deletedpositions')).filter(r=>r.position_id===original.id);
+ const current=async()=>(await core.list(admin,'securitypositions')).some(p=>p.position_id===original.id);
+ assert.deepEqual(await listed(),[]);
+ const before=await financialState();
+ await core.ratifyPortfolioRegister(admin,{...input,version:2,action:'remove'},key());
+ const [deleted]=await listed();
+ assert.deepEqual([deleted.name,deleted.short_name,deleted.quantity,deleted.portfolio_value,deleted.currency_code],['Example holding','EXH','100.000000000000000000','200.000000000000000000','CHF']);
+ assert.equal(await current(),false);
+ await assert.rejects(core.restorePortfolioRegister({...admin,customerUserId:'1'},{positionId:original.id},key()),e=>e.code==='FORBIDDEN');
+ const restored=await core.restorePortfolioRegister(admin,{positionId:original.id},key());
+ const row=await position(original.id);
+ assert.equal(restored.bookingId,receipt.booking_id);assert.equal(row.register_removed,false);assert.equal(row.quantity,'100.000000000000000000');
+ assert.equal(row.treasury_booking_id,receipt.booking_id);assert.equal(row.market_price,'2.000000000000000000');assert.equal(row.register_terms.deliveryTerms,'DVP');
+ assert.equal((await pool.query('SELECT count(*)::int AS n FROM avis_core_v2.treasury_register_retirements WHERE booking_id=$1',[receipt.booking_id])).rows[0].n,0);
+ assert.deepEqual((await pool.query('SELECT quantity_delta::text,resulting_quantity::text FROM avis_core_v2.portfolio_movements WHERE position_id=$1 ORDER BY movement_id DESC LIMIT 1',[original.id])).rows[0],
+  {quantity_delta:'100.000000000000000000',resulting_quantity:'100.000000000000000000'});
+ assert.deepEqual(await listed(),[]);assert.equal(await current(),true);
+ await assert.rejects(core.restorePortfolioRegister(admin,{positionId:original.id},key()),e=>e.code==='REGISTER_NOT_RESTORABLE');
+ assert.deepEqual(await financialState(),before);
+ // A holding retired by a holder change is not a deletion: it is never offered for restore.
+ const nextOwner=String((await pool.query("INSERT INTO avis_core_v2.sovereign_users(user_id,avis_account_no,full_name,account_type,account_role) VALUES(845151,'RESTORE-TEST-HOLDER','Example next holder','BUSINESS','INSTITUTION') RETURNING user_id")).rows[0].user_id);
+ await core.ratifyPortfolioRegister(admin,{...input,version:row.version,assignedUserId:nextOwner},key());
+ assert.equal((await position(original.id)).register_removed,true);
+ assert.deepEqual(await listed(),[]);
+ await assert.rejects(core.restorePortfolioRegister(admin,{positionId:original.id},key()),e=>e.code==='REGISTER_NOT_RESTORABLE');
+});
+
 test('legacy crypto portfolio corrections keep the stored crypto category and have no Treasury security source',async()=>{
  const s=await security({kind:'crypto'});
  const row=await core.recordPosition(admin,{userId:'2',securityId:s.id,quantity:'2',issuingPrice:'1',marketPrice:'1',reference:key()},key());
