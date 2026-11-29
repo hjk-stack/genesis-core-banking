@@ -33,7 +33,8 @@ SYNCING = {'geth': 'active', 'lighthouse': 'active', 'block': 0, 'peers': 7, 'sy
            'highest': 23000000, 'cl_syncing': True, 'cl_distance': 5000, 'cl_peers': 40,
            'disk_size': 1024 * 2 ** 30, 'disk_free': 1000 * 2 ** 30}
 INSTALLED = {'geth': '1.17.10', 'lighthouse': 'v8.3.3', 'lighthouse_sha256': 'ab' * 32, 'data_gib': 1007}
-WRITES = ('create', 'update', 'delete', 'attach', 'invoke')
+WRITES = ('create', 'update', 'delete', 'attach', 'invoke', 'add-record', 'remove-record')
+ZONE_ID = NETWORK + 'privateDnsZones/' + node.ZONE
 
 
 def answer(result=None, said=()):
@@ -51,14 +52,17 @@ class FakeAzure:
     """Azure as the job finds it: reads answered from the made-up machine, every call kept."""
 
     def __init__(self, members=1, disk=True, running=True, node_prefix='172.16.0.0/24', rules=(SSH, OUTBOUND), joined=False,
-                 mode='Flexible', installed=INSTALLED, status=SYNCING, install_said=()):
+                 mode='Flexible', installed=INSTALLED, status=SYNCING, install_said=(), named=False, record_ip='172.16.0.4',
+                 dns=()):
         self.members, self.disk, self.running, self.node_prefix, self.mode = members, disk, running, node_prefix, mode
         self.rules = [dict(rule) for rule in rules]
         self.joined, self.installed, self.status, self.install_said = joined, installed, status, install_said
+        self.named, self.record_ip, self.dns = named, record_ip, list(dns)
         self.calls, self.scripts = [], []
 
-    def vnet(self, own, name, prefix, subnets, peering_name, remote):
+    def vnet(self, own, name, prefix, subnets, peering_name, remote, dns=()):
         return {'id': own, 'name': name, 'addressSpace': {'addressPrefixes': [prefix]}, 'subnets': subnets,
+                'dhcpOptions': {'dnsServers': list(dns)},
                 'virtualNetworkPeerings': [peered(peering_name, remote)] if self.joined else []}
 
     def __call__(self, *args):
@@ -87,9 +91,17 @@ class FakeAzure:
                                  node.TO_BANK, BANK_VNET)
             return self.vnet(BANK_VNET, node.BANK_VNET, '10.60.0.0/16', [{'id': BANK_VNET + '/subnets/container-apps',
                                                                          'name': 'container-apps', 'addressPrefix': '10.60.0.0/23'}],
-                             node.FROM_BANK, NODE_VNET)
+                             node.FROM_BANK, NODE_VNET, self.dns)
         if args[:3] == ('network', 'nsg', 'show'):
             return {'id': NSG, 'name': 'basicNsgvnet-italynorth-nic01', 'securityRules': self.rules}
+        if args[:4] == ('network', 'private-dns', 'zone', 'list'):
+            return [{'id': NETWORK + 'privateDnsZones/another.example', 'name': 'another.example'}] + (
+                [{'id': ZONE_ID, 'name': node.ZONE}] if self.named else [])
+        if args[:5] == ('network', 'private-dns', 'link', 'vnet', 'list'):
+            return [{'name': node.ZONE_LINK, 'virtualNetwork': {'id': BANK_VNET.upper()}, 'registrationEnabled': False}] if self.named else []
+        if args[:5] == ('network', 'private-dns', 'record-set', 'a', 'list'):
+            return [{'name': 'another-name', 'aRecords': [{'ipv4Address': '172.16.0.200'}]}] + (
+                [{'name': node.HOST, 'aRecords': [{'ipv4Address': self.record_ip}]}] if self.named else [])
         if args[:4] == ('network', 'vnet', 'peering', 'show'):
             return {'peeringState': 'Connected'}
         if args[:3] == ('vm', 'run-command', 'invoke'):
@@ -150,6 +162,10 @@ class EthNodeTests(unittest.TestCase):
         self.assertIn("apply opens it to the bank's apps (10.60.0.0/23) alone and closes all else.", out)
         self.assertIn('Inbound rules apply takes out: SSH (22 from *).', out)
         self.assertIn('Networks: node 172.16.0.0/24, bank 10.60.0.0/16 - apply connects them.', out)
+        self.assertIn("Node address: http://eth-node.genesis.internal:8545 - apply gives the node this name, known in the bank's "
+                      "network alone.", out)
+        self.assertIn("Node address: http://eth-node.genesis.internal:8545 - the bank's network uses DNS servers of its own: apply stops.",
+                      run(FakeAzure(dns=('10.60.0.10',)), 'plan'))
         self.assertIn('Geth 1.17.10, Lighthouse v8.3.3 (checkpoint start)', out)
         self.assertIn('none - apply adds 1024 GiB Premium SSD v2 with 3750 IOPS.', run(FakeAzure(disk=False), 'plan'))
         self.assertIn('Data disk: 1024 GiB on LUN 0; 1024 GiB on LUN 1 - one too many: apply stops until one is removed.',
@@ -159,10 +175,13 @@ class EthNodeTests(unittest.TestCase):
         fake = FakeAzure()
         out = run(fake, 'apply')
         writes = fake.writes()
-        self.assertEqual([call[:4] for call in writes], [
-            ('network', 'nsg', 'rule', 'delete'), ('network', 'nsg', 'rule', 'create'), ('network', 'nsg', 'rule', 'create'),
-            ('network', 'nsg', 'rule', 'create'), ('network', 'vnet', 'peering', 'create'), ('network', 'vnet', 'peering', 'create'),
-            ('vm', 'run-command', 'invoke', '-g'), ('vm', 'run-command', 'invoke', '-g')])
+        self.assertEqual([call[:5] for call in writes], [
+            ('network', 'nsg', 'rule', 'delete', '-g'), ('network', 'nsg', 'rule', 'create', '-g'),
+            ('network', 'nsg', 'rule', 'create', '-g'), ('network', 'nsg', 'rule', 'create', '-g'),
+            ('network', 'vnet', 'peering', 'create', '-g'), ('network', 'vnet', 'peering', 'create', '-g'),
+            ('network', 'private-dns', 'zone', 'create', '-g'), ('network', 'private-dns', 'link', 'vnet', 'create'),
+            ('network', 'private-dns', 'record-set', 'a', 'add-record'),
+            ('vm', 'run-command', 'invoke', '-g', node.RG), ('vm', 'run-command', 'invoke', '-g', node.RG)])
         self.assertEqual(fake.value(writes[0], '-n'), 'SSH')
         flags = ('-n', '--priority', '--direction', '--access', '--protocol', '--source-address-prefixes',
                  '--destination-address-prefixes', '--destination-port-ranges')
@@ -175,8 +194,17 @@ class EthNodeTests(unittest.TestCase):
                            fake.value(call, '--allow-vnet-access')) for call in writes[4:6]],
                          [('vnet-italynorth', 'eth-node-to-bank', BANK_VNET, 'true'),
                           (node.BANK_VNET, 'bank-to-eth-node', NODE_VNET, 'true')])
+        # The node's dedicated address: a private zone of its own, linked to the bank's network alone, with no
+        # self-registration, and the node's name on the machine's private address.
+        self.assertEqual([fake.value(writes[6], flag) for flag in ('-g', '-n')], [node.RG, 'genesis.internal'])
+        self.assertEqual([fake.value(writes[7], flag) for flag in ('-g', '-z', '-n', '-v', '-e')],
+                         [node.RG, 'genesis.internal', 'bank-network', BANK_VNET, 'false'])
+        self.assertEqual([fake.value(writes[8], flag) for flag in ('-g', '-z', '-n', '-a')],
+                         [node.RG, 'genesis.internal', 'eth-node', '172.16.0.4'])
+        self.assertNotIn(NODE_VNET, writes[7])
         self.assertTrue(all(fake.value(call, '-n') == VM and fake.value(call, '--command-id') == 'RunShellScript'
-                            for call in writes[6:]))
+                            for call in writes[9:]))
+        self.assertIn("Node address: http://eth-node.genesis.internal:8545, in the bank's network alone.", out)
         self.assertIn('Installed: Geth 1.17.10, Lighthouse v8.3.3 (archive SHA-256 ' + 'ab' * 32 + '); data disk 1007 GiB.', out)
         self.assertIn('Geth: syncing, block 100 of 23,000,000, 7 peers.', out)
         self.assertIn('Lighthouse: syncing, 5,000 slots behind, 40 peers.', out)
@@ -201,12 +229,20 @@ class EthNodeTests(unittest.TestCase):
                   'sourceAddressPrefix': '*', 'destinationAddressPrefix': '*', 'destinationPortRange': '*'}
         into_bank = {'name': 'no-way-into-bank', 'direction': 'Outbound', 'access': 'Deny', 'priority': 100, 'protocol': '*',
                      'sourceAddressPrefix': '*', 'destinationAddressPrefixes': ['10.60.0.0/16'], 'destinationPortRange': '*'}
-        fake = FakeAzure(rules=(bank_only, closed, into_bank, OUTBOUND), joined=True)
+        fake = FakeAzure(rules=(bank_only, closed, into_bank, OUTBOUND), joined=True, named=True)
         out = run(fake, 'apply')
         self.assertEqual([call[:3] for call in fake.writes()], [('vm', 'run-command', 'invoke')] * 2)
         self.assertIn("only from the bank's apps (10.60.0.0/23), as wanted.", out)
         self.assertIn('- connected.', out)
-        changed = FakeAzure(rules=(dict(bank_only, sourceAddressPrefix='*'), closed, into_bank), joined=True)
+        self.assertIn("Node address: http://eth-node.genesis.internal:8545 - set, in the bank's network alone.", out)
+        # A machine on another private address: its name moves with it, the old address goes.
+        moved = FakeAzure(rules=(bank_only, closed, into_bank), joined=True, named=True, record_ip='172.16.0.9')
+        run(moved, 'apply')
+        add, remove = moved.writes()[:2]
+        self.assertEqual((add[4], moved.value(add, '-n'), moved.value(add, '-a')), ('add-record', 'eth-node', '172.16.0.4'))
+        self.assertEqual((remove[4], moved.value(remove, '-n'), moved.value(remove, '-a'), remove[-1]),
+                         ('remove-record', 'eth-node', '172.16.0.9', '--keep-empty-record-set'))
+        changed = FakeAzure(rules=(dict(bank_only, sourceAddressPrefix='*'), closed, into_bank), joined=True, named=True)
         run(changed, 'apply')
         update = changed.writes()[0]
         self.assertEqual((update[:4], changed.value(update, '-n'), changed.value(update, '--source-address-prefixes')),
@@ -215,7 +251,8 @@ class EthNodeTests(unittest.TestCase):
     def test_what_the_job_will_not_do_blind_stops_it_before_any_change(self):
         for fake, words in ((FakeAzure(node_prefix='10.60.4.0/24'), 'overlap'), (FakeAzure(members=2), 'exactly one machine'),
                             (FakeAzure(members=0), 'exactly one machine'), (FakeAzure(running=False), 'not running'),
-                            (FakeAzure(mode='Uniform'), 'not a Flexible one'), (FakeAzure(disk=2), '2 data disks of 900 GiB')):
+                            (FakeAzure(mode='Uniform'), 'not a Flexible one'), (FakeAzure(disk=2), '2 data disks of 900 GiB'),
+                            (FakeAzure(dns=('10.60.0.10',)), 'DNS servers of its own')):
             with self.subTest(words=words):
                 with self.assertRaises(node.Refused) as stopped:
                     run(fake, 'apply')
@@ -233,8 +270,12 @@ class EthNodeTests(unittest.TestCase):
         self.assertIn('Geth: syncing, block 100 of 23,000,000, 7 peers.', out)
         synced = dict(SYNCING, syncing=False, block=23456789, cl_syncing=False, cl_distance=0)
         self.assertEqual(node.report(synced)[:2], ['Geth: caught up at block 23,456,789, 7 peers.', 'Lighthouse: caught up, 40 peers.'])
-        self.assertEqual(node.report(dict(SYNCING, syncing=False, block=0))[0], 'Geth: waiting for Lighthouse to lead it to the chain, 7 peers.')
         self.assertEqual(node.report(dict(SYNCING, geth='failed', peers=None))[0], 'Geth: not running (failed), - peers.')
+        # Right after the first apply: Geth up without blocks, Lighthouse still loading its checkpoint and not answering.
+        # Reported then as "waiting for Lighthouse" and "caught up"; only what the programs answered is said now.
+        first = dict(SYNCING, syncing=False, block=0, peers=1, cl_syncing=None, cl_distance=None, cl_peers=None)
+        self.assertEqual(node.report(first)[:2], ['Geth: starting, no blocks yet, 1 peers.', 'Lighthouse: not answering yet, - peers.'])
+        self.assertEqual(node.report(dict(SYNCING, cl_syncing=False, cl_distance=0))[1], 'Lighthouse: caught up, 40 peers.')
         with self.assertRaises(node.Refused):
             run(FakeAzure(running=False), 'status')
 
@@ -253,6 +294,7 @@ class EthNodeTests(unittest.TestCase):
         self.assertIn(Path(node.SIGP_KEY).read_text().strip(), script)
         geth = next(line for line in lines if line.startswith('ExecStart=/usr/local/bin/geth '))
         self.assertIn('--http.api eth,net,web3 ', geth)
+        self.assertIn('--http.vhosts localhost,eth-node.genesis.internal ', geth)
         self.assertIn('--history.chain postmerge', geth)
         self.assertIn('--authrpc.addr 127.0.0.1', geth)
         for interface in ('admin', 'debug', 'personal', 'miner', 'txpool', '--ws', 'unlock', 'keystore', 'allow-insecure'):
