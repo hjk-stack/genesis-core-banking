@@ -151,7 +151,17 @@ export function createFinComposer({root=document,request,view=root.defaultView||
  // The NOSTRO accounts a message can go with: incoming, any - it is where the bank books what arrived; outgoing and for a Debit,
  // one whose number the message can name as its settlement account (review finding).
  const usable=()=>accounts.nostroAccounts.filter(account=>direction==='INCOMING'||account.settles!==false);
+ // The currencies the bank's NOSTRO and Common/Suspense accounts hold, to choose the message's from (the bank owner: "The currency is
+ // the welcome to be processed and that is the selector for showing the available NOSTRO and Common - Suspens accounts"); a message
+ // in another, an incoming one written so, shows its own (choose).
+ const currencies=$('[data-fin-field="currency"]');
+ function paintCurrencies(){
+  const held=[...new Set([...accounts.bookingAccounts,...accounts.nostroAccounts].map(account=>account.currency).filter(Boolean))].sort();
+  if(currencies.dataset.held!==held.join()){currencies.replaceChildren(...held.map(code=>option(code,code)));currencies.dataset.held=held.join();}
+  choose(currencies,form.currency??'');
+ }
  function paintChoices(){
+  paintCurrencies();
   const currency=normalizeForm(form).currency,lists={
    bookingAccountId:accounts.bookingAccounts.filter(account=>account.currency===currency).map(account=>[account.accountId,[account.label,account.iban,account.currency].join(' · ')]),
    nostroAccountId:usable().filter(account=>account.currency===currency).map(account=>[account.accountId,[account.institution,account.account,account.currency].join(' · ')+(account.active?'':' · inactive'),account.active]),

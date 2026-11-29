@@ -15,6 +15,11 @@ const IP_HANDLER={routes:new Set(['/api/services/checkout-ip/registerDraft','/ap
 const WORKSTATION={routes:new Set(['/api/services/workstations/handoff']),
  authorization:/^Workstation-JWS ([A-Za-z0-9_.-]+)$/,type:'AVIS-WORKSTATION-REQUEST+JWT',issuer:'https://avis.land/bank/workstations',audience:'AVIS_BANK_WORKSTATION_V1',
  code:'BANK_WORKSTATION_REQUIRED',actor:{id:'service:avis-land-workstations',admin:false,workstationService:true}};
+// The Super Admin's protocol of a bank administrator's activities (src/admin-activity.mjs), asked by avis.land's register for the owner
+// alone: its own purpose and route. It reads the protocol and nothing else, and is no bank operator.
+const ADMIN_ACTIVITY={routes:new Set(['/api/services/admin-activity']),
+ authorization:/^Activity-JWS ([A-Za-z0-9_.-]+)$/,type:'AVIS-ADMIN-ACTIVITY-REQUEST+JWT',issuer:'https://avis.land/admin/bank-activity',audience:'AVIS_BANK_ADMIN_ACTIVITY_V1',
+ code:'ADMIN_ACTIVITY_AUTH',actor:{id:'service:avis-land-admin-activity',admin:false,activityService:true}};
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const decode=(value,deny)=>{
  if(typeof value!=='string'||!/^[A-Za-z0-9_-]+$/.test(value))deny();
@@ -68,4 +73,7 @@ export class CheckoutIpHandlerAuthenticator extends CheckoutServiceAuthenticator
 }
 export class WorkstationAdmissionAuthenticator extends CheckoutServiceAuthenticator{
  constructor(pool,options){super(pool,WORKSTATION,options);}
+}
+export class AdminActivityAuthenticator extends CheckoutServiceAuthenticator{
+ constructor(pool,options){super(pool,ADMIN_ACTIVITY,options);}
 }

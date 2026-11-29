@@ -77,6 +77,24 @@ async function composer(){
 }
 const uetrOf=xml=>/<UETR>([^<]*)<\/UETR>/.exec(xml)?.[1];
 
+// The bank owner: "The currency is the welcome to be processed and that is the selector for showing the available NOSTRO and Common -
+// Suspens accounts".
+test('Currency is chosen from the currencies the NOSTRO and Common/Suspense accounts hold, showing that currency\'s accounts; a message in another shows its own',async()=>{
+ const page=await composer();try{
+  const currency=page.field('currency'),texts=name=>[...page.$('[data-fin-choice="'+name+'"]').options].slice(1).map(item=>item.textContent);
+  await until(()=>currency.options.length>1,'the currencies');
+  assert.deepEqual([currency.tagName,[...currency.options].map(item=>item.value),currency.value],['SELECT',['EUR','USD'],'EUR']);
+  assert.ok(texts('bookingAccountId').length&&texts('bookingAccountId').every(text=>text.endsWith(' · EUR')));
+  page.type('currency','USD');
+  assert.match(page.xml.value,/Ccy="USD"/);
+  assert.ok(texts('bookingAccountId').length&&texts('bookingAccountId').every(text=>text.endsWith(' · USD')));
+  assert.ok(texts('nostroAccountId').length&&texts('nostroAccountId').every(text=>text.includes(' · USD')));
+  // A message written in a currency no account holds keeps it, shown as it is: no account to choose in it.
+  await page.writeXml(page.xml.value.replace(/Ccy="USD"/,'Ccy="JPY"'));
+  assert.deepEqual([currency.value,currency.querySelector('[data-fin-extra]')?.value,texts('bookingAccountId'),texts('nostroAccountId')],['JPY','JPY',[],[]]);
+ }finally{page.close();}
+});
+
 test('a new message: its own UETR and message ID, the spec\'s defaults, and its XML beside it',async()=>{
  const page=await composer();try{
   const uetr=page.field('uetr').value;

@@ -60,7 +60,8 @@ test('only an administrator the owner gave FinTerminal access reaches the FinTer
  const state=await call('GET','/api/fin-terminal/access');
  assert.equal(state.status,200);
  assert.deepEqual(state.body.you,{name:'Example Officer',owner:false});
- assert.deepEqual(state.body.administrators,named);
+ // Only the administrator signed in, by name, and the owner's name for the 4-Eyes switch - not every administrator.
+ assert.deepEqual([state.body.administrators,state.body.ownerName],[undefined,'Example Owner']);
  assert.deepEqual(state.body.pins,[{slot:1,holder:null,setAt:null,locked:false},{slot:2,holder:null,setAt:null,locked:false}]);
  assert.deepEqual(state.body.fourEyes,{on:false,by:null,at:null},'it starts off: "Not now for the test period"');
  // The bank's own default: no workstation admission named by avis.land, no FinTerminal - there is no other way in.
@@ -148,17 +149,18 @@ test('avis.land\'s admission answer names the administrator and their FinTermina
  await assert.rejects(answering({...status,active:false,finTerminal:true,name:'Example Officer'}).active(grant),e=>e.code==='BANK_WORKSTATION_REQUIRED');
 });
 
-test('the terminal\'s Access & 4-Eyes: the names, each PIN with its holder, the switch for the owner alone',async()=>{
+// The bank owner: "show only the actual bank admin using the interface and not all bank admins at ones".
+test('the terminal\'s Access & 4-Eyes: the administrator signed in alone, each PIN with its holder, the switch for the owner alone',async()=>{
  const html=await readFile(new URL('../public/fin-terminal.html',import.meta.url),'utf8');
  const dom=new JSDOM(html,{url:'https://bank.example/fin-terminal'}),doc=dom.window.document,asked=[];
- let state={you:{name:'Example Officer',owner:false},administrators:[{name:'Example Officer',owner:false},{name:'Example Owner',owner:true}],
+ let state={you:{name:'Example Officer',owner:false},ownerName:'Example Owner',
   fourEyes:{on:false,by:null,at:null},pins:[{slot:1,holder:'Example Owner',setAt:'2026-11-27T22:00:00.000Z',locked:false},{slot:2,holder:null,setAt:null,locked:false}]};
  const request=async(method,path,body)=>{asked.push([method,path,body]);return state;};
  const access=createFinAccess({root:doc,request,view:{setInterval(){}}});
  assert.equal(doc.querySelector('[data-fin-access]').hidden,true,'nothing before the bank answers');
  await access.refresh();
  assert.equal(doc.querySelector('[data-fin-access]').hidden,false);
- assert.equal(doc.querySelector('[data-fin-access-names]').textContent,'Example Owner · Example Officer','the owner first');
+ assert.equal(doc.querySelector('[data-fin-access-names]').textContent,'Example Officer','the administrator signed in, no one else');
  const fourEyes=doc.querySelector('[data-fin-four-eyes]');
  assert.equal(fourEyes.textContent,'4-EYES: OFF · Example Owner');assert.equal(fourEyes.disabled,true,'not the owner');
  const [first,second]=doc.querySelectorAll('form[data-fin-pin]');
@@ -199,7 +201,7 @@ test('the terminal\'s Access & 4-Eyes: the names, each PIN with its holder, the 
 test('the PINs fold out of their menu: closed when the terminal opens, opened and closed again by it',async()=>{
  const html=await readFile(new URL('../public/fin-terminal.html',import.meta.url),'utf8');
  const dom=new JSDOM(html,{url:'https://bank.example/fin-terminal'}),doc=dom.window.document;
- const state={you:{name:'Example Owner',owner:true},administrators:[{name:'Example Owner',owner:true}],fourEyes:{on:false,by:null,at:null},
+ const state={you:{name:'Example Owner',owner:true},ownerName:'Example Owner',fourEyes:{on:false,by:null,at:null},
   pins:[{slot:1,holder:'Example Owner',setAt:'2026-11-27T22:00:00.000Z',locked:false},{slot:2,holder:null,setAt:null,locked:false}]};
  const access=createFinAccess({root:doc,request:async()=>state,view:{setInterval(){}}});
  await access.refresh();

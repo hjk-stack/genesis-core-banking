@@ -11,7 +11,8 @@ import {FxBankingServer} from './src/fx.mjs';
 import {TradingRobotCore,ROBOT_MESSAGES} from './src/trading-robot.mjs';
 import {TradingRuntime,engineStatus} from './src/trading/runtime.mjs';
 import {IndexServiceAuthenticator} from './src/index-service-auth.mjs';
-import {CheckoutPosAuthenticator,CheckoutIpHandlerAuthenticator,WorkstationAdmissionAuthenticator} from './src/checkout-pos-auth.mjs';
+import {CheckoutPosAuthenticator,CheckoutIpHandlerAuthenticator,WorkstationAdmissionAuthenticator,AdminActivityAuthenticator} from './src/checkout-pos-auth.mjs';
+import {recordActivity,activityProtocol} from './src/admin-activity.mjs';
 import {registerHandlerDraft,handlerDraftPdf} from './src/ip-handler-drafts.mjs';
 import {IP_PROOF_MAX_BYTES} from './src/checkout-ip-processing.mjs';
 import {CheckoutPosControl} from './src/checkout-pos.mjs';
@@ -136,7 +137,7 @@ const messages={...BASKET_MESSAGES,...ROBOT_MESSAGES,...CRYPTO_MESSAGES,...INDEX
  INSUFFICIENT_FUNDS:'The selected account has insufficient available funds.',ACCOUNT_NOT_FOUND:'Select an existing account in this currency.',
  ABIQ_INVALID_IDENTIFIER:'Check the ABIQ account number.',ABIQ_CURRENCY_MISMATCH:'The account currency does not match.',
  BUSINESS_ACCOUNT_REQUIRED:'Select a business account for this shop.',SHOP_NOT_FOUND:'Select an active shop.',
- BANK_WORKSTATION_REQUIRED:'Use the bank desk on an approved workstation.',
+ BANK_WORKSTATION_REQUIRED:'Use the bank desk on an approved workstation.',ADMIN_ACTIVITY_AUTH:'The protocol is read for the Super Admin by avis.land alone.',
  SIGN_IN_FAILED:'Check your username and password.',OPERATOR_ACCESS_REQUIRED:'Use an administrator account.',
  SIGN_IN_SERVICE:'Sign-in could not be completed. Please try again.',UNAUTHORIZED:'Sign in to continue.',
  IDEMPOTENCY_CONFLICT:'This request reference was already used for different details.',SAME_ACCOUNT:'Select a different receiving account.',
@@ -214,6 +215,7 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
  const workstationFetcher=transferOptions.workstationFetcher||fetch;
  const workstationAuth=new WorkstationAdmissionAuthenticator(pool,{fetcher:workstationFetcher});
  const workstationAdmission=new WorkstationAdmission(pool,{fetcher:workstationFetcher});
+ const activityAuth=new AdminActivityAuthenticator(pool,{fetcher:workstationFetcher});
  const withdrawals=new CryptoWithdrawals(pool,{fetcher:workstationFetcher});
  const nostroStatements=new NostroStatements(pool),finAccess=new FinAccess(pool),finTerminal=new FinTerminal(pool,{pricing:transferOptions.finPricing}),finPeers=new FinPeers(pool,{...transferOptions.transport,terminal:finTerminal,access:finAccess});
  const finListener=new FinListener(pool,finPeers,transferOptions.finListener).watch();
@@ -223,6 +225,11 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
  const send=(res,status,value)=>{res.writeHead(status,{'content-type':'application/json; charset=utf-8'});res.end(JSON.stringify(value));};
  const server=http.createServer(async(req,res)=>{
   const requestId=randomBytes(8).toString('hex');
+  // The Super Admin's protocol (src/admin-activity.mjs): what a bank administrator sent - a sign-in, a sign-out, any action - written
+  // once the bank has answered it, done or refused.
+  const trail={};
+  res.once('finish',()=>{if(trail.who&&trail.path)void recordActivity(pool,{...trail,status:res.statusCode})
+   .catch(error=>console.error(JSON.stringify({requestId,operation:'ADMIN_ACTIVITY',code:error.code||'ADMIN_ACTIVITY_WRITE'})));});
   res.setHeader('X-Request-Id',requestId);res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Cache-Control','no-store');res.setHeader('Referrer-Policy','same-origin');
   res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://assets.coingecko.com https://coin-images.coingecko.com https://avis.land/exchange/converter/art/; connect-src 'self'; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
@@ -254,6 +261,18 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
     let input;try{input=JSON.parse(raw.toString('utf8'));}catch{fault('INVALID_FIELD',null,400);}
     return send(res,200,await workstationAdmission.handoff(service,input));
    }
+   // The Super Admin's protocol of a bank administrator's activities, read for avis.land's register: signed by avis.land, for the owner
+   // alone (src/checkout-pos-auth.mjs ADMIN_ACTIVITY).
+   if(path==='/api/services/admin-activity'){
+    if(!privateDesk)return send(res,404,{code:'NOT_FOUND'});
+    if(req.method!=='POST')return send(res,405,{code:'METHOD_NOT_ALLOWED'});
+    if(!req.headers['content-type']?.startsWith('application/json'))fault('INVALID_FIELD',null,415);
+    const parts=[];let length=0;for await(const chunk of req){length+=chunk.length;if(length>4096)fault('INVALID_FIELD',null,413);parts.push(chunk);}
+    const raw=Buffer.concat(parts);await activityAuth.authenticate(req,raw);
+    let input;try{input=JSON.parse(raw.toString('utf8'));}catch{fault('INVALID_FIELD',null,400);}
+    if(!input||typeof input!=='object'||Array.isArray(input))fault('INVALID_FIELD',null,400);
+    return send(res,200,{entries:await activityProtocol(pool,input)});
+   }
    // The bank owner: "The bank must have login and log off operative" and "The sign in and out must be manually". Sign out ends
    // this browser's bank session and its sign-in, in whatever state they are - one that already ended included - so it never fails
    // and never leaves one of them behind; the next visit starts at the sign-in.
@@ -261,6 +280,10 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
     const origin=req.headers.origin;
     if(!origin||new URL(origin).host!==req.headers.host||!['same-origin','none',undefined].includes(req.headers['sec-fetch-site']))fault('CSRF',null,403);
     const session=/(?:^|;\s*)avis_session=([A-Za-z0-9_-]+)/.exec(req.headers.cookie||'')?.[1];
+    // Written in the protocol of the administrator signing out.
+    const leaving=session?(await pool.query('SELECT username,actor_id,is_admin FROM avis_core_v2.operator_sessions WHERE token_hash=$1',[digest(session)])).rows[0]:null;
+    const admitted=privateDesk?await workstationAdmission.fromRequest(req).catch(()=>null):null;
+    if(leaving?.is_admin||admitted)Object.assign(trail,{path,who:{principal:admitted?.person?.principal,name:admitted?.person?.name,username:leaving?.username,actorId:leaving?.actor_id}});
     if(session)await pool.query('DELETE FROM avis_core_v2.operator_sessions WHERE token_hash=$1',[digest(session)]);
     await workstationAdmission.end(req);
     res.setHeader('Set-Cookie',[`avis_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secureCookies?'; Secure':''}`,clearWorkstationAdmissionCookie()]);
@@ -435,6 +458,8 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
     return send(res,200,{username:grant.username,csrf,admin:true,customerUserId:null,canSwitchWorkspace:true,finTerminal:await finTerminalOf(true)});
    }
    if(path==='/api/login'&&req.method==='POST'){
+    // A sign-in at the bank desk, done or refused, in the protocol of the administrator AVIS signed in.
+    if(privateDesk)Object.assign(trail,{path,who:{principal:deviceAdmission?.person?.principal,name:deviceAdmission?.person?.name,username:typeof body.username==='string'?body.username:null}});
     const username=text(body.username,'username',100);text(body.password,'password',256);const password=body.password;
     // Bound the map and throttle by account, independently of spoofable proxy headers.
     const bucket=digest(username.toLowerCase()),now=Date.now(),previous=attempts.get(bucket);
@@ -443,6 +468,7 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
     if(attempts.size>=10000&&!previous)fault('TOO_MANY_ATTEMPTS',null,429);
     attempts.set(bucket,previous&&now-previous.since<60000?{since:previous.since,count:previous.count+1}:{since:now,count:1});
     const actor=await authenticate(username,password);if(!actor?.id)fault('FORBIDDEN',null,403);
+    if(trail.who)trail.who.actorId=actor.id;
     if(privateDesk&&!actor.admin)fault('FORBIDDEN',null,403);
     if(privateDesk&&deviceAdmission){
      // Frontend admission proves an approved device, not a bank identity. Only
@@ -495,6 +521,9 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
    if(!session.is_admin){const binding=(await pool.query('SELECT user_id FROM avis_core_v2.customer_logins WHERE principal_id=$1',[session.actor_id])).rows[0];if(!binding||String(binding.user_id)!==String(holder))fault('FORBIDDEN',null,403);}
    const actor={id:session.actor_id+(session.is_admin&&holder?':customer:'+holder:''),username:session.username,admin:session.is_admin&&!holder,customerUserId:holder?String(holder):null,identityUserId:holder?String(session.identity_user_id):null};
    const finPerson=actor.admin?await finTerminalAccess(req,deviceAdmission):null;
+   // Each action a bank administrator sends, in their protocol: AVIS's principal and name for the sign-in, the bank's user name.
+   if(session.is_admin&&req.method==='POST'){const person=deviceAdmission?.person||finPerson;
+    Object.assign(trail,{path,body,who:{principal:person?.principal,name:person?.name,username:session.username,actorId:session.actor_id}});}
    const sessionData=()=>({username:actor.username,csrf:sessionCsrf(token),admin:actor.admin,customerUserId:actor.identityUserId,canSwitchWorkspace:session.is_admin,finTerminal:finPerson?.finTerminal===true});
    const invoke=(method,input,key,...extra)=>actor.admin?core[method](actor,input,key,...extra):customerAccess.invoke(actor,method,input,key,...extra);
    if(path==='/api/crypto/institutional-solana-wallet'&&req.method==='GET')return send(res,200,await institutionalReceiver(core,actor));
@@ -698,14 +727,14 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
    routes['crypto/trading/tests']='runTradingTest';
    routes['crypto/trading/tests/review']='reviewTradingTest';
    routes['crypto/trading/robot-instructions']='saveRobotInstructions';
-   const action=path.slice(5),method=routes[action];if(!method)fault('NOT_FOUND',null,404);
+   const action=path.slice(5),method=routes[action];if(!method)fault('NOT_FOUND',null,404);trail.operation=method;
    const result=await invoke(method,body,req.headers['idempotency-key'],action==='cards/reverse');
    if(action==='fx/execute'&&result.status==='EXPIRED')fault('FX_QUOTE_EXPIRED','quoteId',409);
    return send(res,200,result);
   }catch(e){
    const code=e.code==='23505'?'DUPLICATE_RECORD':['23503','22P02'].includes(e.code)?'INVALID_REFERENCE':messages[e.code]?e.code:messages[e.message]?e.message:'REQUEST_FAILED';
    console.error(JSON.stringify({requestId,code,diagnosticCode:e.code||e.message?.slice(0,100)}));
-   const status=e.status||(['DUPLICATE_RECORD','IDEMPOTENCY_CONFLICT'].includes(code)?409:code==='REQUEST_FAILED'?500:422);
+   const status=e.status||(['DUPLICATE_RECORD','IDEMPOTENCY_CONFLICT'].includes(code)?409:code==='REQUEST_FAILED'?500:422);trail.code=code;
    if(status===403&&code==='BANK_WORKSTATION_REQUIRED'&&isStaffAccessDocument(req))return sendStaffAccessPage(res);
    send(res,status,{code,field:e.field,message:messages[code],requestId});
   }
