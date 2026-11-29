@@ -134,7 +134,7 @@ test('Accounts & ABIQ selects country and currency and derives the series',async
 });
 test('former ledger URL opens portfolio without customer accounts or journal tracing',async()=>{
  const page=await browser.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));reads.length=0;
- try{await page.goto(base+'/admin#ledger');await page.getByRole('heading',{name:'Portfolio holdings',exact:true}).waitFor();assert.equal(new URL(page.url()).hash,'#portfolio');assert.equal(await page.getByRole('heading',{name:'Portfolio management',exact:true}).count(),1);assert.equal(await page.getByText('AG',{exact:true}).count(),1);
+ try{await page.goto(base+'/admin#ledger');await page.getByRole('heading',{name:'Coins Holdings',exact:true}).waitFor();assert.equal(new URL(page.url()).hash,'#portfolio');assert.equal(await page.getByRole('heading',{name:'Portfolio management',exact:true}).count(),1);assert.equal(await page.getByText('AG',{exact:true}).count(),1);
   assert.equal(await page.locator('nav a[href="#ledger"]').count(),0);assert.equal(await page.getByText('SHOULD NOT RENDER').count(),0);for(const view of ['accounts','accountsummaries','customers','ledger','transactions'])assert.equal(reads.includes(view),false,view);assert.deepEqual(errors,[]);
  }finally{await page.close();}
 });
@@ -151,7 +151,7 @@ for(const width of [1440,390])test('backoffice account selector and statements w
 });
 test('customer account summary excludes backoffice controls and has its own portfolio',async()=>{
  const page=await browser.newPage();try{await page.goto(base+'/customer#accounts');await page.getByRole('heading',{name:'My accounts',exact:true}).waitFor();assert.equal(await page.locator('#account-type-filter').count(),0);assert.equal(await page.getByRole('button',{name:'View statement',exact:true}).count(),0);assert.equal(await page.getByRole('button',{name:'Move to suspense',exact:true}).count(),0);
-  await page.locator('nav a[href="#portfolio"]').click();await page.getByRole('heading',{name:'Portfolio holdings',exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Purchase assets',exact:true}).count(),1);assert.equal(await page.getByText('7.00',{exact:true}).count(),1);
+  await page.locator('nav a[href="#portfolio"]').click();await page.getByRole('heading',{name:'Coins Holdings',exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Purchase assets',exact:true}).count(),1);assert.equal(await page.getByText('7.00',{exact:true}).count(),1);
  }finally{await page.close();}
 });
 for(const width of [1440,390])test('collapsible accounts show credit/debit/reference and floating account/movement details at '+width+'px',async()=>{
