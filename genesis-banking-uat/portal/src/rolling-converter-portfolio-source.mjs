@@ -18,11 +18,16 @@ export function portfolioSources(rows,treasury){
   if(p?.account_role!=='INSTITUTION'||p.register_removed||!uuid.test(p.position_id)||!uuid.test(p.security_id)||['token','crypto'].includes(p.kind))continue;
   const receipt=p.current_treasury_receipt===true?{booking_id:p.treasury_booking_id,source_reference:p.treasury_source_reference}:
    p.current_treasury_receipt!==false&&p.treasury_booking_id&&treasury.find(t=>t.booking_id===p.treasury_booking_id&&t.position_id===p.position_id&&t.security_id===p.security_id&&String(t.owner_user_id)===String(p.user_id)&&!t.register_removed&&t.asset_class==='SECURITY'&&t.destination==='TREASURY_PORTFOLIO');
-  if(p.treasury_booking_id&&!receipt)continue;
+  // A current position remains visible even if its historical receipt is unavailable.
+  // Never authorize issuance against an unresolved receipt or silently change its key.
+  if(p.treasury_booking_id&&!receipt){
+   if(uuid.test(p.treasury_booking_id))sources.push({p,t:{},key:portfolioKey(p.treasury_booking_id),unresolved:true});
+   continue;
+  }
   sources.push({p,t:receipt||{},key:receipt?portfolioKey(receipt.booking_id):positionKey(p.position_id)});
  }
  for(const t of treasury){
-  if(t&&!t.position_id&&!t.register_removed&&t.asset_class==='SECURITY'&&t.destination==='TREASURY_PORTFOLIO'&&uuid.test(t.booking_id)&&positive(t.quantity))sources.push({t,key:portfolioKey(t.booking_id)});
+  if(t&&!sources.some(s=>s.key===portfolioKey(t.booking_id))&&!t.position_id&&!t.register_removed&&t.asset_class==='SECURITY'&&t.destination==='TREASURY_PORTFOLIO'&&uuid.test(t.booking_id)&&positive(t.quantity))sources.push({t,key:portfolioKey(t.booking_id)});
  }
  return sources;
 }
@@ -45,7 +50,7 @@ function matchMetadata(p,metadata,assetClass){
 }
 export function portfolioConverterAssets(rows,metadata=[],treasury=[]){
  if(!Array.isArray(rows)||!Array.isArray(metadata)||!Array.isArray(treasury))throw Error('Treasury source response');
- return portfolioSources(rows,treasury).map(({p,t,key})=>{
+ return portfolioSources(rows,treasury).map(({p,t,key,unresolved})=>{
   const manual=p?.register_terms||{};
   const assetClass=manual.assetClass||classes[p?.kind]||'',m=p?matchMetadata(p,metadata,assetClass):null;
   const asset={key,name:text(p?.name||t.asset_name),symbol:text(p?.short_name||t.asset_code,80),assetClass,
@@ -55,7 +60,7 @@ export function portfolioConverterAssets(rows,metadata=[],treasury=[]){
    cusip:text(p?.cusip,9),issuingPrice:quantity(p?.issuing_price),sourceReference:text(manual.sourceReference??t.source_reference??p?.treasury_source_reference),
    dateOfIssue:text(manual.dateOfIssue??m?.dateOfIssue,10),amountOpen:false,
    quantity:quantity(p?.quantity??t.quantity),availableQuantity:quantity(p?.available_quantity),marketPrice:quantity(p?.market_price),
-   denomination:quantity(p?.denomination),quoteBasis:text(p?.quote_basis,10),source:'Treasury / Portfolio Management',linked:Boolean(p)};
+   denomination:quantity(p?.denomination),quoteBasis:text(p?.quote_basis,10),source:'Treasury / Portfolio Management',linked:Boolean(p),...(unresolved?{issuanceEligible:false}:{})};
   if(manual.haircut)asset.haircut=manual.haircut;
   const revision=hash(JSON.stringify([String(p?.version??''),asset]));
   return {...asset,revision,...(p?{positionRef:positionKey(p.position_id),artId:hash('AVISPay security art v1:'+p.security_id.toLowerCase())}:{})};
