@@ -598,3 +598,109 @@ test('back by Stripe\'s cancel link, the window offers Stripe\'s page of the sam
  assert.equal(steps(box),0);assert.deepEqual(calls.filter(c=>c.path==='crypto/basket/start').map(c=>c.input),[{window:true}],'a new purchase');
  assert.ok(bridge.some(c=>c.action==='state'));assert.equal(box.querySelector('[data-purchase-asset]').options.length,3);
 });
+
+// The bank owner: "All purchase or conversion into crypto goes to suspense wallets into a new scroller below Convert "portfolio
+// securities" There you creat the new scroller exactly like the principal scroller but these are Suspense Wallets", and "The
+// conversion is another step and will be done probably manually".
+test('Suspense wallets: a scroller of their own directly below the converter, with cards like the main scroller; the administrator moves a holding into the wallet by hand',async()=>{
+ const suspended=(currency,extra)=>holding(currency,{wallet_scope:'SUSPENSE',full_name:'Example Coin Holder',...extra});
+ const views={cryptowallets:[holding('AG',{full_name:'Example Coin Holder'})],cryptonetworks:networkRows,
+  cryptosuspense:[suspended('AG',{account_id:'suspense-ag',available_balance:'935.300000000000000000'}),suspended('EURC',{account_id:'suspense-eurc',network:'SOLANA'})]};
+ const moved=[],hidden=[];
+ await mount(views,()=>{},async(path,input,key)=>{
+  if(path==='crypto/wallet/visibility'){hidden.push(input);views.cryptosuspense=views.cryptosuspense.map(row=>row.account_id===input.accountId?{...row,wallet_visible:input.visible}:row);return {accountId:input.accountId,visible:input.visible};}
+  if(path!=='crypto/suspense/release')throw new Error('Unexpected action '+path);
+  moved.push([input,key]);views.cryptosuspense=views.cryptosuspense.filter(row=>row.account_id!==input.accountId);
+  views.cryptowallets=[holding('AG',{full_name:'Example Coin Holder',available_balance:'935.3'})];return {journalId:'journal',quantity:'935.3'};
+ },()=>({admin:true}));
+ // Its own row: directly below the converter, above the market.
+ const rows=[...document.querySelector('#view').children].map(element=>element.id);
+ assert.equal(rows.indexOf('crypto-suspense-desk'),rows.indexOf('crypto-security-desk')+1);
+ assert.equal(rows.indexOf('crypto-market-desk'),rows.indexOf('crypto-suspense-desk')+1);
+ assert.equal(document.querySelector('#crypto-suspense-desk h2').textContent,'Suspense wallets');
+ const cards=()=>[...document.querySelectorAll('[data-suspense-wallets] .crypto-wallet')];
+ assert.deepEqual(cards().map(card=>[card.querySelector('strong').textContent,card.querySelector('.crypto-wallet-title div span').textContent,card.querySelector('.crypto-holder').textContent,
+  card.querySelector('[data-suspense-network]').value,[...card.querySelectorAll('dd')].map(dd=>dd.textContent)]),
+  [['AG','AG · Suspense','Example Coin Holder','ETHEREUM',['935.3','0']],['EURC','EURC · Suspense','Example Coin Holder','SOLANA',['0','0']]]);
+ // Never among the main scroller's wallets.
+ assert.deepEqual([...document.querySelectorAll('[data-wallets] .crypto-wallet')].map(card=>card.dataset.wallet),['AG']);
+ // The bank owner: "Suspense account are having all the standard tools", "Add standard tools as the minting must have liberty": the
+ // robot allocation, Buy, Receive - at the holder's own wallet for the coin, none without one - Remove and Send, as on the wallet
+ // scroller's cards, with the trade allowance; and the move into the wallet.
+ assert.deepEqual(cards().map(card=>[...card.querySelectorAll('.crypto-wallet-actions button')].map(button=>[button.textContent,button.disabled])),
+  [[['◈',false],['⇄',false],['▦',false],['×',false],['↗',false],['⇥',false]],[['◈',false],['⇄',false],['▦',true],['×',false],['↗',false],['⇥',true]]]);
+ assert.deepEqual(cards().map(card=>card.querySelector('.wallet-robot-frozen').textContent),['Trade allowance: 0 AG','Trade allowance: 0 EURC']);
+ // The icon at the card's foot moves a holding; with nothing held there is nothing to move.
+ const [ag,eurc]=cards().map(card=>card.querySelector('[data-release-suspense]'));
+ assert.deepEqual([ag.closest('.crypto-wallet-actions')!==null,ag.getAttribute('aria-label'),ag.disabled,eurc.disabled],[true,'Move AG into the wallet',false,true]);
+ ag.click();await flush();await flush();
+ assert.equal(moved.length,1);assert.equal(moved[0][0].accountId,'suspense-ag');assert.match(moved[0][1],/^[0-9a-f-]{36}$/);
+ assert.deepEqual(cards().map(card=>card.querySelector('strong').textContent),['EURC']);
+ assert.deepEqual([...document.querySelector('[data-wallet="AG"]').querySelectorAll('dd')].map(dd=>dd.textContent),['935.3','0']);
+ // Removed, a Suspense card leaves the scroller; its account and holding stay.
+ cards()[0].querySelector('[data-archive-wallet]').click();await flush();await flush();
+ assert.deepEqual([hidden,cards().length],[[{accountId:'suspense-eurc',visible:false}],0]);
+});
+
+test('Receive on a Suspense card shows the holder\'s receiving address for that coin on the chosen chain',async()=>{
+ const main=usdcHolding('ETHEREUM',{full_name:'Example Coin Holder'});
+ const views={cryptocatalogue:[usdcAsset()],cryptonetworks:networkRows,cryptowallets:[main],
+  cryptosuspense:[holding('USDC',{asset_id:'usd-coin',name:'USD Coin',account_id:'suspense-usdc',wallet_scope:'SUSPENSE',network:'ETHEREUM',available_balance:'12.5'})]};
+ await mount(views,()=>{},async(path,input)=>{if(path==='crypto/wallet')return walletResponse(views.cryptowallets.find(w=>w.address_id===input.addressId));throw new Error('Unexpected action '+path);});
+ document.querySelector('[data-suspense-wallets] [data-receive]').click();await flush();await flush();
+ assert.equal(document.querySelector('dialog .crypto-receive code').textContent,'public-'+main.address_id);
+});
+
+test('◈ on a Suspense card allocates its coins to the trading robot, and ↗ sends them out through the Withdraw window',async()=>{
+ const calls=[],views={cryptonetworks:networkRows,walletdelegations:[{account_id:'suspense-ag',state:'ACTIVE',quantity:'5',delegation_id:'d1'}],
+  cryptosuspense:[holding('AG',{account_id:'suspense-ag',wallet_scope:'SUSPENSE',available_balance:'935.3',locked_balance:'5'})]};
+ await mount(views,()=>{},async(path,input)=>{
+  calls.push({path,input});
+  if(path==='crypto/trading/delegate-wallet')return {};
+  if(path==='crypto/withdraw/review')return {requestId:'request-1',currency:'AG',network:'ETHEREUM',amount:input.amount,address:input.address,fee:null,feeCurrency:null,mode:'BLOCKCHAIN'};
+  if(path==='crypto/withdraw/code')return {method:'authenticator',expiresAt:null};
+  throw new Error('Unexpected '+path);
+ },()=>({admin:true}));
+ const card=()=>document.querySelector('[data-suspense-wallets] .crypto-wallet');
+ assert.deepEqual([[...card().querySelectorAll('dd')].map(dd=>dd.textContent),card().querySelector('.wallet-robot-frozen').textContent],[['930.3','5'],'Trade allowance: 5 AG']);
+ // Right-click on the card, as on the wallet scroller's, or ◈: the robot allocation of this Suspense wallet.
+ card().dispatchEvent(new document.defaultView.MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+ assert.equal(document.querySelector('.wallet-trading-popup').getAttribute('aria-label'),'Allocate AG to algorithmic trading');
+ card().querySelector('[data-delegate]').click();
+ const popup=document.querySelector('.wallet-trading-popup'),amount=popup.querySelector('[data-allocate-quantity]');
+ assert.deepEqual([document.querySelectorAll('.wallet-trading-popup').length,popup.querySelector('.wallet-trading-line small').textContent],[1,'Available: 930.3 AG']);
+ amount.value='2';amount.dispatchEvent(new document.defaultView.Event('input'));
+ const consent=popup.querySelector('[data-consent]');consent.checked=true;consent.onchange();
+ await popup.querySelector('[data-confirm]').onclick();await flush();
+ assert.deepEqual(calls.filter(c=>c.path==='crypto/trading/delegate-wallet').map(c=>c.input),[{accountId:'suspense-ag',amount:'2',consent:true}]);
+ card().querySelector('[data-send]').click();
+ const box=document.querySelector('dialog [data-withdraw]'),submit=()=>box.onsubmit({preventDefault(){}});
+ assert.deepEqual([box.dataset.withdraw,options(box.querySelector('[data-withdraw-network]')),box.querySelector('[data-withdraw-available]').textContent],['suspense-ag',['suspense-ag'],'930.3 AG']);
+ await submit();box.querySelector('[data-withdraw-address]').value='0x'+'2'.repeat(40);await submit();
+ box.querySelector('[data-withdraw-amount]').value='1.5';await submit();
+ assert.deepEqual(calls.filter(c=>c.path==='crypto/withdraw/review').map(c=>c.input),[{cryptoAccount:'suspense-ag',address:'0x'+'2'.repeat(40),amount:'1.5'}]);
+});
+
+test('a customer sees their own Suspense wallets, with no icon to move them',async()=>{
+ await mount({cryptosuspense:[holding('AGi',{account_id:'suspense-agi',wallet_scope:'SUSPENSE',available_balance:'4'}),holding('AG',{account_id:'foreign',user_id:'9',wallet_scope:'SUSPENSE',available_balance:'1'})]});
+ const cards=[...document.querySelectorAll('[data-suspense-wallets] .crypto-wallet')];
+ assert.deepEqual(cards.map(card=>[card.querySelector('strong').textContent,card.querySelector('.crypto-holder'),card.querySelector('[data-release-suspense]'),card.querySelector('[data-archive-wallet]')]),[['AGi',null,null,null]]);
+ // Allocating to the robot and sending a coin not yet cleared are the bank's; the customer sees the trade allowance.
+ assert.deepEqual([...cards[0].querySelectorAll('.crypto-wallet-actions button')].map(button=>button.textContent),['⇄','▦']);
+ assert.equal(cards[0].querySelector('.wallet-robot-frozen').textContent,'Trade allowance: 0 AGi');
+});
+
+// The bank owner: "Purchase of all the coins ... the fees are a % scroller selection", "Fees we nominate manually in %".
+test('the purchase fee is chosen by the administrator on a % scroller, 0% to 10% in steps of 0.05%, and saved in basis points',async()=>{
+ const saved=[];
+ await mount({cryptobasketpolicy:[{markup_bps:123,participation_bps:2500,requests:[],receipts:[],cardCurrencies:[]}]},()=>{},async(path,input)=>{
+  if(path!=='crypto/basket/policy')throw new Error('Unexpected action '+path);saved.push(input);return input;
+ },()=>({admin:true}));
+ await flush();await flush();
+ const form=document.querySelector('[data-basket-policy]'),fee=form.elements.markup;
+ // A fee kept off the steps stays offered as it is.
+ assert.deepEqual([form.hidden,fee.tagName,fee.closest('label').firstChild.textContent,fee.options.length,fee.options[0].textContent,fee.options[1].textContent,fee.options[201].textContent,fee.value,fee.selectedOptions[0].textContent],
+  [false,'SELECT','Purchase fee %',202,'0.00 %','0.05 %','10.00 %','123','1.23 %']);
+ fee.value='250';form.dispatchEvent(new dom.window.Event('submit',{cancelable:true}));await flush();
+ assert.deepEqual(saved,[{markupBps:250,participationBps:2500}]);
+});

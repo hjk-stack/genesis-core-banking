@@ -242,6 +242,21 @@ test('an external-address send to another managed wallet credits its exact FUNDI
  await core.confirmCryptoAction(admin,{actionId:review.actionId},key());assert.equal(await balance(target),targetBefore+parseEther('2'));
 });
 
+// The bank owner: "Add standard tools as the minting must have liberty": a Suspense wallet's coin, not yet cleared, is sent on the
+// chain by the bank alone; sent to another managed wallet it is held in that holder's Suspense wallet.
+test('a Suspense wallet sends on the chain by the bank alone; to another managed wallet it lands in that holder\'s Suspense wallet',async()=>{
+ const [suspense,backing]=await seed('USDC','10','SUSPENSE'),access=new CustomerAccess(core),backed=await balance(backing);
+ const target=await cryptoLedgerAccount(pool,{userId:'2',currency:'USDC',network:'ETHEREUM',scope:'SUSPENSE'}),to=await token.balanceOf(recipient);
+ await assert.rejects(access.invoke(customer,'preparePayment',send(suspense),key()),/FORBIDDEN/);
+ await assert.rejects(core.preparePayment(admin,send(suspense,{cryptoDestination:'INTERNAL',receiverUserId:'2'}),key()),/INVALID_FIELD/);
+ const review=await core.preparePayment(admin,send(suspense,{cryptoAddress:recipient,amount:'2'}),key());
+ assert.deepEqual([review.mode,review.instruction.receiverUserId,review.instruction.recipientScope],['BLOCKCHAIN','2','SUSPENSE']);
+ await confirm(review);assert.equal(await balance(suspense),parseEther('8'));
+ await settle(review);
+ assert.deepEqual([await balance(target),await balance(backing),await token.balanceOf(recipient)],[parseEther('2'),backed,to+parseUnits('2',6)]);
+ assert.equal((await one('SELECT wallet_scope FROM avis_core_v2.ledger_accounts WHERE account_id=$1',[target])).wallet_scope,'SUSPENSE');
+});
+
 test('lost broadcast response survives process restart and retries the identical signed transaction',async()=>{
  const before=await journalCount(),funds=await balance(eth),review=await core.preparePayment(admin,send(eth,{amount:'0.1'}),key()),start=broadcasts.length;
  hooks.broadcast=async(raw,broadcast)=>{await broadcast(raw);throw Error('Isolated lost transport response');};hooks.transaction=async()=>null;

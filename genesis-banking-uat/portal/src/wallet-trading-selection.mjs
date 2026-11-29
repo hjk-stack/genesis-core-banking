@@ -18,7 +18,7 @@ export async function walletTradingAllowances(pool, actor) {
   a.currency_code,a.network,COALESCE(asset.name,a.currency_code) AS name,
   asset.asset_id,asset.icon_url,d.quantity::text,d.consent_count,
   COALESCE(s.enabled,false) AS enabled,COALESCE(s.version,0) AS version,
-  s.updated_at,a.locked_balance::text
+  s.updated_at,a.locked_balance::text,a.wallet_scope
   FROM avis_core_v2.ledger_accounts a
   JOIN avis_core_v2.sovereign_users u ON u.user_id=a.user_id
   JOIN LATERAL (
@@ -32,9 +32,9 @@ export async function walletTradingAllowances(pool, actor) {
    SELECT c.asset_id,c.name,c.icon_url FROM avis_core_v2.crypto_assets c
    WHERE c.currency_code=a.currency_code ORDER BY c.asset_id LIMIT 1
   ) asset ON true
-  WHERE a.owner_type='USER' AND a.wallet_scope IN ('FUNDING','CUSTODY')
+  WHERE a.owner_type='USER' AND a.wallet_scope IN ('FUNDING','CUSTODY','SUSPENSE')
    AND a.account_category='LIABILITY' AND a.network IS NOT NULL
-   AND ($1::bigint IS NULL OR a.user_id=$1)
+   AND ($1::bigint IS NULL OR a.user_id=$1 AND a.wallet_scope<>'SUSPENSE')
   ORDER BY d.quantity DESC,a.currency_code,a.network,a.user_id,a.account_id`,
  [actor.customerUserId || null])).rows;
 }
@@ -53,9 +53,11 @@ export async function setWalletTradingSelection(core, actor, input, key) {
    FROM avis_core_v2.ledger_accounts WHERE account_id=$1 FOR UPDATE`, [intent.accountId])).rows[0];
   if (!account || actor.customerUserId && String(account.user_id) !== String(actor.customerUserId))
    fault('FORBIDDEN', 'accountId', 403);
-  if (account.owner_type !== 'USER' || !['FUNDING','CUSTODY'].includes(account.wallet_scope) ||
+  if (account.owner_type !== 'USER' || !['FUNDING','CUSTODY','SUSPENSE'].includes(account.wallet_scope) ||
       account.account_category !== 'LIABILITY' || !account.network)
    fault('CRYPTO_WALLET_REQUIRED', 'accountId');
+  // A Suspense wallet's allowance is the bank's to select (its coins are not yet cleared).
+  if (account.wallet_scope === 'SUSPENSE' && actor.customerUserId) fault('FORBIDDEN', 'accountId', 403);
   await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['wallet-trading:'+String(account.user_id)+':'+String(account.currency_code).toLowerCase()]);
   const current = (await db.query(`SELECT enabled,version FROM avis_core_v2.wallet_trading_selections
    WHERE account_id=$1 FOR UPDATE`, [intent.accountId])).rows[0];

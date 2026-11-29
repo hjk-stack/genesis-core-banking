@@ -5,6 +5,7 @@ import {PGlite} from '@electric-sql/pglite';
 import {migrate} from '../src/migrate.mjs';
 import {TransferMethods} from '../src/transfer-methods.mjs';
 import {CryptoBasket,priceBasket} from '../src/crypto-basket.mjs';
+import {cryptoLedgerAccount} from '../src/crypto/rolling-ledger.mjs';
 
 let engine,db,core,buyer,other,stock,proceeds,offer,address,deposit;
 const admin={id:'basket-test-admin',admin:true},key=()=>randomUUID(),entry=(accountId,direction,amount)=>({accountId,direction,amount});
@@ -175,8 +176,9 @@ test('a card payment from the bank Purchase window pays on Stripe\'s page and re
 });
 // The bank owner: "And user must purchase as well AG and AGi" and "can we change the trading for AG and AGi in Swiss ... Then we
 // asking 1 Swiss franc for each coin": the Purchase window sells them from the AVIS treasury's own stock at 1 Swiss franc each,
-// in EUR, USD or GBP at that day's ECB rate - whatever unit price their sale offer names - booked like any other purchase.
-test('AG and AGi are purchased from the AVIS treasury at 1 Swiss franc each, in other currencies at the ECB rate',async()=>{
+// in EUR, USD or GBP at that day's ECB rate - whatever unit price their sale offer names - booked like any other purchase. Then:
+// "Purchase of all the coins ... the fees are a % scroller selection. The purchased coins must be end up in a Suspension wallet".
+test('AG and AGi are purchased from the AVIS treasury at 1 Swiss franc each, in other currencies at the ECB rate, with the purchase fee, into the buyer\'s Suspense wallet',async()=>{
  const customer=await core.openCustomer(admin,{fullName:'AG buyer',accountType:'PERSONAL',currencies:['EUR','CHF']},key()),agBuyer={id:'customer-ag',customerUserId:customer.userId},cash={};
  for(const fiat of ['EUR','CHF']){cash[fiat]=await core.userFunding(db,customer.userId,fiat);
   await core.post(db,admin,key(),'FIXTURE_CASH','test',[entry(await core.system(db,'CORRESPONDENT_NOSTRO',fiat,'TEST','ASSET'),'DEBIT','50'),entry(cash[fiat],'CREDIT','50')]);}
@@ -193,14 +195,16 @@ test('AG and AGi are purchased from the AVIS treasury at 1 Swiss franc each, in 
  const price=async(asset,fiat)=>Number((await engine.market(token,{asset,network:'ETHEREUM',fiat})).rate).toFixed(6);
  assert.deepEqual([await price('AG','CHF'),await price('AGi','CHF')],['1.000000','1.000000'],'1 Swiss franc each');
  assert.deepEqual([await price('AG','EUR'),await price('AGi','USD')],['1.063830','1.117021'],'1 Swiss franc at the day\'s ECB rate (0.94 CHF and 1.05 USD per euro)');
- for(const [asset,fiat,quantity,total] of [['AG','CHF','5','5.00'],['AGi','CHF','4','4.00'],['AG','EUR','5','5.32']]){
-  const wallet=await core.networkAccount(db,'USER',asset,'ETHEREUM','CRYPTO',customer.userId),before=await balance(wallet);
+ // The purchase fee the administrator set (5% here) is charged on AG and AGi as on every coin.
+ for(const [asset,fiat,quantity,principal,fee,total] of [['AG','CHF','5','5.00','0.25','5.25'],['AGi','CHF','4','4.00','0.20','4.20'],['AG','EUR','5','5.32','0.27','5.59']]){
+  const wallet=await core.networkAccount(db,'USER',asset,'ETHEREUM','CRYPTO',customer.userId),held=await cryptoLedgerAccount(db,{userId:customer.userId,currency:asset,network:'ETHEREUM',scope:'SUSPENSE'});
+  const before=[await balance(wallet),await balance(held)];
   const quote=await engine.quote(token,{requestKey:key(),asset,network:'ETHEREUM',quantity,fiat,method:'ACCOUNT'});
-  assert.deepEqual([quote.status,quote.principal,quote.fee,quote.total],['QUOTED',total,'0.00',total],asset+' in '+fiat+', not at the offer\'s own unit price');
+  assert.deepEqual([quote.status,quote.principal,quote.fee,quote.total],['QUOTED',principal,fee,total],asset+' in '+fiat+', not at the offer\'s own unit price');
   assert.equal((await engine.confirmAccount(agBuyer,{id:quote.id,total})).status,'PAID');
-  assert.equal(await balance(wallet)-before,Number(quantity),asset+' credited to the buyer\'s own wallet');
+  assert.deepEqual([await balance(wallet)-before[0],await balance(held)-before[1]],[0,Number(quantity)],asset+' held in the buyer\'s Suspense wallet, not yet in the wallet');
  }
- assert.deepEqual([await balance(cash.CHF),await balance(cash.EUR)],[41,44.68],'paid from the buyer\'s AVISPay accounts');
+ assert.deepEqual([await balance(cash.CHF),await balance(cash.EUR)],[40.55,44.41],'paid from the buyer\'s AVISPay accounts');
 });
 
 test('a security wallet purchase session binds the quote and settlement to its Solana custody account',async()=>{

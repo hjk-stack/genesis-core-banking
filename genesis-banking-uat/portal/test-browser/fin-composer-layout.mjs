@@ -22,7 +22,8 @@ before(async()=>{
   return {query:(...args)=>db.query(...args),exec:(...args)=>db.exec(...args),release};
  }};
  const connection=await pool.connect();try{await migrate(connection)}finally{connection.release()}
- // Step 3's accounts: a Common account and a NOSTRO account in euros, and "+" wallets of a holder (with AG, never offered).
+ // Step 3's accounts: a Common account and a NOSTRO account in euros, and "+" wallets of a holder (AG without a receiving address on
+ // its chain, so not offered).
  const bank=new AccountManagement(pool,{directory:{env:{}}});
  common=(await bank.openAccount(admin,{accountType:'COMMON',fullName:'Example Common',currencies:['EUR']},randomUUID())).managedAccounts[0];
  nostro=await bank.registerCashAccount(admin,{institutionType:'CORRESPONDENT_BANK',institutionName:'Example NOSTRO',bic:'EXMPCHZZXXX',accountNumber:'NOSTRO-EXAMPLE-1',currency:'EUR'},randomUUID());
@@ -102,8 +103,8 @@ for(const width of [260,390,820,1440])test('the composer on '+(width<500?'a phon
 });
 
 // The bank owner: "missing the button with clear statement for "FIAT Converter" activation and then the wallet selector is active",
-// "install a second row below the selected accounts the live change rate", and the bank fee for the transfers not converted.
-for(const width of [260,390,820,1440])test('the FIAT Converter on '+(width<500?'a phone':width<1000?'an iPad':'a computer')+' ('+width+'px): with the Bank fee off, the "+" wallet and the live rate under the accounts on, inside the window',async()=>{
+// "install a second row below the selected accounts the live change rate", and on the Bank Fee: "Her must be set the % fee".
+for(const width of [260,390,820,1440])test('the FIAT Converter on '+(width<500?'a phone':width<1000?'an iPad':'a computer')+' ('+width+'px): the Bank fee in percent with its money, off and on, the "+" wallet and the live rate under the accounts, inside the window',async()=>{
  const context=await browser.newContext({viewport:{width,height:900}}),page=await context.newPage(),errors=[];
  page.on('pageerror',error=>errors.push(error.message));
  try{
@@ -116,10 +117,11 @@ for(const width of [260,390,820,1440])test('the FIAT Converter on '+(width<500?'
    return {sideways:document.documentElement.scrollWidth>innerWidth,parts:parts.flatMap(part=>{const node=document.querySelector(part);if(!node.offsetParent)return [];
     const box=node.getBoundingClientRect();return [{part,top:box.top,bottom:box.bottom,left:box.left,right:box.right,height:box.height}];})};
   });
-  // Off: the Bank fee, in the message's currency, under the accounts.
-  const fee=page.locator('[data-fin-fee]'),converter=page.locator('[data-fin-convert-switch]');
+  // Off: the Bank fee in percent under the accounts, the money it takes beside it in the message's currency.
+  const fee=page.locator('[data-fin-fee]'),money=page.locator('[data-fin-fee-money]'),converter=page.locator('[data-fin-convert-switch]');
   await fee.scrollIntoViewIfNeeded();
-  assert.deepEqual([await converter.textContent(),await converter.getAttribute('aria-pressed'),await page.locator('[data-fin-fee-currency]').textContent()],['FIAT Converter','false','EUR']);
+  assert.deepEqual([await converter.textContent(),await converter.getAttribute('aria-pressed'),await money.textContent()],['FIAT Converter','false','EUR']);
+  await fee.selectOption('100');assert.deepEqual([await fee.inputValue(),await money.textContent()],['100','10.00 EUR']);
   let seen=await inside();
   assert.deepEqual(seen.parts.map(part=>part.part),['[data-fin-choice="bookingAccountId"]','[data-fin-convert-switch]','[data-fin-fee]']);
   for(const part of seen.parts)assert.ok(part.left>=0&&part.right<=width+0.5&&part.height>=28,JSON.stringify(part)+' '+width);
@@ -133,10 +135,12 @@ for(const width of [260,390,820,1440])test('the FIAT Converter on '+(width<500?'
   const look=await page.evaluate(()=>({pressed:getComputedStyle(document.querySelector('[data-fin-convert-switch]')).backgroundColor,rate:getComputedStyle(document.querySelector('[data-fin-rate]')).color}));
   assert.deepEqual(look,{pressed:'rgb(245, 159, 11)',rate:'rgb(52, 211, 153)'});
   seen=await inside();
-  assert.deepEqual(seen.parts.map(part=>part.part),['[data-fin-choice="bookingAccountId"]','[data-fin-convert-switch]','[data-fin-choice="tokenWalletId"]','[data-fin-rate]']);
+  // On, the fee stays, under the live rate: it is taken in the coin.
+  assert.deepEqual(seen.parts.map(part=>part.part),['[data-fin-choice="bookingAccountId"]','[data-fin-convert-switch]','[data-fin-choice="tokenWalletId"]','[data-fin-rate]','[data-fin-fee]']);
   for(const part of seen.parts)assert.ok(part.left>=0&&part.right<=width+0.5,JSON.stringify(part)+' '+width);
   assert.ok(seen.parts[3].top>=Math.max(seen.parts[0].bottom,seen.parts[2].bottom),'the rate under the accounts, '+width);assert.equal(seen.sideways,false);
-  await page.locator('[data-fin-rate]').scrollIntoViewIfNeeded();await page.screenshot({path:'test-results/fin-converter-on-'+width+'.png'});
+  assert.ok(seen.parts[4].top>=seen.parts[3].bottom,'the fee under the rate, '+width);assert.deepEqual([await fee.inputValue(),await money.textContent()],['100','10.00 EUR']);
+  await page.locator('[data-fin-fee]').scrollIntoViewIfNeeded();await page.screenshot({path:'test-results/fin-converter-on-'+width+'.png'});
   assert.deepEqual(errors,[]);
  }finally{await context.close();}
 });

@@ -23,10 +23,11 @@ export function createFinComposer({root=document,request,view=root.defaultView||
  const turn=$('[data-fin-direction]'),type=$('[data-fin-field="messageType"]'),mandate=$('[data-fin-mandate]'),register=$('[data-fin-register]'),keep=$('[data-fin-save]');
  const transact=$('[data-fin-transact]'),pinBox=$('[data-fin-transact-pins]'),pins=[...screen.querySelectorAll('[data-fin-transact-pin]')];
  // The FIAT Converter and the Bank fee (the bank owner: "missing the button with clear statement for "FIAT Converter" activation and
- // then the wallet selector is active", "install a second row below the selected accounts the live change rate", and "bank fees is
- // taken from the amount ... If the conversion is pressed then we will take the fees in the Crypto section").
+ // then the wallet selector is active", "install a second row below the selected accounts the live change rate", "bank fees is
+ // taken from the amount", and on the Bank Fee: "Her must be set the % fee") - a percentage chosen from 0.05% to 10%, with the money
+ // it takes beside it.
  const converterRow=$('[data-fin-converter-row]'),converterSwitch=$('[data-fin-convert-switch]'),walletChoice=$('[data-fin-choice="tokenWalletId"]');
- const rateRow=$('[data-fin-rate]'),feeRow=$('[data-fin-fee-row]'),feeInput=$('[data-fin-fee]'),feeCurrency=$('[data-fin-fee-currency]');
+ const rateRow=$('[data-fin-rate]'),feeRow=$('[data-fin-fee-row]'),feeInput=$('[data-fin-fee]'),feeMoney=$('[data-fin-fee-money]');
  let form=blankForm(),draft=null,dirty=false,edits=0,broken=null,pause=null,busy=false,refused=null,selection=noChoice();
  let converter=false,fee='',feeEdits=0,quoted=null,quoting=null,asked=0;
  // The bank owner: "We now register an incoming transfer so AVISPay PLC is the receiver", and "There is missing a function: Debit.
@@ -56,7 +57,7 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   }));
   problems.hidden=!errors.length;
   for(const input of inputs)if(named.has(input.dataset.finField))input.setAttribute('aria-invalid','true');else input.removeAttribute('aria-invalid');
-  if(named.has('bankFee'))feeInput.setAttribute('aria-invalid','true');else feeInput.removeAttribute('aria-invalid');
+  if(named.has('bankFeeBps'))feeInput.setAttribute('aria-invalid','true');else feeInput.removeAttribute('aria-invalid');
  }
  const coins=()=>converted?[converted.quantity+' '+converted.asset]:[];
  const closed=()=>direction==='OUTGOING'?'Transacted · '+(transacted||'SENDING'):direction==='DEBIT'?['Debit',transacted||'SENDING',...coins()].join(' · ')
@@ -77,13 +78,21 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   turn.value=direction;turn.disabled=type.disabled=registered;register.hidden=direction!=='INCOMING'||registered;keep.hidden=registered;mandate.hidden=direction!=='DEBIT';
   paintTransact();paintConverter();
  }
- // For an incoming transfer and a Debit, where money comes in: the FIAT Converter, off at first. Off, the transfer is booked less the
- // bank fee typed; on, it is converted into the "+" wallet chosen at the live rate shown under the accounts, and no fee is taken here.
+ // For an incoming transfer and a Debit, where money comes in: the FIAT Converter, off at first, and the bank fee. Off, the transfer
+ // is booked less the fee; on, it is converted at the live rate shown under the accounts into the Suspense wallet of the "+" wallet's
+ // holder, the fee taken in the coin.
  function paintConverter(){
   const inflow=direction!=='OUTGOING';
   converterRow.hidden=!inflow;converterSwitch.setAttribute('aria-pressed',String(converter));converterSwitch.disabled=registered;walletChoice.hidden=!converter;
-  feeRow.hidden=!inflow||converter;feeInput.disabled=registered;if(feeInput.value!==fee)feeInput.value=fee;feeCurrency.textContent=normalizeForm(form).currency;
+  feeRow.hidden=!inflow;feeInput.disabled=registered;if(feeInput.value!==fee)feeInput.value=fee;feeMoney.textContent=feeTaken();
   paintRate();
+ }
+ // The money the fee takes from the amount written, to the cent (half to even, as the server books it), in the message's currency.
+ function feeTaken(){
+  const now=normalizeForm(form);if(!fee||!amountOf(now.amount))return now.currency;
+  const [whole,fraction='']=now.amount.split('.'),scaled=BigInt(whole+fraction.padEnd(5,'0'))*BigInt(fee),unit=10n**7n,rest=scaled%unit;
+  let cents=scaled/unit;if(rest*2n>unit||rest*2n===unit&&cents%2n===1n)cents++;
+  return (cents/100n)+'.'+String(cents%100n).padStart(2,'0')+' '+now.currency;
  }
  // The live rate, as Tab 2's converter writes it (fin-converter.mjs): one unit of the message's currency in the wallet's asset and,
  // with the amount written, what the transfer converts to - as it would be converted now; a transfer converted already shows its
@@ -116,20 +125,23 @@ export function createFinComposer({root=document,request,view=root.defaultView||
  converterSwitch.addEventListener('click',()=>{
   if(busy||registered)return;
   converter=!converter;
-  if(converter)fee='';else selection={...selection,tokenWalletId:''};
+  if(!converter)selection={...selection,tokenWalletId:''};
   paintChoices();changed();
  });
  // The bank fee is kept with the draft; the message stays as it is written.
- feeInput.addEventListener('input',()=>{fee=feeInput.value;feeEdits++;dirty=true;refused=null;feeInput.removeAttribute('aria-invalid');paintState();});
- const charged=()=>direction!=='OUTGOING'&&!converter&&fee.trim()?{bankFee:fee.trim()}:{};
+ feeInput.addEventListener('change',()=>{fee=feeInput.value;feeEdits++;dirty=true;refused=null;feeInput.removeAttribute('aria-invalid');paintState();paintConverter();});
+ const charged=()=>direction!=='OUTGOING'&&fee?{bankFeeBps:Number(fee)}:{};
+ const feeOf=kept=>Number.isInteger(kept?.bankFeeBps)?String(kept.bankFeeBps):'';
  // Switched on, the FIAT Converter needs its "+" wallet: the money is not booked as cash instead.
  function walletChosen(){
   if(converter&&direction!=='OUTGOING'&&!selection.tokenWalletId)throw Object.assign(new Error('Select a "+" wallet, or switch the FIAT Converter off.'),{code:'FIN_TOKEN_WALLET',field:'tokenWalletId'});
  }
 
- // The Common and Suspense accounts and the NOSTRO accounts in the message's currency; the "+" wallets, never AG or AGi
+ // The Common and Suspense accounts and the NOSTRO accounts in the message's currency; the "+" wallets, AG and AGi among them
  // (the server lists them so). A choice a draft keeps that the lists no longer hold is shown as not available.
  const option=(value,text,enabled=true)=>{const item=root.createElement('option');item.value=value;item.textContent=text;item.disabled=!enabled;return item;};
+ // The bank fee's percentages: none, or 0.05% to 10% in steps of 0.05% (basis points).
+ feeInput.replaceChildren(option('','—'),...Array.from({length:200},(_,step)=>option(String((step+1)*5),((step+1)*5/100).toFixed(2)+' %')));
  // The Authority Country's country and reporting code are chosen from their lists (fin-message.mjs), each with its name; a code
  // the XML holds that the lists do not offer is shown as a choice of its own (choose).
  const regions=(()=>{try{return new Intl.DisplayNames(['en'],{type:'region'});}catch{return null;}})();
@@ -309,7 +321,7 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   walletChosen();
   const at=edits,typed=feeEdits,{draft:kept}=await request('POST','/api/fin-terminal/incoming',{form,selection,...charged(),...(draft?{draftId:draft.draftId,revision:draft.revision}:{})});
   draft={draftId:kept.draftId,revision:kept.revision};registered=kept.registered===true;converted=kept.conversion||null;
-  if(edits===at){form=whole(kept.form);selection=chosen(kept.selection);converter=!!selection.tokenWalletId;if(feeEdits===typed)fee=kept.bankFee||'';dirty=false;paint();paintChoices();xml.value=kept.xml;show('passed','XSD: PASSED');}
+  if(edits===at){form=whole(kept.form);selection=chosen(kept.selection);converter=!!selection.tokenWalletId;if(feeEdits===typed)fee=feeOf(kept);dirty=false;paint();paintChoices();xml.value=kept.xml;show('passed','XSD: PASSED');}
   await listDrafts();paintState();paintDirection();
  }
  // Transacted, the message is kept as the bank has it and closed: what was written meanwhile is shown, not kept. Pressed again, it
@@ -325,7 +337,7 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   catch(error){if(['FIN_PIN','FIN_PIN_MISSING'].includes(error?.code))onRefused();throw error;}
   const kept=result.draft;draft={draftId:kept.draftId,revision:kept.revision};registered=kept.registered===true;converted=kept.conversion||null;
   transacted=kept.transacted||result.wire?.status||result.debit?.status||null;
-  if(edits===at){form=whole(kept.form);selection=chosen(kept.selection);converter=!!selection.tokenWalletId;if(feeEdits===typed)fee=kept.bankFee||'';dirty=false;paint();paintChoices();xml.value=kept.xml;show('passed','XSD: PASSED');}
+  if(edits===at){form=whole(kept.form);selection=chosen(kept.selection);converter=!!selection.tokenWalletId;if(feeEdits===typed)fee=feeOf(kept);dirty=false;paint();paintChoices();xml.value=kept.xml;show('passed','XSD: PASSED');}
   await listDrafts();paintState();paintDirection();onTransacted(to,result);
  }
  const chosen=kept=>Object.fromEntries(CHOICES.map(name=>[name,typeof kept?.[name]==='string'?kept[name]:'']));
@@ -338,7 +350,7 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   const {draft:loaded}=await request('GET','/api/fin-terminal/drafts/'+encodeURIComponent(draftId));
   form=whole(loaded.form);selection=chosen(loaded.selection);draft={draftId:loaded.draftId,revision:loaded.revision};dirty=false;broken=null;refused=null;
   direction=['INCOMING','DEBIT'].includes(loaded.direction)?loaded.direction:'OUTGOING';registered=loaded.registered===true;converted=loaded.conversion||null;
-  converter=!!selection.tokenWalletId;fee=typeof loaded.bankFee==='string'?loaded.bankFee:'';quoted=null;
+  converter=!!selection.tokenWalletId;fee=feeOf(loaded);quoted=null;
   passed=-1;transacted=loaded.transacted||null;paint();paintChoices();xml.value=loaded.xml;paintState();paintDirection();track();await check();
  }
  async function listAccounts(){

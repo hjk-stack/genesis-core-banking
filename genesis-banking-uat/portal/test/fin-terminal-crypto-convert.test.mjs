@@ -25,8 +25,9 @@ import {exampleForm} from './helpers/fin-example.mjs';
 // The FinTerminal specification v3 (FinTerminal_Unified_NOSTRO_Crypto_System_v3), its Direct Crypto Converter: while ROBOTIC STP
 // is active, an incoming transfer to an account routed into a wallet ("Auto-routes configured IBAN credits into 1:1 MiCA
 // stablecoins or spot crypto") is converted - amount x live rate x 0.9995 to four decimals, its hash the SHA-256 of its UETR -
-// and loaded into that wallet and the bank's custody instead of the NOSTRO (the bank owner: "when the crypto converter is active
-// then nothing will arrive at the NOSTRO instead will be the wallet loaded"); by hand, with a "+" wallet chosen in the composer.
+// and booked out of the bank's custody into the Suspense wallet of that wallet's holder instead of the NOSTRO (the bank owner: "when
+// the crypto converter is active then nothing will arrive at the NOSTRO instead will be the wallet loaded", and "just booking into
+// suspense. The conversion is another step and will be done probably manually"); by hand, with a "+" wallet chosen in the composer.
 const admin={id:'fin-convert-admin',username:'fin-convert',admin:true},guest={id:'guest',admin:false};
 const BANK='EXMPDEFFXXX',PEER='SMPLFRPPXXX',BTC_EUR='54900';
 let pool,db,dir,certs,peers,listener,fin,suspense,nostro,account,eurc,btc,eth,usdt,holder,server,base,cookie,csrf,priced=true;
@@ -55,6 +56,10 @@ const rows=async()=>(await pool.query("SELECT * FROM avis_core_v2.fin_terminal_p
 const until=async(ready,what,wait=5000)=>{const end=Date.now()+wait;while(!(await ready())){if(Date.now()>end)assert.fail('waited for '+what);await new Promise(resolve=>setTimeout(resolve,25));}};
 const delivered=()=>until(async()=>(await rows()).every(row=>row.status!=='SENDING'),'the answers delivered');
 const balance=async accountId=>(await pool.query('SELECT available_balance::numeric(38,4)::text AS b FROM avis_core_v2.ledger_accounts WHERE account_id=$1',[accountId])).rows[0]?.b;
+// What a "+" wallet's holder holds in its Suspense wallet for the same coin on the same chain.
+const suspended=async wallet=>(await pool.query(`SELECT COALESCE(sum(s.available_balance),0)::numeric(38,4)::text AS b FROM avis_core_v2.ledger_accounts w
+ LEFT JOIN avis_core_v2.ledger_accounts s ON s.user_id=w.user_id AND s.currency_code=w.currency_code AND s.network=w.network AND s.wallet_scope='SUSPENSE'
+ WHERE w.account_id=$1`,[wallet])).rows[0].b;
 const custody=async(currency,network)=>(await pool.query(`SELECT sum(available_balance)::numeric(38,4)::text AS b FROM avis_core_v2.ledger_accounts
  WHERE owner_type='HOT_WALLET' AND sub_account_code='CHAIN_CUSTODY' AND currency_code=$1 AND network=$2`,[currency,network])).rows[0].b||'0.0000';
 const transfer=(overrides={})=>normalizeForm({...exampleForm(),uetr:newUetr(),businessMessageId:newMessageId(),senderBic:PEER,receiverBic:account.bic,amount:'250000.00',
@@ -129,14 +134,15 @@ test('a bank administrator routes an account\'s credits into a wallet in one of 
  assert.equal((await pool.query('SELECT count(*)::int AS n FROM avis_core_v2.fin_terminal_crypto_routes')).rows[0].n,0);
 });
 
-test('over IP with ROBOTIC STP active, a transfer to a routed account is loaded into its wallet and the custody, not the NOSTRO: ACSC AUTO_CRYPTO',async()=>{
+test('over IP with ROBOTIC STP active, a transfer to a routed account is booked into the Suspense wallet of its wallet\'s holder and the custody, not the NOSTRO or the wallet: ACSC AUTO_CRYPTO',async()=>{
  await fin.route(admin,{bookingAccountId:suspense.id,tokenWalletId:eurc});await robotic(true);
  const form=transfer(),hash=transferHash(form.uetr),before=[await balance(nostro.ledger),await balance(suspense.id)];
  const [answer]=await exchange([buildFinMessage(form)]);
  assert.deepEqual([value(answer,'TxSts'),value(answer,'OrgnlUETR')],['ACSC',form.uetr]);
- // Nothing arrives at the NOSTRO or the core banking account; the wallet and the bank's custody on Solana are loaded.
+ // Nothing arrives at the NOSTRO or the core banking account; the holder's Suspense wallet and the bank's custody on Solana are
+ // loaded, the wallet itself once the conversion is cleared, by hand.
  assert.deepEqual([await balance(nostro.ledger),await balance(suspense.id)],before);
- assert.deepEqual([await balance(eurc),await custody('EURC','SOLANA')],['249875.0000','249875.0000']);
+ assert.deepEqual([await suspended(eurc),await custody('EURC','SOLANA'),await balance(eurc)],['249875.0000','249875.0000','0.0000']);
  await delivered();const [kept,sent]=(await rows()).slice(-2);
  const settled='AUTO_CRYPTO:249875.0000 EURC (TX:'+hash.slice(0,14)+'...)';
  assert.deepEqual([kept.event_text,sent.event_code,sent.event_text],['RECEIVED 250000.00 EUR -> '+settled,'ACSC',settled]);
@@ -150,10 +156,10 @@ test('over IP with ROBOTIC STP active, a transfer to a routed account is loaded 
  const journal=(await pool.query("SELECT event_type FROM avis_core_v2.ledger_journals WHERE idempotency_key=$1",['fin-incoming:'+form.uetr])).rows[0];
  assert.equal(journal.event_type,'FIN_INCOMING_CONVERTED');
  const draft=(await fin.drafts(admin)).find(item=>item.uetr===form.uetr);
- assert.deepEqual([draft.registered,draft.conversion],[true,{asset:'EURC',quantity:'249875.0000',txHash:hash}]);
+ assert.deepEqual([draft.registered,draft.conversion],[true,{asset:'EURC',quantity:'249875.0000',fee:null,txHash:hash}]);
  // Again: answered as before, loaded once.
  const [again]=await exchange([buildFinMessage(form)]);
- assert.equal(value(again,'TxSts'),'ACSC');assert.equal(await balance(eurc),'249875.0000');
+ assert.equal(value(again,'TxSts'),'ACSC');assert.equal(await suspended(eurc),'249875.0000');
  await delivered();assert.equal((await rows()).at(-1).event_text,settled);
 });
 
@@ -174,13 +180,13 @@ test('with MANUAL INTERVENTION the routed account\'s transfer is held for the op
  }finally{priced=true;await robotic(false);await fin.route(admin,{bookingAccountId:suspense.id,tokenWalletId:null});await delivered();}
 });
 
-test('registered by hand with a "+" wallet chosen, an incoming transfer is converted at the live rate (BTC): the wallet and the custody loaded, the NOSTRO untouched',async()=>{
+test('registered by hand with a "+" wallet chosen, an incoming transfer is converted at the live rate (BTC): the holder\'s Suspense wallet and the custody loaded, the NOSTRO and the wallet untouched',async()=>{
  const form=transfer({senderBic:PEER}),nostroBefore=await balance(nostro.ledger);
  const draft=await fin.register(admin,{form,selection:{bookingAccountId:suspense.id,nostroAccountId:nostro.id,tokenWalletId:btc}});
  const quantity=convertedQuantity('250000.00',(await pool.query('SELECT rate::text AS rate FROM avis_core_v2.fin_terminal_conversions WHERE uetr=$1',[form.uetr])).rows[0].rate);
  assert.equal(quantity,'4.5515');
- assert.deepEqual([draft.registered,draft.conversion],[true,{asset:'BTC',quantity,txHash:transferHash(form.uetr)}]);
- assert.deepEqual([await balance(nostro.ledger),await balance(btc),await custody('BTC','BITCOIN')],[nostroBefore,quantity,quantity]);
+ assert.deepEqual([draft.registered,draft.conversion],[true,{asset:'BTC',quantity,fee:null,txHash:transferHash(form.uetr)}]);
+ assert.deepEqual([await balance(nostro.ledger),await suspended(btc),await custody('BTC','BITCOIN'),await balance(btc)],[nostroBefore,quantity,quantity,'0.0000']);
  const kept=(await pool.query('SELECT mode,rate_source,created_by FROM avis_core_v2.fin_terminal_conversions WHERE uetr=$1',[form.uetr])).rows[0];
  assert.deepEqual(kept,{mode:'MANUAL',rate_source:'MetaMask',created_by:admin.id});
  // A wallet with no receiving address: refused, nothing kept (review finding).
@@ -231,15 +237,15 @@ test('a quote read before the transaction for another route, or for none, is rea
   for(const first of [{wallet:{account_id:btc}},null]){
    let calls=0;
    const racing=new FinPeers(pool,{terminal:{quoteIncoming:async input=>++calls===1?first:fin.quoteIncoming(input),receiveIncoming:(...args)=>fin.receiveIncoming(...args)}});
-   const form=transfer(),before=[await balance(eurc),await balance(btc)];
+   const form=transfer(),before=[await suspended(eurc),await suspended(btc)];
    const {answer,delivered:done}=await racing.receive('EXAMPLE_PEER',buildFinMessage(form));await done(null);
    assert.deepEqual([value(answer,'TxSts'),calls],['ACSC',2]);
-   assert.deepEqual([Number(await balance(eurc))-Number(before[0]),await balance(btc)],[249875,before[1]]);
+   assert.deepEqual([Number(await suspended(eurc))-Number(before[0]),await suspended(btc)],[249875,before[1]]);
   }
   // Changed again on the second read: refused, nothing booked.
   const always=new FinPeers(pool,{terminal:{quoteIncoming:async()=>({wallet:{account_id:btc}}),receiveIncoming:(...args)=>fin.receiveIncoming(...args)}});
-  const form=transfer(),before=await balance(eurc),{answer,delivered:done}=await always.receive('EXAMPLE_PEER',buildFinMessage(form));await done(null);
-  assert.deepEqual([value(answer,'TxSts'),value(answer,'Cd')],['RJCT','NARR']);assert.equal(await balance(eurc),before);
+  const form=transfer(),before=await suspended(eurc),{answer,delivered:done}=await always.receive('EXAMPLE_PEER',buildFinMessage(form));await done(null);
+  assert.deepEqual([value(answer,'TxSts'),value(answer,'Cd')],['RJCT','NARR']);assert.equal(await suspended(eurc),before);
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM avis_core_v2.fin_terminal_drafts WHERE uetr=$1',[form.uetr])).rows[0].n,0);
  }finally{await robotic(false);await fin.route(admin,{bookingAccountId:suspense.id,tokenWalletId:null});}
 });

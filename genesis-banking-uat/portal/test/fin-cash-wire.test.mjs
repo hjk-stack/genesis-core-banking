@@ -538,6 +538,10 @@ const eurcWallet=async()=>{
  await pool.query("INSERT INTO avis_core_v2.user_deposit_addresses(user_id,network,public_address,is_primary) VALUES($1,'SOLANA','ExampleSolanaDebitAddress3333333333333333',true)",[holder]);
  return eurc;
 };
+// What the holder of a "+" wallet holds in its Suspense wallet for the same coin on the same chain: a conversion is booked there.
+const suspended=async wallet=>(await pool.query(`SELECT COALESCE(sum(s.available_balance),0)::numeric(38,4)::text AS b FROM avis_core_v2.ledger_accounts w
+ LEFT JOIN avis_core_v2.ledger_accounts s ON s.user_id=w.user_id AND s.currency_code=w.currency_code AND s.network=w.network AND s.wallet_scope='SUSPENSE'
+ WHERE w.account_id=$1`,[wallet])).rows[0].b;
 
 test('Debit: the direct debit goes to the debtor\'s bank\'s Peer Server under the mandate; settled, its money is booked to the Common or Suspense account with the clearing on the NOSTRO; closed, pressed again it is refused',async()=>{
  received.length=0;reply=xml=>debitStatus(xml,'ACSC');
@@ -587,9 +591,9 @@ test('Debit: the direct debit goes to the debtor\'s bank\'s Peer Server under th
  assert.deepEqual([fromDraft.draft.draftId,fromDraft.draft.registered,fromDraft.debit.status],[saved.draftId,true,'SETTLED']);
 });
 
-test('Debit into a "+" wallet: settled, its money is converted at the rate quoted when it was sent and loaded into the wallet; the NOSTRO and the account stay as they are',async()=>{
+test('Debit into a "+" wallet: settled, its money is converted at the rate quoted when it was sent into the Suspense wallet of the wallet\'s holder; the NOSTRO, the account and the wallet stay as they are',async()=>{
  received.length=0;reply=xml=>debitStatus(xml,'ACSC');
- const wallet=await eurcWallet(),order=debited({},{tokenWalletId:wallet}),start=await money();
+ const wallet=await eurcWallet(),order=debited({},{tokenWalletId:wallet}),start=await money(),held=await suspended(wallet);
  const result=await peers.transact(admin,owner,'EXAMPLE_TLS_PEER',order);
  assert.deepEqual([result.debit.status,result.debit.wallet],['SETTLED',true]);
  assert.deepEqual(moved(start,await money()),{account:'0.00',nostro:'0.00',held:'0.00',suspense:'0.00'});
@@ -598,30 +602,36 @@ test('Debit into a "+" wallet: settled, its money is converted at the rate quote
   [wallet,'1.000000000000000000','MiCA 1:1','EURC','SOLANA','Example Wallet Holder','ExampleSolanaDebitAddress3333333333333333']);
  assert.deepEqual((await pool.query(`SELECT asset,network,rate_source,quantity::numeric(38,4)::text AS quantity,mode,journal_id=$2 AS booked FROM avis_core_v2.fin_terminal_conversions
   WHERE uetr=$1`,[order.form.uetr,row.booked_journal_id])).rows,[{asset:'EURC',network:'SOLANA',rate_source:'MiCA 1:1',quantity:'299.8500',mode:'MANUAL',booked:true}]);
- assert.equal((await pool.query('SELECT available_balance::numeric(38,4)::text AS b FROM avis_core_v2.ledger_accounts WHERE account_id=$1',[wallet])).rows[0].b,'299.8500');
+ assert.equal((Number(await suspended(wallet))-Number(held)).toFixed(4),'299.8500');
+ assert.equal((await pool.query('SELECT available_balance::numeric(38,4)::text AS b FROM avis_core_v2.ledger_accounts WHERE account_id=$1',[wallet])).rows[0].b,'0.0000');
  assert.deepEqual(await debitJournals(order.form.uetr),['FIN_DEBIT_CONVERTED']);
  assert.deepEqual([result.draft.transacted,result.draft.conversion.asset,result.draft.conversion.quantity],['SETTLED','EURC','299.8500']);
- assert.equal(result.messages[0].text,'DEBIT 300.00 EUR <- '+DEBTOR+' · converted into the wallet');
+ assert.equal(result.messages[0].text,'DEBIT 300.00 EUR <- '+DEBTOR+' · converted into the Suspense wallet');
 });
 
-// The bank owner: "bank fees is taken from the amount ... and booked into the treasury wallets or account ... If the conversion is
-// pressed then we will take the fees in the Crypto section".
-test('Debit with a bank fee: settled, the Common or Suspense account is booked the amount less the fee and the Treasury account the fee; into a wallet it takes none',async()=>{
+// The bank owner: "bank fees is taken from the amount and if converted after it is converted and booked into the treasury wallets or
+// account", and on the Bank Fee: "Her must be set the % fee".
+test('Debit with a bank fee in percent: settled, the Common or Suspense account is booked the amount less the fee and the Treasury account the fee; into a wallet the fee is taken in the coin',async()=>{
  received.length=0;reply=xml=>debitStatus(xml,'ACSC');
- const treasury=async()=>(await pool.query("SELECT available_balance::numeric(20,2)::text AS b FROM avis_core_v2.ledger_accounts WHERE owner_type='TREASURY' AND sub_account_code='BANK_FEES' AND currency_code='EUR'")).rows[0]?.b||'0.00';
- const order={...debited(),bankFee:'7.25'},start=await money(),fees=await treasury();
+ const treasury=async(currency='EUR')=>(await pool.query("SELECT available_balance::numeric(20,4)::text AS b FROM avis_core_v2.ledger_accounts WHERE owner_type='TREASURY' AND sub_account_code='BANK_FEES' AND currency_code=$1",[currency])).rows[0]?.b||'0.0000';
+ const order={...debited(),bankFeeBps:250},start=await money(),fees=await treasury();
  const result=await peers.transact(admin,owner,'EXAMPLE_TLS_PEER',order);
  assert.equal(result.debit.status,'SETTLED');
- assert.deepEqual(moved(start,await money()),{account:'292.75',nostro:'300.00',held:'0.00',suspense:'0.00'});
- assert.equal((Number(await treasury())-Number(fees)).toFixed(2),'7.25');
- assert.deepEqual([String((await debit(order.form.uetr)).bank_fee),result.draft.bankFee],['7.250000000000000000','7.25']);
+ assert.deepEqual(moved(start,await money()),{account:'292.50',nostro:'300.00',held:'0.00',suspense:'0.00'});
+ assert.equal((Number(await treasury())-Number(fees)).toFixed(2),'7.50');
+ const row=await debit(order.form.uetr);
+ assert.deepEqual([String(row.bank_fee),row.bank_fee_bps,result.draft.bankFee,result.draft.bankFeeBps],['7.500000000000000000',250,'7.50',250]);
  // The debtor's bank is asked for the whole amount: the fee is the bank's own booking.
  assert.match(received[0].xml,/<IntrBkSttlmAmt Ccy="EUR">300\.00<\/IntrBkSttlmAmt>/);
- // Into a wallet, or at the amount or above it, nothing is sent.
- const wallet=await eurcWallet();
- for(const refusedOrder of [{...debited({},{tokenWalletId:wallet}),bankFee:'1.00'},{...debited(),bankFee:'300.00'}])
-  await assert.rejects(peers.transact(admin,owner,'EXAMPLE_TLS_PEER',refusedOrder),refused('FIN_BANK_FEE',409));
- assert.equal(received.length,1);
+ // Into a wallet, the fee is taken in the coin once converted, for the bank's Treasury wallet; the rest into the Suspense wallet.
+ const wallet=await eurcWallet(),coins=await treasury('EURC'),held=await suspended(wallet);
+ const converted=await peers.transact(admin,owner,'EXAMPLE_TLS_PEER',{...debited({},{tokenWalletId:wallet}),bankFeeBps:100});
+ assert.deepEqual([converted.debit.status,converted.draft.conversion.quantity,converted.draft.conversion.fee],['SETTLED','296.8515','2.9985']);
+ assert.equal((Number(await treasury('EURC'))-Number(coins)).toFixed(4),'2.9985');
+ assert.equal((Number(await suspended(wallet))-Number(held)).toFixed(4),'296.8515');
+ // A fee off the steps is refused: nothing is sent.
+ await assert.rejects(peers.transact(admin,owner,'EXAMPLE_TLS_PEER',{...debited(),bankFeeBps:2000}),refused('INVALID_FIELD',422));
+ assert.equal(received.length,2);
 });
 
 test('a Debit refused by the debtor\'s bank, not taken or not answered books nothing; one whose finishing never completed is finished at the next Transact',async()=>{
@@ -691,7 +701,7 @@ test('a settled Debit is booked against what it was sent with: its wallet hidden
  received.length=0;reply=xml=>debitStatus(xml,'ACSC');
  const wallet=await eurcWallet(),terminal=peers.terminal,start=await money();
  const {user_id:holder,wallet_visible:visible}=(await pool.query('SELECT user_id,wallet_visible FROM avis_core_v2.ledger_accounts WHERE account_id=$1',[wallet])).rows[0];
- const tokens=async()=>(await pool.query('SELECT available_balance::numeric(38,4)::text AS b FROM avis_core_v2.ledger_accounts WHERE account_id=$1',[wallet])).rows[0].b;
+ const tokens=()=>suspended(wallet);
  const loaded=await tokens(),toWallet=debited({amount:'40.00'},{tokenWalletId:wallet}),toAccount=debited({amount:'60.00'});
  // Both settled by the debtor's bank; the bank's database failed before they were booked.
  terminal.bookDebit=async()=>{throw new Error('database gone');};
