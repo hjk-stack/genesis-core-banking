@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import {readFile,mkdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
+import {positionKey} from '../src/rolling-converter-portfolio-source.mjs';
 
 let server,browser,base;
 const cases=new Map();
@@ -11,6 +12,7 @@ const SECURITY='32000000-0000-4000-8000-000000000001';
 const POSITION='33000000-0000-4000-8000-000000000001';
 const CARD='34000000-0000-4000-8000-000000000001';
 const ADDRESS='0x'+'1'.repeat(40);
+const SOLANA_RECEIVER='11111111111111111111111111111112';
 const source=Object.freeze({booking_id:BOOKING,owner_user_id:'1',asset_class:'SECURITY',asset_code:'AVISPAY-PLC-SHARES',
  asset_name:'AVISPay PLC shares',isin:null,quantity:'100000000.000000000000000000',
  source_system:'ISOLATED_BROWSER_FIXTURE',source_reference:'AVISPAY-PLC-RECORDED-SOURCE',destination:'TREASURY_PORTFOLIO'});
@@ -82,6 +84,8 @@ before(async()=>{
     customers:[{user_id:'1',full_name:'AVISPay PLC',account_role:'INSTITUTION'}],
     cryptonetworks:[{code:'ETHEREUM',name:'Ethereum',kind:'EVM'}],tradingengine:[]
    })[url.pathname.split('/').at(-1)]||[]});
+   if(url.pathname==='/api/crypto/institutional-solana-wallet')return json({institution:'AVISPay PLC',network:'SOLANA',address:SOLANA_RECEIVER});
+   if(url.pathname==='/api/portfolio/solana-receiver/'+POSITION&&state.positions.length)return json({network:'SOLANA',address:SOLANA_RECEIVER});
    if(url.pathname==='/api/crypto/securities/'+CARD)return json({...card,sourceHolding:sourceHolding(state)});
    if(url.pathname==='/api/crypto/trading/index-policy')return json({policyVersion:0,instructions:'',taxonomy:[]});
    if(url.pathname==='/api/crypto/trading/testing')return json({engine:{name:'NautilusTrader',version:'1.231.0',fingerprint:'a'.repeat(64)},profiles:[],runs:[],limits:{}});
@@ -178,10 +182,14 @@ for(const width of [1440,834,390])test('recorded Treasury source registers throu
   assert.equal(visible['Issued volume'],'100,000,000');assert.equal(visible['Value per share'],'2.75 CHF');
   assert.equal(visible['Custody reference'],source.source_reference);assert.equal(visible.ISIN,'US0378331005');
   await page.getByRole('button',{name:'Convert Portfolio security',exact:true}).click();
-  await dialog().locator('[name=positionId]').waitFor();
-  assert.equal(await dialog().locator('[name=positionId]').inputValue(),POSITION);
-  assert.equal(await dialog().locator('[name=quantity]').inputValue(),source.quantity);
-  assert.equal(await dialog().locator('[name=addressId]').inputValue(),'51');
+  await dialog().getByText(SOLANA_RECEIVER,{exact:true}).waitFor();
+  assert.equal(await dialog().getByText(source.asset_name,{exact:true}).count(),1);
+  assert.equal(await dialog().locator('[data-source-quantity]').textContent(),'100,000,000');
+  const converter=new URL(await dialog().getByRole('link',{name:'Continue to Solana converter'}).getAttribute('href'));
+  assert.equal(converter.origin,'https://bank.avispay.online');
+  assert.equal(converter.searchParams.get('portfolioHolding'),positionKey(POSITION));
+  assert.equal(converter.hash,'#wallets');
+  assert.equal(await dialog().getByText(ADDRESS,{exact:true}).count(),0);
   await geometry(page,'registered converter '+width);
   await dialog().getByRole('button',{name:'Close',exact:true}).click();
   assert.deepEqual(state.writes.map(write=>write.path),['/api/portfolio/securities','/api/portfolio/treasury-source']);

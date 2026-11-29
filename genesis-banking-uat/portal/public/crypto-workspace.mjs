@@ -5,7 +5,7 @@ import {openTreasurySource} from './treasury-source.mjs';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=v=>{if(v===null||v===undefined)return '—';const value=String(v),decimal=/^([+-]?\d+)(?:\.(\d*))?$/.exec(value);if(!decimal)return value;const whole=decimal[1].replace(/\B(?=(\d{3})+(?!\d))/g,','),fraction=(decimal[2]||'').replace(/0+$/,'');return whole+(fraction?'.'+fraction:'');};
 const marketChange=v=>{if(!['number','string'].includes(typeof v)||String(v).trim()==='')return null;const n=Number(v);return Number.isFinite(n)?n:null;};
-const canSend=w=>w.wallet_scope==='FUNDING'||w.wallet_scope==='CUSTODY'&&w.network==='ETHEREUM';
+const canSend=w=>w.wallet_scope==='FUNDING'||w.wallet_scope==='CUSTODY'&&(w.network==='ETHEREUM'||w.network==='SOLANA'&&w.asset_source==='SECURITY'&&w.asset_id==='rolling:'+w.currency_code);
 const field=(name,title,type='text',extra='')=>`<label>${esc(title)}<input name="${name}" type="${type}" aria-label="${esc(title)}" ${extra}></label>`;
 const select=(name,title,rows,extra='')=>`<label>${esc(title)}<select name="${name}" aria-label="${esc(title)}" ${extra}><option value="">Select…</option>${rows.map(([v,t])=>`<option value="${esc(v)}">${esc(t)}</option>`).join('')}</select></label>`;
 const brandIcons=Object.freeze({AG:'/crypto-icons/ag.png',AGI:'/crypto-icons/agi.png'});
@@ -111,12 +111,12 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
    const title=securityTitle(s),slot=securitySlot(s),account=securityAccount(s),source=securitySource(s),available=allocationUnits(account?.available_balance),reserved=allocationUnits(account?.locked_balance);
    const holder=(data.customers||[]).find(u=>String(u.user_id)===String(s.user_id||source?.userId));
    return `<article class="crypto-wallet security-wallet ${selected===s.card_id?'selected':''}" role="listitem" tabindex="0" data-security="${esc(s.card_id)}" aria-label="${esc(title)} wallet" ${selected===s.card_id?'aria-current="true"':''}>
-    <div class="security-wallet-top">${s.symbol==='aAVISP'?'<img class="security-brand-logo" src="/crypto-icons/avispay.webp" alt="AVISPay">':'<span class="security-symbol" aria-hidden="true">◈</span>'}<span class="crypto-badge">${esc(s.network||'')}</span></div>
+    <div class="security-wallet-top">${/^[a-f0-9]{64}$/.test(s.artId||'')?`<img width="44" height="44" alt="" src="https://avis.land/exchange/converter/art/${s.artId}.png?w=64">`:s.symbol==='aAVISP'?'<img class="security-brand-logo" src="/crypto-icons/avispay.webp" alt="AVISPay">':'<span class="security-symbol" aria-hidden="true">◈</span>'}<span class="crypto-badge">${esc(s.network||'')}</span></div>
     <strong>${esc(title)}</strong><span>${slot?'Security wallet':esc(s.symbol)+' · '+esc(s.dossier?.assetType||'Security')}</span>${holder?`<p class="crypto-holder">${esc(holder.full_name)}</p>`:''}
     <dl><dt>Available</dt><dd>${available!==null&&reserved!==null?fmt(unitsText(available-reserved)):'—'}</dd><dt>Reserved</dt><dd>${reserved===null?'—':fmt(unitsText(reserved))}</dd>${source?.quantity!=null?`<dt>Source holding</dt><dd>${fmt(source.quantity)} units</dd>`:''}</dl>
     <p class="wallet-robot-frozen">Trade allowance: ${tradeAllowance(account)}</p>
     ${!slot?walletStandards(account,{deliveryTerms:source?.deliveryTerms||s.delivery_terms,sellingTerms:source?.sellingTerms||s.selling_terms},s.contract_address?s.network:null):''}
-    <div class="security-wallet-receiving"><span>Receiving wallet</span><code class="security-wallet-address">${esc(s.wallet_public_address||(s.solanaWallets?.length===1?s.solanaWallets[0].address:null)||'—')}</code></div>
+    <div class="security-wallet-receiving"><span>Receiving wallet</span><code class="security-wallet-address">${esc(s.wallet_public_address||(s.solanaWallets?.length===1?s.solanaWallets[0].address:null)||s.institutional_address||'—')}</code></div>
     <div class="security-wallet-tools"><button type="button" data-security-details aria-label="Details for ${esc(title)}" aria-pressed="${selected===s.card_id}">Details</button>${s.wallet_address_id?`<button type="button" data-security-receive aria-label="Receive ${esc(title)}">Receive</button>`:isAdmin()&&!legacyInactive()?'<button type="button" data-security-create>Create receiving wallet</button>':''}${account?`<button type="button" data-security-delegate aria-label="Allocate ${esc(account.currency_code)} for robot trading">Trade allowance</button>`:''}${account&&canSend(account)?`<button type="button" data-security-send aria-label="Send ${esc(s.symbol)}">Send</button>`:''}</div>
     <p class="form-error" role="alert" data-security-wallet-error></p></article>`;
   }).join('');
@@ -193,7 +193,7 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
  function syncReceiveOptions(){const state=receiveState,group=state&&walletGroup(state.key);if(!group||dialog!==state.el||!state.el.isConnected)return;if(state.network!==group.network){void loadReceive(state);return;}const chooser=state.el.querySelector('[data-receive-network]');chooser.innerHTML=networkOptions(group);chooser.value=group.network;}
  const allocationUnits=value=>{const text=String(value??'').trim();if(!/^\d{1,36}(?:\.\d{1,18})?$/.test(text))return null;const [whole,fraction='']=text.split('.');return BigInt(whole)*10n**18n+BigInt(fraction.padEnd(18,'0'));};
  const unitsText=n=>{const str=String(n/10n**18n),f=(n%10n**18n).toString().padStart(18,'0').replace(/0+$/,'');return str+(f?'.'+f:'');};
- function openTradingDelegation(card,wallet){
+ function openTradingDelegation(card,wallet,onUpdated){
   delegation?.remove();delegation=null;if(!wallet?.account_id||!['FUNDING','CUSTODY'].includes(wallet.wallet_scope))return;
   const whole=allocationUnits(wallet.available_balance),locked=allocationUnits(wallet.locked_balance),free=whole!==null&&locked!==null?whole-locked:0n;
   const popup=document.createElement('section');popup.className='wallet-trading-popup';popup.setAttribute('role','dialog');popup.setAttribute('aria-label','Allocate '+wallet.currency_code+' to algorithmic trading');
@@ -201,14 +201,14 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
   const releaseList=activeAllocations.length?'<details class="wallet-delegation-active" open><summary>Frozen allocations · '+activeAllocations.length+'</summary>'+activeAllocations.map(d=>'<div><span>'+esc(fmt(d.quantity))+' '+esc(wallet.currency_code)+'</span><button type="button" data-release-delegation="'+esc(d.delegation_id)+'">Release</button></div>').join('')+'</details>':'';
   popup.innerHTML='<header><strong>Robot trading · '+esc(wallet.currency_code)+'</strong><button type="button" data-close aria-label="Close trading allocation">×</button></header>'+releaseList+'<p class="wallet-trading-disclosure">'+esc('By confirming below, I expressly instruct and authorize automated algorithmic trading using the designated portion of assets from this wallet. I acknowledge that cryptocurrency markets are volatile and that algorithmic trading carries a substantial risk of loss, up to and including the total loss of the allocated funds.')+'</p><label class="wallet-trading-amount">Designated amount <input type="text" data-allocate-quantity inputmode="decimal" autocomplete="off" placeholder="0.00" aria-label="Designated trading quantity"></label><div class="wallet-trading-line"><small>Available: '+esc(unitsText(free))+' '+esc(wallet.currency_code)+'</small><button type="button" data-max>Max</button></div><label class="wallet-trading-approval"><input type="checkbox" data-consent disabled><span>I accept the risk disclosure and freeze this portion for robot trading.</span></label><p class="form-error" role="alert" data-allocation-error></p><footer><button type="button" data-close>Cancel</button><button type="button" class="primary" data-confirm disabled>Freeze &amp; Authorize Robot</button></footer>';
   document.body.append(popup);delegation=popup;
-  const place=()=>{if(!popup.isConnected)return;const rect=card.getBoundingClientRect(),width=Math.min(392,document.defaultView.innerWidth-24);popup.style.width=width+'px';popup.style.left=Math.max(12,Math.min(document.defaultView.innerWidth-width-12,rect.right-width))+'px';popup.style.top=Math.max(10,rect.top-popup.offsetHeight-10)+'px';if(rect.top-popup.offsetHeight<10)popup.style.top=Math.min(document.defaultView.innerHeight-popup.offsetHeight-10,rect.bottom+10)+'px';};
+  const place=()=>{if(!popup.isConnected)return;if(onUpdated){popup.style.width=Math.min(392,innerWidth-24)+'px';popup.style.left=Math.max(12,(innerWidth-popup.offsetWidth)/2)+'px';popup.style.top=Math.max(10,(innerHeight-popup.offsetHeight)/2)+'px';return;}const rect=card.getBoundingClientRect(),width=Math.min(392,document.defaultView.innerWidth-24);popup.style.width=width+'px';popup.style.left=Math.max(12,Math.min(document.defaultView.innerWidth-width-12,rect.right-width))+'px';popup.style.top=Math.max(10,rect.top-popup.offsetHeight-10)+'px';if(rect.top-popup.offsetHeight<10)popup.style.top=Math.min(document.defaultView.innerHeight-popup.offsetHeight-10,rect.bottom+10)+'px';};
   place();popup.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>{popup.remove();if(delegation===popup)delegation=null;});
-  popup.querySelectorAll('[data-release-delegation]').forEach(button=>button.onclick=async()=>{button.disabled=true;try{await api('crypto/trading/revoke-wallet',{delegationId:button.dataset.releaseDelegation},crypto.randomUUID());popup.remove();if(delegation===popup)delegation=null;if(root)await mount(root);}catch(e){popup.querySelector('[data-allocation-error]').textContent=e.message;button.disabled=false;}});
+  popup.querySelectorAll('[data-release-delegation]').forEach(button=>button.onclick=async()=>{button.disabled=true;try{await api('crypto/trading/revoke-wallet',{delegationId:button.dataset.releaseDelegation},crypto.randomUUID());popup.remove();if(delegation===popup)delegation=null;if(onUpdated)onUpdated();else if(root)await mount(root);}catch(e){popup.querySelector('[data-allocation-error]').textContent=e.message;button.disabled=false;}});
   const input=popup.querySelector('[data-allocate-quantity]'),consent=popup.querySelector('[data-consent]'),confirm=popup.querySelector('[data-confirm]');
   const valid=()=>{const value=allocationUnits(input.value);return /^\d{1,18}(?:\.\d{1,18})?$/.test(input.value.trim())&&value!==null&&value>0n&&value<=free;};
   const sync=()=>{consent.disabled=!valid();if(!valid())consent.checked=false;input.readOnly=consent.checked;confirm.disabled=!valid()||!consent.checked;};
   input.addEventListener('input',sync);popup.querySelector('[data-max]').onclick=()=>{if(!input.readOnly){input.value=unitsText(free);sync();}};consent.onchange=sync;
-  confirm.onclick=async()=>{if(!valid()||!consent.checked)return;confirm.disabled=true;try{await api('crypto/trading/delegate-wallet',{accountId:wallet.account_id,amount:input.value.trim(),consent:true},crypto.randomUUID());popup.remove();if(delegation===popup)delegation=null;if(root)await mount(root);}catch(e){popup.querySelector('[data-allocation-error]').textContent=e.message;sync();}};
+  confirm.onclick=async()=>{if(!valid()||!consent.checked)return;confirm.disabled=true;try{await api('crypto/trading/delegate-wallet',{accountId:wallet.account_id,amount:input.value.trim(),consent:true},crypto.randomUUID());popup.remove();if(delegation===popup)delegation=null;if(onUpdated)onUpdated();else if(root)await mount(root);}catch(e){popup.querySelector('[data-allocation-error]').textContent=e.message;sync();}};
   input.focus();setTimeout(place,0);
  }
  async function changeWalletVisibility(accountId,visible,button){
@@ -278,8 +278,8 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
     ${isAdmin()?'<details class="crypto-connectors"><summary>Registered rolling settlement channels</summary><div class="crypto-inline-actions"><button data-channel>＋ Trading channel</button></div><div class="crypto-robot-channels">'+data.cryptorobots.filter(r=>r.mode==='REAL').map(r=>'<article><strong>'+esc(r.name)+'</strong><p>'+esc(r.chain_channel)+' · '+esc(r.settlement_asset)+'</p>'+details([['Security quantity',fmt(r.security_amount)],['Gross settlement',fmt(r.gross_value)],['State',r.state]])+'<div class="crypto-inline-actions">'+[['LOCK','Lock margin'],['APPROVE','Approve settlement'],['ROLL','Review next trade'],['BATCH','Review parallel batch'],['CLOSE','Close channel'],['RELEASE','Release margin']].map(([a,t])=>'<button data-chain-action="'+a+'" data-card="'+esc(r.card_id)+'" data-channel-id="'+esc(r.channel_id)+'">'+t+'</button>').join('')+'</div></article>').join('')+'</div></details>':''}
    </section>
    ${legacyInactive()&&isAdmin()?`<section class="crypto-section" id="crypto-rolling-desk"><div class="crypto-section-heading"><div><span class="crypto-section-number">III</span><h2>Rolling-token converter</h2></div></div><div data-rolling-converter></div></section>`:''}
-   ${legacyInactive()?`<details class="crypto-section crypto-spare-converter" id="crypto-security-desk"><summary class="crypto-section-heading"><span>Stock → Blockchain asset converter</span><span>Spare technology</span></summary>`:`<section class="crypto-section" id="crypto-security-desk"><div class="crypto-section-heading"><div><span class="crypto-section-number">III</span><h2>Stock → Blockchain asset converter</h2></div><span>Security register · tokenisation · custody</span></div>`}
-    <p class="form-error" role="alert" data-securities-read-error>${firstError('cryptosecurities','securitypositions','treasurypositions')}</p><div class="crypto-scroller" role="list" aria-label="Security wallets" data-security-wallets></div><div data-security-detail></div>${legacyInactive()?'</details>':'</section>'}
+   ${legacyInactive()?'':`<section class="crypto-section" id="crypto-security-desk"><div class="crypto-section-heading"><div><span class="crypto-section-number">III</span><h2>Stock → Blockchain asset converter</h2></div><span>Security register · tokenisation · custody</span></div>
+    <p class="form-error" role="alert" data-securities-read-error>${firstError('cryptosecurities','securitypositions','treasurypositions')}</p>${isAdmin()?'<div data-institution-wallet hidden><strong>AVISPay PLC · Institutional Solana wallet</strong><br><code></code></div>':''}<div class="crypto-scroller" role="list" aria-label="Security wallets" data-security-wallets></div><div data-security-detail></div></section>`}
    <section class="crypto-section" id="crypto-market-desk"><div class="crypto-section-heading"><div><span class="crypto-section-number">IV</span><h2>Market performance</h2></div><select aria-label="Market selection" data-market-filter><option value="top">Top 100 currencies</option><option value="performance">Top 10 performers</option></select></div><p class="form-error" role="alert" data-market-read-error></p><div class="crypto-scroller" data-markets></div><p class="crypto-source">Market data: CoinGecko · observation time shown per currency</p></section>
    ${isAdmin()?`<section class="crypto-section"><div class="crypto-section-heading"><div><span class="crypto-section-number">V</span><h2>Accepted currencies & blockchains</h2></div><button data-market-refresh>Refresh market prices</button></div><p class="form-error" role="alert" data-catalogue-error>${firstError('cryptocatalogue','cryptonetworks')}</p><div class="crypto-admin-filter"><input type="search" data-catalogue-search aria-label="Search accepted currencies" placeholder="Search ${data.cryptocatalogue.length} currencies"><span>Green switches enable customer selection on that blockchain.</span></div><div class="crypto-catalogue" data-catalogue></div><details class="crypto-connectors"><summary>Blockchain API connections</summary><div>${data.cryptonetworks.map(n=>`<p><strong>${esc(n.name)}</strong> · ${esc(n.kind)} <button data-probe="${esc(n.code)}">Check API</button><span data-probe-result="${esc(n.code)}"></span></p>`).join('')}</div></details></section>`:''}`;
   q('[data-refresh]').onclick=()=>mount(target);target.querySelectorAll('[data-add-asset]').forEach(b=>b.onclick=addAsset);q('[data-purchase]').onclick=()=>buy(null);if(isAdmin())void mountBasketPolicy(target,api,registerOffer);q('[data-sell]').onclick=sell;
@@ -289,7 +289,7 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
   const page=target.ownerDocument.defaultView,query=new URLSearchParams(page.location.search),returned=query.get('crypto_purchase');
   if(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(returned||'')){page.history.replaceState(null,'',page.location.pathname+page.location.hash);purchaseAsked=false;buy(null,returned,query.get('card')==='cancelled');}
   else if(purchaseAsked){purchaseAsked=false;buy(null);}
-  if(legacyInactive()&&isAdmin())rollingConverter=mountRollingConverterAdmin({host:q('[data-rolling-converter]'),api,isCurrent:()=>isAdmin()&&serial===epoch&&currentContext(context,who)});
+  if(legacyInactive()&&isAdmin())rollingConverter=mountRollingConverterAdmin({host:q('[data-rolling-converter]'),api,onWalletAction:portfolioWalletAction,isCurrent:()=>isAdmin()&&serial===epoch&&currentContext(context,who)});
   q('[data-market-filter]').onchange=markets;markets();if(isAdmin()){q('[data-channel]').onclick=channel;q('[data-catalogue-search]').oninput=catalogue;catalogue();q('[data-market-refresh]').onclick=async e=>{
    const button=e.currentTarget,issue=q('[data-market-read-error]');
    button.disabled=true;issue.textContent='';
@@ -308,7 +308,12 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
    }
    data.cryptomarkets=result.rows;markets();
   });
-  bindChain(target);if(selected&&securityCards().some(s=>s.card_id===selected))await showSecurity(selected);else if(data.cryptosecurities.some(s=>s.symbol==='aAVISP'))await showSecurity(data.cryptosecurities.find(s=>s.symbol==='aAVISP').card_id);else if(data.cryptosecurities.find(s=>s.mode==='REAL'))await showSecurity(data.cryptosecurities.find(s=>s.mode==='REAL').card_id);
+  const institutionPanel=q('[data-institution-wallet]');
+  if(institutionPanel&&securityCards().length)void api('crypto/institutional-solana-wallet').then(wallet=>{
+   if(!currentContext(context,who)||!institutionPanel.isConnected||!wallet?.address)return;
+   institutionPanel.querySelector('code').textContent=wallet.address;institutionPanel.hidden=false;
+  }).catch(error=>console.error('INSTITUTION_SOLANA_RECEIVER_READ',error.code||error.name));
+  bindChain(target);if(legacyInactive()){await marketPaint;return;}if(selected&&securityCards().some(s=>s.card_id===selected))await showSecurity(selected);else if(data.cryptosecurities.some(s=>s.symbol==='aAVISP'))await showSecurity(data.cryptosecurities.find(s=>s.symbol==='aAVISP').card_id);else if(data.cryptosecurities.find(s=>s.mode==='REAL'))await showSecurity(data.cryptosecurities.find(s=>s.mode==='REAL').card_id);
   await marketPaint;
  }
  async function addAsset(){const accepted=data.cryptocatalogue.filter(a=>eligibleNetworks(a).length);const holder=isAdmin()?select('userId','Account holder',data.customers.map(u=>[u.user_id,u.full_name]),'required'):'';
@@ -324,8 +329,36 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
  // The Withdraw window (the bank owner's CRYPTO_PLATFORM_Section.pdf, the sending-out cards; "the existing must be deleted"):
  // Payment data, Beneficiary, Amount, then the Verification code - "normally the google authenticator or the email code" - that
  // AVIS checks for that withdrawal alone before the bank sends it (src/crypto-withdrawals.mjs). A refusal is said here, in words.
- function send(holding){
-  const group=walletGroups().find(g=>g.rows.some(r=>r.account_id===holding.account_id)),choices=(group?.rows||[holding]).filter(r=>r.account_id);
+ async function portfolioWalletAction(action,info,onUpdated){
+  const version=lifecycle,who=actorKey,active=()=>currentContext(version,who)&&isAdmin(),panel=q('[data-rolling-converter]');
+  if(action==='edit'){
+   const {openPortfolioRegister}=await import('./portfolio-register.mjs');
+   if(active())await openPortfolioRegister({api,modal,positionId:info.positionId,bookingId:info.bookingId||'',isCurrent:active,onSaved:()=>{dialog?.close();onUpdated();}});
+   return;
+  }
+  if(action==='create'){
+   const el=modal('Create Solana receiving wallet','<p>Create the receiving wallet for the selected portfolio holder?</p><button type="button" data-create>Create wallet</button><p role="alert"></p>');
+   el.querySelector('[data-create]').onclick=async e=>{const button=e.currentTarget;button.disabled=true;try{await api('crypto/rolling-converter/wallet/'+info.asset,{action:'create'},crypto.randomUUID());if(active()&&el.open){el.close();onUpdated();}}catch(err){error(err,el.querySelector('[role=alert]'));button.disabled=false;}};
+   return;
+  }
+  const [wallets,consents]=await Promise.all([api('views/cryptowallets'),api('views/walletdelegations')]);
+  if(!active())return;
+  const wallet=wallets.rows.find(w=>w.account_id===info.accountId&&String(w.user_id)===info.userId&&w.network==='SOLANA'&&w.wallet_scope==='CUSTODY'&&w.currency_code===info.recordId);
+  if(!wallet)throw Error('Book this token to its Solana wallet first.');
+  data.walletdelegations=consents.rows;
+  async function refresh(){
+   onUpdated();
+   const result=await Promise.allSettled([api('views/cryptowallets'),api('views/walletdelegations')]);
+   if(!active())return;
+   if(result[0].status==='fulfilled')data.cryptowallets=result[0].value.rows;
+   if(result[1].status==='fulfilled')data.walletdelegations=result[1].value.rows;
+   renderWallets();void allowanceScroller?.refresh?.();
+  }
+  if(action==='send'){send(wallet,true);dialog?.addEventListener('close',refresh,{once:true});}
+  else openTradingDelegation(panel,wallet,refresh);
+ }
+ function send(holding,fixed=false){
+  const group=walletGroups().find(g=>g.rows.some(r=>r.account_id===holding.account_id)),choices=(fixed?[holding]:(group?.rows||[holding])).filter(r=>r.account_id);
   let chosen=holding,step=0,review=null,busy=false,sent=false,confirmKey='';
   const steps=['Payment data','Beneficiary','Amount','Verification code'];
   const balances='<dl class="crypto-withdraw-balances"><dt>Available balance</dt><dd data-withdraw-available></dd><dt>Current balance</dt><dd data-withdraw-current></dd></dl>';
@@ -386,8 +419,8 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
    try{
     const r=await api('crypto/withdraw/confirm',{requestId:review.requestId,code},confirmKey);if(!el.isConnected)return;
     sent=true;at('[data-withdraw-code-field]').hidden=true;at('[data-withdraw-resend]').hidden=true;
-    at('[data-withdraw-status]').textContent=r.tx_hash?'Withdrawal sent · '+r.tx_hash:(r.mode||r.delivery_mode)==='MANUAL'?'Withdrawal recorded · Administration sends it':'Withdrawal sent';
-    paint();notice?.('Withdrawal sent');
+    at('[data-withdraw-status]').textContent=r.tx_hash?(r.chain_status==='CONFIRMED'?'Withdrawal confirmed · ':r.chain_status==='FAILED'?'Withdrawal failed · ':'Awaiting confirmation · ')+r.tx_hash:(r.mode||r.delivery_mode)==='MANUAL'?'Withdrawal recorded · Administration sends it':'Withdrawal sent';
+    paint();
     try{const fresh=await api('views/cryptowallets');data.cryptowallets=fresh.rows||[];renderWallets();}catch{}
    }catch(err){if(el.isConnected)error(err,slot);}finally{busy=false;next.disabled=false;}
   };
@@ -597,7 +630,7 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
    const d=source?{...s.dossier,assetType:source.assetType,isin:source.isin,cusip:source.cusip,currency:source.currency,assetValue:source.assetValue,issuedVolume:source.quantity,faceValue:source.price,collateralHouseRef:source.reference,source:source.source}:
     s.mode==='DEMO'?{assetType:slot?null:s.dossier?.assetType}:s.dossier||{};
    const percent=value=>value==null?'—':value/100+'%';
-   q('[data-security-detail]').innerHTML=`<article class="security-detail"><div class="crypto-section-heading"><h3>${esc(title)} · Asset contents & conversion</h3><span class="crypto-badge">${s.symbol==='aAVISP'?'Portfolio-linked security':slot?'Security wallet':esc(s.network||'Security')}</span></div><div class="security-conversion"><div><p class="eyebrow">SOURCE ASSET</p>${details([['Asset name',source?.name||(slot?'—':s.name)],['Security',d.assetType],['ISIN',d.isin],['CUSIP',d.cusip],['Asset value',d.assetValue==null?'—':fmt(d.assetValue)+' '+(d.currency||'')],['Issued volume',fmt(d.issuedVolume)],[d.assetType==='STOCK'?'Value per share':'Value per unit',d.faceValue==null?'—':fmt(d.faceValue)+' '+(d.currency||'')],['Custody reference',d.collateralHouseRef],['Source',d.source]])}</div><div class="conversion-code-column"><strong>TRADING OPTIC</strong><canvas class="security-trade-optic" width="640" height="360" role="img" aria-label="Rolling trade loop"></canvas></div><div><p class="eyebrow">ROLLING TRADE-LOOP SECURITY</p>${details([['Token',slot?'—':s.symbol],[s.state==='BOOKED'?'Token volume':'Tokens to issue',s.mode==='REAL'?fmt(s.token_quantity):'—'],...(s.wallet_public_address?[[networkName(s.network)+' receiving address',s.wallet_public_address]]:[]),['Margin haircut',percent(d.marginHaircutBps)],['Trading fee',percent(d.tradingFeeBps)],['Blockchain',s.network],['Contract address',s.contract_address],['Conversion code',s.conversion_code],['Wallet booking',s.journal_id]])}<section class="security-solana-wallet" aria-label="Solana receiving wallet"><strong>Solana receiving address</strong><div data-solana-address></div></section></div></div><div class="crypto-inline-actions">${isAdmin()&&!legacyInactive()&&s.mode==='DEMO'?'<button class="primary" data-real-prepare>'+((source?.bookingId&&!source.positionId)?'Register source holding':s.symbol==='aAVISP'?'Convert Portfolio security':'Select Portfolio security')+'</button>':''}${s.wallet_address_id?'<button type="button" data-security-receive-detail>Receive security</button>':isAdmin()&&!legacyInactive()?'<button type="button" data-security-wallet>Create security receiving wallet</button>':''}${isAdmin()&&!legacyInactive()&&s.mode==='REAL'&&s.state!=='BOOKED'?`<button class="primary" data-chain-action="${!s.hub_address?'HUB':!s.contract_address?'DEPLOY':!s.dossier?.capConfirmed?'CAP':'MINT'}" data-card="${s.card_id}">${!s.hub_address?'Review hub deployment':!s.contract_address?'Review security deployment':!s.dossier?.capConfirmed?'Review custody cap':'Review treasury wallet booking'}</button>`:''}${isAdmin()&&!slot?'<button data-contract-package>Download contract & dossier</button>':''}</div><p class="form-error" role="alert" data-security-error></p>${s.actions?.length?`<div class="crypto-action-history"><h4>Contract transactions</h4>${s.actions.map(a=>`<p><strong>${esc(a.action_type)}</strong> · ${esc(a.status)} ${a.tx_hash?`<code>${esc(a.tx_hash)}</code>`:''}${['SIGNED','SUBMITTED'].includes(a.status)?` <button data-confirm-action="${a.action_id}">Check receipt</button>`:''}</p>`).join('')}</div>`:''}${s.sourceSpecification?`<p class="crypto-source">Contract source: ${esc(s.sourceSpecification)}</p>`:''}</article>`;
+   q('[data-security-detail]').innerHTML=`<article class="security-detail"><div class="crypto-section-heading"><h3>${esc(title)} · Asset contents & conversion</h3><span class="crypto-badge">${s.symbol==='aAVISP'?'Portfolio-linked security':slot?'Security wallet':esc(s.network||'Security')}</span></div><div class="security-conversion"><div><p class="eyebrow">SOURCE ASSET</p>${details([['Asset name',source?.name||(slot?'—':s.name)],['Security',d.assetType],['ISIN',d.isin],['CUSIP',d.cusip],['Asset value',d.assetValue==null?'—':fmt(d.assetValue)+' '+(d.currency||'')],['Issued volume',fmt(d.issuedVolume)],[d.assetType==='STOCK'?'Value per share':'Value per unit',d.faceValue==null?'—':fmt(d.faceValue)+' '+(d.currency||'')],['Custody reference',d.collateralHouseRef],['Source',d.source]])}</div><div class="conversion-code-column"><strong>TRADING OPTIC</strong><canvas class="security-trade-optic" width="640" height="360" role="img" aria-label="Rolling trade loop"></canvas></div><div><p class="eyebrow">ROLLING TRADE-LOOP SECURITY</p>${details([['Token',slot?'—':s.symbol],[s.state==='BOOKED'?'Token volume':'Tokens to issue',s.mode==='REAL'?fmt(s.token_quantity):'—'],...(s.wallet_public_address?[[networkName(s.network)+' receiving address',s.wallet_public_address]]:[]),['Margin haircut',percent(d.marginHaircutBps)],['Trading fee',percent(d.tradingFeeBps)],['Blockchain',s.network],['Contract address',s.contract_address],['Conversion code',s.conversion_code],['Wallet booking',s.journal_id]])}<section class="security-solana-wallet" aria-label="Solana receiving wallet"><strong>Solana receiving address</strong><div data-solana-address></div></section></div></div><div class="crypto-inline-actions">${isAdmin()&&!legacyInactive()&&s.state!=='BOOKED'?'<button class="primary" data-real-prepare>'+((source?.bookingId&&!source.positionId)?'Register source holding':s.symbol==='aAVISP'?'Convert Portfolio security':'Select Portfolio security')+'</button>':''}${s.wallet_address_id?'<button type="button" data-security-receive-detail>Receive security</button>':isAdmin()&&!legacyInactive()?'<button type="button" data-security-wallet>Create security receiving wallet</button>':''}${isAdmin()&&!slot?'<button data-contract-package>Download contract & dossier</button>':''}</div><p class="form-error" role="alert" data-security-error></p>${s.actions?.length?`<div class="crypto-action-history"><h4>Contract transactions</h4>${s.actions.map(a=>`<p><strong>${esc(a.action_type)}</strong> · ${esc(a.status)} ${a.tx_hash?`<code>${esc(a.tx_hash)}</code>`:''}${['SIGNED','SUBMITTED'].includes(a.status)?` <button data-confirm-action="${a.action_id}">Check receipt</button>`:''}</p>`).join('')}</div>`:''}${s.sourceSpecification?`<p class="crypto-source">Contract source: ${esc(s.sourceSpecification)}</p>`:''}</article>`;
    stopOptic=drawTradeOptic(q('.security-trade-optic'));
    renderSolanaAddresses(q('[data-solana-address]'),s.solanaWallets||[],current);
    if(q('[data-real-prepare]'))q('[data-real-prepare]').onclick=()=>prepareReal(s);
@@ -609,13 +642,12 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
  }
  function renderSolanaAddresses(host,wallets,current){
   if(!wallets.length){host.textContent='—';return;}
-  const multiple=wallets.length>1;
-  host.innerHTML=(multiple?select('solanaWallet','Registered wallets',wallets.map(w=>[w.id,w.address])):'')+'<div data-wallet-code></div>';
-  const result=host.querySelector('[data-wallet-code]'),chooser=host.querySelector('select');
+  host.innerHTML='<div data-wallet-code></div>';
+  const result=host.querySelector('[data-wallet-code]');
   async function show(wallet){
    result.replaceChildren();if(!wallet)return;
    result.innerHTML=`<code>${esc(wallet.address)}</code><button type="button">Copy address</button><small role="status"></small>`;
-   const active=()=>current()&&host.isConnected&&(!chooser||chooser.value===wallet.id);
+   const active=()=>current()&&host.isConnected;
    const status=result.querySelector('small');
    result.querySelector('button').onclick=async()=>{try{await navigator.clipboard.writeText(wallet.address);if(active())status.textContent='Address copied.';}catch(e){if(active())error(e,status);}};
    try{
@@ -630,8 +662,7 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
     }
    }catch(e){if(active())error(e,status);}
   }
-  if(chooser)chooser.onchange=()=>show(wallets.find(w=>w.id===chooser.value));
-  else void show(wallets[0]);
+  void show(wallets[0]);
  }
  async function registerSource(s){
   if(legacyInactive())return;
@@ -642,38 +673,30 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
  async function prepareReal(s){
   if(legacyInactive())return;
   if(s.sourceHolding?.bookingId&&!s.sourceHolding.positionId)return registerSource(s);
-  const cardWallet=s.wallet_address_id&&s.wallet_public_address?[{address_id:s.wallet_address_id,public_address:s.wallet_public_address,user_id:s.user_id,full_name:s.name,account_role:'INSTITUTION',network:s.network}]:[];
-  const conversionWallets=[...data.cryptowallets,...cardWallet].filter(w=>w.account_role==='INSTITUTION'&&w.address_id&&data.cryptonetworks.some(n=>n.code===w.network&&n.kind==='EVM'))
-   .filter(w=>(!s.user_id||String(w.user_id)===String(s.user_id))&&(!s.network||w.network===s.network)&&(!s.wallet_address_id||String(w.address_id)===String(s.wallet_address_id)))
-   .filter((w,i,a)=>a.findIndex(v=>v.address_id===w.address_id)===i);
-  const positions=data.securitypositions.filter(p=>(p.account_role==='INSTITUTION'||data.customers.some(u=>String(u.user_id)===String(p.user_id)&&u.account_role==='INSTITUTION'))&&(!s.user_id||String(p.user_id)===String(s.user_id)));
-  const available=p=>p.available_quantity??p.quantity;
-  const f=await form('Prepare '+securityTitle(s)+' conversion',
-   select('positionId','Registered security holding',positions.map(p=>[p.position_id,p.name+' · '+fmt(available(p))+' available units']),'required')+
-   (securitySlot(s)?field('tokenSymbol','Token symbol','text','required maxlength="25" pattern="[A-Za-z][A-Za-z0-9._\\-]{0,24}" autocapitalize="off"'):'' )+
-   field('quantity','Source security quantity','text','required inputmode="decimal"')+
-   field('tokenQuantity','Tokens to issue','text','required inputmode="decimal"')+
-   field('custodyReference','Collateral House custody reference','text','required maxlength="128"')+
-   select('addressId','Institution blockchain wallet',[],'required')+
-   field('marginHaircutBps','Margin haircut (basis points)','number','required min="0" max="9999" value="1500"')+
-   field('tradingFeeBps','Trading fee (basis points)','number','required min="0" max="10000" value="10"')+
-   '<label class="crypto-check"><input name="greenHighTechVerified" type="checkbox" required> Green High-Tech asset verified in the registered dossier</label>',
-   (v,k)=>{
-    const p=positions.find(p=>p.position_id===v.positionId),w=conversionWallets.find(w=>String(w.address_id)===v.addressId&&String(w.user_id)===String(p?.user_id));
-    if(!w)throw Object.assign(new Error('Select a blockchain wallet for this institution.'),{field:'addressId'});
-    return api('crypto/securities/prepare',{...v,cardId:s.card_id,network:w.network,marginHaircutBps:Number(v.marginHaircutBps),tradingFeeBps:Number(v.tradingFeeBps),greenHighTechVerified:v.greenHighTechVerified==='on'},k);
-   },'Prepare conversion');
-  const sync=()=>{
-   const p=positions.find(p=>p.position_id===f.elements.positionId.value),previous=f.elements.addressId.value;
-   const wallets=conversionWallets.filter(w=>String(w.user_id)===String(p?.user_id));
-   f.elements.addressId.innerHTML='<option value="">Select…</option>'+wallets.map(w=>`<option value="${esc(w.address_id)}">${esc(w.full_name+' · '+w.network+' · '+w.public_address)}</option>`).join('');
-   if(wallets.some(w=>String(w.address_id)===previous))f.elements.addressId.value=previous;
-   else if(wallets.some(w=>String(w.address_id)===String(s.wallet_address_id)))f.elements.addressId.value=String(s.wallet_address_id);
-   f.elements.quantity.value=p?available(p):'';f.elements.tokenQuantity.value=p?available(p):'';
-  };
-  f.elements.positionId.onchange=sync;
-  if(positions.some(p=>p.position_id===s.sourceHolding?.positionId))f.elements.positionId.value=s.sourceHolding.positionId;
-  sync();
+  const source=securitySource(s);
+  const positions=data.securitypositions.filter(p=>p.account_role==='INSTITUTION'&&(!s.user_id||String(p.user_id)===String(s.user_id))&&!['crypto','token'].includes(p.kind));
+  const bound=positions.find(p=>p.position_id===(source?.positionId||s.position_id))||positions.find(p=>source?.bookingId&&p.treasury_booking_id===source.bookingId);
+  const el=modal('Prepare '+securityTitle(s)+' conversion',(bound?details([['Registered security holding',bound.name]]):select('positionId','Registered security holding',positions.map(p=>[p.position_id,p.name])))+
+   '<dl class="crypto-details"><dt>Source security quantity</dt><dd data-source-quantity></dd><dt>Blockchain</dt><dd>Solana</dd><dt>Tokens to issue</dt><dd>1</dd><dt>Solana receiving wallet</dt><dd data-conversion-address></dd></dl><div class="dialog-actions"><button type="button" data-cancel>Cancel</button><a class="primary" data-converter-link hidden>Continue to Solana converter</a></div><p class="form-error" role="alert"></p>');
+  const selectSource=el.querySelector('[name=positionId]'),link=el.querySelector('[data-converter-link]');let version=0;
+  async function sync(){
+   const serial=++version,p=bound||positions.find(row=>row.position_id===selectSource?.value);link.hidden=true;link.removeAttribute('href');
+   el.querySelector('[data-source-quantity]').textContent=fmt(p?.available_quantity??p?.quantity);
+   const address=el.querySelector('[data-conversion-address]');
+   address.textContent='—';el.querySelector('[role=alert]').textContent='';
+   if(!p)return;
+   const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('AVISPay Portfolio position v1:'+p.position_id.toLowerCase()));
+   if(serial!==version||!el.isConnected)return;
+   const key='portfolio:'+Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
+   link.href='https://bank.avispay.online/?portfolioHolding='+encodeURIComponent(key)+'#wallets';link.hidden=false;
+   try{
+    const receiver=await api('portfolio/solana-receiver/'+p.position_id);
+    if(serial===version&&el.isConnected&&receiver?.network==='SOLANA')address.textContent=receiver.address||'—';
+   }catch(e){if(serial===version&&el.isConnected)error(e,el.querySelector('[role=alert]'));}
+  }
+  el.querySelector('[data-cancel]').onclick=()=>el.close();
+  if(selectSource)selectSource.onchange=sync;
+  await sync();
  }
 
  async function channel(){await form('Configure rolling trade channel',select('cardId','Security wallet',data.cryptosecurities.map(s=>[s.card_id,s.name+(s.mode==='DEMO'?' · Demo':'')]),'required')+field('channel','Channel number','number','min="1" required')+select('settlementAsset','Settlement currency',[['AG','AG'],['AGi','AGi']],'required')+field('securityAmount','Security quantity per channel','text','required inputmode="decimal"')+field('grossValue','Gross settlement per trade','text','required inputmode="decimal"'),(v,k)=>api('crypto/robot/channels',v,k));}

@@ -4,6 +4,7 @@ import {CryptoChainActions} from './crypto-chain-actions.mjs';
 import {cryptoLedgerAccount} from './crypto/rolling-ledger.mjs';
 import {decryptKey,networkInfo} from './crypto/networks.mjs';
 import {fault,text,money,decimal} from './core.mjs';
+import {reviewSolanaSend,signSolanaSend,broadcastSolanaSend,settleSolanaSend} from './crypto/solana-wallet-send.mjs';
 import {assetReceivingWallet} from './crypto-asset-routing.mjs';
 
 const tokenABI=new Interface([
@@ -96,6 +97,7 @@ export class EvmWalletTransfers extends CryptoChainActions {
  async preparePayment(actor,input,key){
   if(input.method!=='CRYPTO'||!uuid(input.cryptoAccount))return super.preparePayment(actor,input,key);
   const candidate=(await this.pool.query('SELECT network,wallet_scope FROM avis_core_v2.ledger_accounts WHERE account_id=$1',[input.cryptoAccount])).rows[0];
+  if(candidate?.network==='SOLANA'&&candidate.wallet_scope==='CUSTODY')return reviewSolanaSend(this,actor,input,key);
   if(candidate?.network!=='ETHEREUM'||(input.cryptoDestination!=='EXTERNAL'&&candidate.wallet_scope!=='CUSTODY'))return super.preparePayment(actor,input,key);
   const clean=Object.fromEntries(['method','cryptoAccount','cryptoDestination','receiverUserId','cryptoAddress','receiverName','amount','reference','destinationTag'].filter(k=>Object.hasOwn(input,k)).map(k=>[k,input[k]]));
   const amount=decimal(money(clean.amount)),reference=text(clean.reference,'reference',128);
@@ -183,7 +185,9 @@ export class EvmWalletTransfers extends CryptoChainActions {
    if(!a)fault('CRYPTO_ACTION_REQUIRED','review');
    if(r.status==='CANCELLED'||a.status==='EXPIRED')fault('PAYMENT_REQUEST_CLOSED','review',409);
    if(r.status!=='REVIEW')return {id:r.request_id,actionId:a.action_id};
-   if(a.status!=='REVIEW'||new Date(a.expires_at)<=new Date()||hash(a.instruction)!==a.review_hash)fault('CRYPTO_REVIEW_CHANGED','review');
+   if(a.status!=='REVIEW'||new Date(a.expires_at)<=new Date())fault('CRYPTO_REVIEW_CHANGED','review');
+   if(a.network==='SOLANA')return signSolanaSend(this,db,actor,r,a);
+   if(hash(a.instruction)!==a.review_hash)fault('CRYPTO_REVIEW_CHANGED','review');
    const {source,asset,wallet}=await this.walletSendSource(db,actor,r.source_account_id,true),i=a.instruction,e=i.expected;
    if(String(source.user_id)!==String(r.source_user_id)||source.network!==r.network||source.wallet_scope!==e.sourceScope||source.currency_code!==e.currency||asset.asset_id!==e.assetId||
     Number(asset.decimals)!==e.decimals||(asset.contract_address||'').toLowerCase()!==(e.contract||'').toLowerCase()||
@@ -287,6 +291,7 @@ export class EvmWalletTransfers extends CryptoChainActions {
   const r=(await this.pool.query('SELECT * FROM avis_core_v2.crypto_chain_actions WHERE action_id=$1',[actionId])).rows[0];
   if(!r||r.action_type!=='WALLET_SEND'||!pending(r.status))fault('CRYPTO_ACTION_REQUIRED','actionId');
   access(actor,r.user_id);
+  if(r.network==='SOLANA')return broadcastSolanaSend(this,r);
   if(Transaction.from(r.signed_transaction).hash!==r.tx_hash)fault('CRYPTO_RECEIPT','actionId');
   await this.chain.check(r.network);const provider=this.chain.provider(r.network);
   try{
@@ -324,6 +329,7 @@ export class EvmWalletTransfers extends CryptoChainActions {
   if(!a||a.action_type!=='WALLET_SEND')fault('CRYPTO_ACTION_REQUIRED','actionId');
   if(['CONFIRMED','FAILED'].includes(a.status))return {id:a.action_id,status:a.status,txHash:a.tx_hash,journalId:a.journal_id};
   if(!pending(a.status))fault('CRYPTO_ACTION_REQUIRED','actionId');
+  if(a.network==='SOLANA')return settleSolanaSend(this,actor,a,key);
   const observed=await this.walletReceiptObservation(a.network,a.tx_hash),receipt=observed.receipt;
   let confirmations=observed.confirmations;
   if(!observed.finalized)return {id:a.action_id,status:a.status,confirmations};

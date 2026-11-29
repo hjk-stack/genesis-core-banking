@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {treasuryRegisterTable} from '../public/portfolio.mjs';
 import {createRollingConverterAdminClient,legacyConversionAction,BANK_CONVERTER_PREFIX} from '../src/rolling-converter-admin-client.mjs';
 import {verifyConverterRequest,CONVERTER_ADMIN_PREFIX} from '../src/rolling-converter-service-auth.mjs';
-import {portfolioConverterAssets,portfolioKey} from '../src/rolling-converter-portfolio-source.mjs';
+import {portfolioConverterAssets,portfolioKey,positionKey} from '../src/rolling-converter-portfolio-source.mjs';
 import {allowedConverterMessage} from '../public/rolling-converter-admin.mjs';
 const env={AVIS_ROLLING_CONVERTER_SECRET:'fixture-only-rolling-converter-key-not-production'};
 const actor={id:'fixture-admin',admin:true};
@@ -166,4 +166,49 @@ test('ratified position terms feed the signed converter without an Exchange cata
  const [asset]=list.data.assets;
  const response=await req({...base,method:'POST',path:BANK_CONVERTER_PREFIX+'/records',body:{asset:asset.key,revision:asset.revision},idempotencyKey:randomUUID()});
  assert.equal(response.status,201);assert.deepEqual([snapshot.issuerName,snapshot.dateOfIssue,snapshot.haircut,snapshot.amount],['Ratified issuer','2026-05-01','4.25','392000000.00']);
+});
+
+test('a directly registered Portfolio Management position feeds the selector, wallet and conversion without a legacy opening receipt',async()=>{
+ const manual={...stock,treasury_booking_id:null,market_price:'100',register_terms:{issuerName:'AVISPay PLC',issuerId:'',sourceReference:'Manual register',haircut:'15'}};
+ const key=positionKey(manual.position_id),snapshots=[];
+ const request=createRollingConverterAdminClient({env,readPositions:async()=>[manual,{...manual,position_id:randomUUID(),account_role:'CUSTOMER'}],readTreasury:async()=>[],
+  readWallet:p=>({positionId:p.position_id}),fetcher:async(_url,options)=>{snapshots.push(JSON.parse(options.body));return Response.json({id:'selected'},{status:201});}});
+ const call=(suffix,options)=>request({method:'GET',path:BANK_CONVERTER_PREFIX+suffix,actor,privateDesk:true,...options});
+ const {data:{assets}}=await call('/assets');assert.equal(assets.length,1);
+ const [a]=assets;assert.deepEqual([a.key,a.amount,a.totalValue,a.unitValue,a.currency,a.haircut],[key,'10000000000.00','10000000000.00','100','CHF','15']);
+ assert.deepEqual((await call('/wallet/'+key)).data,{positionId:manual.position_id,asset:key});
+ assert.equal((await call('/wallet/'+key,{privateDesk:false})).status,403);
+ assert.equal((await call('/records',{method:'POST',idempotencyKey:randomUUID(),body:{asset:key,revision:a.revision}})).status,201);
+ assert.equal(snapshots[0].portfolio.amount,a.amount);assert.equal(snapshots[0].portfolio.key,key);
+ assert.ok(allowedConverterMessage('/wallet/'+key));assert.equal(allowedConverterMessage('/wallet/'+key,{action:'create'}),false);
+});
+
+test('current positions carrying a verified receipt also load when the separate opening register is unavailable',async()=>{
+ const request=createRollingConverterAdminClient({env,readPositions:async()=>[{...stock,current_treasury_receipt:true,treasury_source_reference:'PLC register',market_price:'100',register_terms:{issuerName:'AVISPay PLC'}}],
+  readTreasury:async()=>{throw Error('offline');},fetcher:async()=>{throw Error('unexpected catalogue read');}});
+ const result=await request({method:'GET',path:BANK_CONVERTER_PREFIX+'/assets',actor,privateDesk:true});
+ assert.equal(result.status,200);assert.equal(result.data.assets[0].key,portfolioKey(stockBooking));assert.equal(result.data.assets[0].amount,'10000000000.00');
+ assert.equal(result.data.assets[0].sourceReference,'PLC register');
+});
+
+test('one bank confirmation prepares the named security and issues only to its institutional receiver',async()=>{
+ const row={...position,register_terms:{issuerName:'Fixture issuer'}},address='8'.repeat(42),id='AVRT-20261128-ABCDEF';
+ const asset=portfolioConverterAssets([row],[],treasury)[0],actions=[];
+ const handler=createRollingConverterAdminClient({env,readPositions:async()=>[row],readTreasury:async()=>treasury,
+  readWallet:async()=>({wallets:[{id:'52',address}]}),
+  fetcher:async(url,opts)=>{
+   assert.equal(new URL(url).pathname,CONVERTER_ADMIN_PREFIX+'/records');
+   const snap=JSON.parse(opts.body).portfolio;assert.equal(snap.name,asset.name);assert.equal(snap.artId,asset.artId);
+   actions.push('prepare');return Response.json({id,assetKey:asset.key},{status:201});
+  },
+  booking:async({method,body})=>{
+   if(method==='GET')return {status:'PREPARED',revision:asset.revision,wallets:[{id:'52',address}]};
+   assert.deepEqual(body,{action:'issue',addressId:'52',revision:asset.revision});
+   actions.push('issue');return {id,status:'SIGNED'};
+  }});
+ const input={actor,privateDesk:true,method:'POST',path:BANK_CONVERTER_PREFIX+'/convert',idempotencyKey:randomUUID(),body:{asset:asset.key,revision:asset.revision,address}};
+ assert.equal(allowedConverterMessage('/convert',input.body),false);
+ assert.equal((await handler({...input,body:{...input.body,address:'7'.repeat(42)}})).status,409);
+ assert.deepEqual(actions,[]);
+ assert.deepEqual((await handler(input)).data,{id,status:'SIGNED'});assert.deepEqual(actions,['prepare','issue']);
 });

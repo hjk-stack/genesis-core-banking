@@ -26,6 +26,7 @@ import {CoinApiIndexResearch,readCoinApiIndexResearch} from './src/trading/coina
 import {scanFinalizedEthereumDeposits} from './src/crypto-deposit-monitor.mjs';
 import {CRYPTO_MESSAGES} from './src/crypto-workspace.mjs';
 import {solanaBooking,recoverSolanaBookings} from './src/rolling-converter-solana.mjs';
+import {portfolioWallet,createPortfolioWallet,portfolioWalletBalances,positionSolanaReceiver,institutionalReceiver} from './src/rolling-converter-wallet.mjs';
 import {createRollingConverterAdminClient,BANK_CONVERTER_PREFIX,legacyConversionAction} from './src/rolling-converter-admin-client.mjs';
 import {CustomerAccess} from './src/customer-access.mjs';
 import {CryptoWithdrawals} from './src/crypto-withdrawals.mjs';
@@ -205,7 +206,7 @@ FIN_DRAFT_REGISTERED:'This incoming transfer is registered and is not changed an
 // the owner gave them FinTerminal access; tests give their own.
 export function createBankServer({pool,authenticate,release='local',secureCookies=true,transferOptions={},finTerminalAccess=(_req,admission)=>admission?.person??null}) {
  const core=new TradingRobotCore(pool,transferOptions),customerAccess=new CustomerAccess(core),attempts=new Map(),indexService=new IndexServiceAuthenticator(pool,{env:core.secretEnv,fetcher:transferOptions.indexServiceFetcher||core.cryptoFetch});
- const rollingConverter=createRollingConverterAdminClient({booking:solanaBooking(core),env:core.secretEnv,fetcher:transferOptions.rollingConverterFetcher||fetch,readPositions:actor=>core.list(actor,'securitypositions'),readTreasury:actor=>core.list(actor,'treasurypositions')});
+ const rollingConverter=createRollingConverterAdminClient({booking:solanaBooking(core),readInstitution:actor=>institutionalReceiver(core,actor),readBalances:ids=>portfolioWalletBalances(core,ids),readWallet:position=>portfolioWallet(core,position),createWallet:(actor,p,key)=>createPortfolioWallet(core,actor,p,key),env:core.secretEnv,fetcher:transferOptions.rollingConverterFetcher||fetch,readPositions:actor=>core.list(actor,'securitypositions'),readTreasury:actor=>core.list(actor,'treasurypositions')});
  const stripePos=transferOptions.stripePos||new StripeWebPos(pool,{env:transferOptions.secretEnv||process.env,fetcher:transferOptions.stripeFetch||fetch});
  const basket=new CryptoBasket(core,stripePos),storeWallet=new StoreWallet(basket);
  const posControl=new CheckoutPosControl(pool),ipControl=new CheckoutIpControl(pool),posAuth=new CheckoutPosAuthenticator(pool,{fetcher:transferOptions.posServiceFetcher||fetch});
@@ -224,7 +225,7 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
   const requestId=randomBytes(8).toString('hex');
   res.setHeader('X-Request-Id',requestId);res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Cache-Control','no-store');res.setHeader('Referrer-Policy','same-origin');
-  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://assets.coingecko.com https://coin-images.coingecko.com; connect-src 'self'; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://assets.coingecko.com https://coin-images.coingecko.com https://avis.land/exchange/converter/art/; connect-src 'self'; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   try {
    const url=new URL(req.url,'http://localhost'),path=url.pathname;
    if(req.method==='GET'&&path==='/healthz')return send(res,200,{status:'ok',release});
@@ -494,6 +495,9 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
    const finPerson=actor.admin?await finTerminalAccess(req,deviceAdmission):null;
    const sessionData=()=>({username:actor.username,csrf:sessionCsrf(token),admin:actor.admin,customerUserId:actor.identityUserId,canSwitchWorkspace:session.is_admin,finTerminal:finPerson?.finTerminal===true});
    const invoke=(method,input,key,...extra)=>actor.admin?core[method](actor,input,key,...extra):customerAccess.invoke(actor,method,input,key,...extra);
+   if(path==='/api/crypto/institutional-solana-wallet'&&req.method==='GET')return send(res,200,await institutionalReceiver(core,actor));
+   const solanaReceiver=/^\/api\/portfolio\/solana-receiver\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i.exec(path);
+   if(solanaReceiver&&req.method==='GET')return send(res,200,await positionSolanaReceiver(core,actor,solanaReceiver[1]));
    const converterRequest=()=>rollingConverter({method:req.method,path,actor,body,idempotencyKey:req.headers['idempotency-key'],privateDesk});
    if(path.startsWith(BANK_CONVERTER_PREFIX+'/')&&req.method==='GET'){const result=await converterRequest();return send(res,result.status,result.data);}
    const nostroStatement=/^\/api\/nostro\/([^/]+)\/statements(?:\/([^/]+))?$/.exec(path);
@@ -587,6 +591,7 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
     {tokenWalletId:url.searchParams.get('tokenWalletId'),currency:url.searchParams.get('currency'),amount:url.searchParams.get('amount')}));
    if(req.method!=='POST')return send(res,405,{code:'METHOD_NOT_ALLOWED'});
    if(digest(req.headers['x-csrf-token']||'')!==session.csrf_hash)fault('CSRF',null,403);
+   if(path==='/api/crypto/institutional-solana-wallet')return send(res,200,await institutionalReceiver(core,actor,true,req.headers['idempotency-key']));
    if(path==='/api/portfolio/register'&&!privateDesk)fault('FORBIDDEN',null,403);
    if(path==='/api/portfolio/treasury-book'&&!privateDesk)fault('FORBIDDEN',null,403);
    if(path.startsWith(BANK_CONVERTER_PREFIX+'/')){const result=await converterRequest();return send(res,result.status,result.data);}

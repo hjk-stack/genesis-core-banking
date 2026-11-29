@@ -7,26 +7,26 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function isRollingConverterHost(doc){return doc?.defaultView?.location.origin===BANK;}
 export function allowedConverterMessage(path,body){
  if(typeof path!=='string')return false;
- if(body===undefined)return path==='/assets'||new RegExp('^/records/'+RECORD+'/nautilus\\.json$').test(path);
+ if(body===undefined)return path==='/assets'||/^\/wallet\/portfolio:[0-9a-f]{64}$/.test(path)||new RegExp('^/records/'+RECORD+'/nautilus\\.json$').test(path);
  if(!body||typeof body!=='object'||Array.isArray(body))return false;
  const keys=path==='/records'?['asset','revision']:new RegExp('^/records/'+RECORD+'/loop$').test(path)?['legs','channels','legValue']:null;
  return !!keys&&Object.keys(body).every(k=>keys.includes(k)&&['string','number'].includes(typeof body[k])&&String(body[k]).length<=256)&&
  (path!=='/records'||typeof body.asset==='string'&&/^portfolio:[0-9a-f]{64}$/.test(body.asset)&&typeof body.revision==='string'&&/^[0-9a-f]{64}$/.test(body.revision));
 }
-export function mountRollingConverterAdmin({host,api,isCurrent}){
+export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
  if(!host||!isRollingConverterHost(host.ownerDocument)||!isCurrent())return {close(){}};
  const doc=host.ownerDocument,win=doc.defaultView,frame=doc.createElement('iframe');
  frame.title='Rolling-token converter';
  frame.className='crypto-rolling-frame';frame.height='850';
  frame.setAttribute('sandbox','allow-scripts allow-same-origin allow-downloads');
  frame.setAttribute('referrerpolicy','origin');
- let closed=false,bookingDialog=null;
+ let closed=false,bookingDialog=null,selectedAsset=null;
  function openBooking(id){
   if(bookingDialog?.open)return;
   const dialog=doc.createElement('dialog');
   bookingDialog=dialog;dialog.className='abiq-generator';dialog.setAttribute('aria-label','Solana wallet booking');
-  dialog.innerHTML='<header><h2>Solana wallet booking</h2><button type="button" data-close aria-label="Close">×</button></header><p data-terms></p><label hidden>Receiving and signing wallet<select></select></label><p role="status"></p><button type="button" data-action disabled>Loading…</button>';
-  const status=dialog.querySelector('[role=status]'),action=dialog.querySelector('[data-action]'),selector=dialog.querySelector('select');
+  dialog.innerHTML='<header><h2>Solana wallet booking</h2><button type="button" data-close aria-label="Close">×</button></header><p data-terms></p><div data-receiver hidden>Solana receiving wallet<br><code></code></div><p role="status"></p><button type="button" data-action disabled>Loading…</button>';
+  const status=dialog.querySelector('[role=status]'),action=dialog.querySelector('[data-action]'),receiver=dialog.querySelector('[data-receiver]');
   const path='crypto/rolling-converter/solana/'+id;
   let preview,timer;
   function active(){return current()&&dialog.open;}
@@ -35,16 +35,15 @@ export function mountRollingConverterAdmin({host,api,isCurrent}){
   doc.body.append(dialog);dialog.showModal();
   async function update(body){
    if(!active())return;
-   clearTimeout(timer);action.disabled=true;selector.disabled=true;
+   clearTimeout(timer);action.disabled=true;
    try{
     const result=await api(path,body);if(!active())return;
     preview=result;
-    dialog.querySelector('label').hidden=result.status!=='PREPARED';
+    receiver.hidden=result.status!=='PREPARED';
     dialog.querySelector('[data-terms]').textContent=result.status==='PREPARED'
      ?id+' · '+result.name+' · '+result.volume+' token on Solana mainnet · Treasury collateral: '+result.sourceQuantity+' '+result.sourceName:id;
     if(result.status==='PREPARED'){
-     selector.replaceChildren(...result.wallets.map(w=>new win.Option(w.address,w.id)));
-     selector.disabled=false;
+     receiver.querySelector('code').textContent=result.wallets[0]?.address||'—';
      status.textContent=result.wallets.length?'The selected wallet pays the network fee and account rent in SOL.':'No signing wallet is registered for this holding on Solana.';
      action.textContent='Sign and issue to wallet';action.disabled=!result.wallets.length;
     }else if(result.status==='BOOKED'){
@@ -60,9 +59,41 @@ export function mountRollingConverterAdmin({host,api,isCurrent}){
     }
    }catch(error){if(active()){status.textContent=error.message;preview=null;action.textContent='Refresh booking';action.disabled=false;}}
   }
-  action.onclick=()=>update(preview?.status==='PREPARED'?{action:'issue',addressId:selector.value,revision:preview.revision}:
+  action.onclick=()=>update(preview?.status==='PREPARED'?{action:'issue',addressId:preview.wallets[0].id,revision:preview.revision}:
    preview&&['SIGNED','BOOKED'].includes(preview.status)?{action:'refresh'}:undefined);
   void update();
+ }
+ async function confirmConversion(asset,revision){
+  if(bookingDialog?.open)return;
+  const dialog=doc.createElement('dialog');bookingDialog=dialog;dialog.className='abiq-generator';
+  dialog.setAttribute('aria-label','Confirm Solana conversion');
+  dialog.innerHTML='<header><h2>Convert and book on Solana</h2><button type="button" data-close aria-label="Close">×</button></header><p data-security></p><p>Solana receiving wallet<br><code></code></p><p role="status">Reading registered holding…</p><button type="button" data-confirm disabled>Convert and book</button>';
+  dialog.onclose=()=>{dialog.remove();if(bookingDialog===dialog)bookingDialog=null;};
+  dialog.querySelector('[data-close]').onclick=()=>dialog.close();
+  doc.body.append(dialog);dialog.showModal();
+  const status=dialog.querySelector('[role=status]'),button=dialog.querySelector('[data-confirm]');
+  const notify=()=>{if(current())frame.contentWindow.postMessage({type:'avis-portfolio-wallet-updated'},SITE);};
+  try{
+   const [portfolio,wallet]=await Promise.all([api('crypto/rolling-converter/assets'),api('crypto/rolling-converter/wallet/'+asset)]);
+   if(!dialog.open||!current())return;
+   const holding=portfolio.assets.find(a=>a.key===asset&&a.revision===revision);
+   if(!holding||asset!==selectedAsset)throw Error('The selected holding changed. Refresh the portfolio.');
+   const address=wallet.wallets?.[0]?.address;
+   if(!address)throw Error('Register the institutional Solana receiving wallet for this holding.');
+   dialog.querySelector('[data-security]').textContent=holding.name+' · '+holding.availableQuantity+' units · '+holding.amount+' '+holding.currency;
+   dialog.querySelector('code').textContent=address;status.textContent='Issue one security token. The receiving wallet pays the Solana network fee and account rent.';
+   button.disabled=false;
+   button.onclick=async()=>{
+    if(button.disabled||!current()||asset!==selectedAsset)return;
+    button.disabled=true;status.textContent='Submitting conversion…';
+    try{
+     const booked=await api('crypto/rolling-converter/convert',{asset,revision,address});
+     notify();
+     if(!current()||!dialog.open)return;
+     dialog.close();openBooking(booked.id);
+    }catch(error){notify();if(dialog.open)status.textContent=error.message;}
+   };
+  }catch(error){if(dialog.open)status.textContent=error.message;}
  }
  const seen=new Set(),pending=new Set();
  const current=()=>!closed&&frame.isConnected&&isCurrent();
@@ -70,15 +101,32 @@ export function mountRollingConverterAdmin({host,api,isCurrent}){
   if(!current()||event.origin!==SITE||event.source!==frame.contentWindow)return;
   const message=event.data;
   if(!message||typeof message!=='object')return;
+  if(message.type==='avis-portfolio-selection'){
+   selectedAsset=/^portfolio:[0-9a-f]{64}$/.test(message.asset)?message.asset:null;return;
+  }
+  if(message.type==='avis-portfolio-wallet-action'&&onWalletAction&&/^portfolio:[0-9a-f]{64}$/.test(message.asset)&&['edit','allowance','send','create'].includes(message.action)){
+   if(pending.has('wallet-action'))return;
+   pending.add('wallet-action');
+   try{
+    const wallet=await api('crypto/rolling-converter/'+(message.action==='edit'?'position/':'wallet/')+message.asset);
+    if(current()&&(!selectedAsset||selectedAsset===message.asset))await onWalletAction(message.action,wallet,()=>{if(current())frame.contentWindow.postMessage({type:'avis-portfolio-wallet-updated'},SITE);});
+   }catch(e){if(current())frame.contentWindow.postMessage({type:'avis-portfolio-wallet-error',asset:message.asset,error:String(e.message).slice(0,300)},SITE);}
+   finally{pending.delete('wallet-action');}
+   return;
+  }
+  if(message.type==='avis-rolling-convert'&&message.asset===selectedAsset&&/^portfolio:[0-9a-f]{64}$/.test(message.asset)&&/^[0-9a-f]{64}$/.test(message.revision)){
+   void confirmConversion(message.asset,message.revision);return;
+  }
   if(message.type==='avis-rolling-wallet-booking'&&new RegExp('^'+RECORD+'$').test(message.record)){openBooking(message.record);return;}
   if(message.type==='avis-rolling-converter-resize'){
    if(Number.isFinite(message.height))frame.height=String(Math.min(18000,Math.max(300,Math.ceil(message.height))));
    return;
   }
-  if(message.type!=='avis-rolling-converter-request'||!UUID.test(message.id)||!allowedConverterMessage(message.path,message.body)||seen.has(message.id)||pending.size>=4)return;
-  if(seen.size>=2000)return;
-  seen.add(message.id);pending.add(message.id);
+  if(message.type!=='avis-rolling-converter-request'||!UUID.test(message.id)||!allowedConverterMessage(message.path,message.body)||seen.has(message.id))return;
   const reply=payload=>{if(current())frame.contentWindow.postMessage({type:'avis-rolling-converter-response',id:message.id,...payload},SITE);};
+  if(pending.size>=8){reply({error:'Wallet requests are still loading. Refresh this selection.'});return;}
+  if(seen.size>=2000)seen.delete(seen.values().next().value);
+  seen.add(message.id);pending.add(message.id);
   try{
    const data=await api('crypto/rolling-converter'+message.path,message.body,message.id);
    reply({data});
@@ -86,6 +134,7 @@ export function mountRollingConverterAdmin({host,api,isCurrent}){
   finally{pending.delete(message.id);}
  }
  win.addEventListener('message',receive);
- host.append(frame);frame.src=SITE+'/exchange/converter/admin-embed';
+ const source=new URL(win.location.href).searchParams.get('portfolioHolding');
+ host.append(frame);frame.src=SITE+'/exchange/converter/admin-embed'+(/^portfolio:[0-9a-f]{64}$/.test(source||'')?'?holding='+encodeURIComponent(source):'');
  return {close(){closed=true;bookingDialog?.close();win.removeEventListener('message',receive);frame.remove();seen.clear();pending.clear();}};
 }
