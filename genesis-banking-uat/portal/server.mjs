@@ -13,6 +13,7 @@ import {TradingRuntime,engineStatus} from './src/trading/runtime.mjs';
 import {IndexServiceAuthenticator} from './src/index-service-auth.mjs';
 import {CheckoutPosAuthenticator,CheckoutIpHandlerAuthenticator,WorkstationAdmissionAuthenticator,AdminActivityAuthenticator} from './src/checkout-pos-auth.mjs';
 import {recordActivity,activityProtocol} from './src/admin-activity.mjs';
+import {createEthNodeStatus} from './src/eth-node.mjs';
 import {registerHandlerDraft,handlerDraftPdf} from './src/ip-handler-drafts.mjs';
 import {IP_PROOF_MAX_BYTES} from './src/checkout-ip-processing.mjs';
 import {CheckoutPosControl} from './src/checkout-pos.mjs';
@@ -212,6 +213,8 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
  const basket=new CryptoBasket(core,stripePos),storeWallet=new StoreWallet(basket);
  const posControl=new CheckoutPosControl(pool),ipControl=new CheckoutIpControl(pool),posAuth=new CheckoutPosAuthenticator(pool,{fetcher:transferOptions.posServiceFetcher||fetch});
  const ipHandlerAuth=new CheckoutIpHandlerAuthenticator(pool,{fetcher:transferOptions.ipHandlerServiceFetcher||transferOptions.posServiceFetcher||fetch});
+ // The node's status for the IP handler's last page (src/eth-node.mjs): read only, at the node's dedicated address.
+ const ethNode=createEthNodeStatus(transferOptions.ethNode);
  const workstationFetcher=transferOptions.workstationFetcher||fetch;
  const workstationAuth=new WorkstationAdmissionAuthenticator(pool,{fetcher:workstationFetcher});
  const workstationAdmission=new WorkstationAdmission(pool,{fetcher:workstationFetcher});
@@ -363,7 +366,7 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
     if(!value||typeof value!=='object'||Array.isArray(value))fault('INVALID_FIELD',null,400);
     return send(res,200,await ipControl[ipService[1]](service,value));
    }
-   const ipHandler=/^\/api\/services\/checkout-ip\/(registerDraft|context|processing|claim|receivingAccounts|selectReceivingAccount|selectNostroAccount)$/.exec(path);
+   const ipHandler=/^\/api\/services\/checkout-ip\/(registerDraft|context|processing|claim|receivingAccounts|selectReceivingAccount|selectNostroAccount|nodeStatus)$/.exec(path);
    if(ipHandler){
     if(req.method!=='POST')return send(res,405,{code:'METHOD_NOT_ALLOWED'});
     if(!req.headers['content-type']?.startsWith('application/json'))fault('INVALID_FIELD',null,415);
@@ -373,6 +376,7 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
     let input;try{input=JSON.parse(raw.toString('utf8'));}catch{fault('INVALID_FIELD',null,400);}
     if(!input||typeof input!=='object'||Array.isArray(input))fault('INVALID_FIELD',null,400);
     if(ipHandler[1]==='registerDraft')return send(res,200,await registerHandlerDraft(pool,service,input));
+    if(ipHandler[1]==='nodeStatus')return send(res,200,{node:await ethNode()});
     return send(res,200,await ipControl[ipHandler[1]](service,input));
    }
    if(req.method==='GET'&&path==='/readyz'){await pool.query('SELECT 1');return send(res,200,{status:'ready',release});}

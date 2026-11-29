@@ -1,0 +1,40 @@
+// The bank owner: "Just mount the status on the last page" (the IP handler's Access rights) and, for the node, "The
+// address must be a dedicated URL". GENESIS's own Ethereum node (genesis-banking-uat/azure/eth-node.py) answers on its own
+// name, known only inside the bank's network. The bank asks it how far it is, nothing else.
+export const ETH_NODE_URL='http://eth-node.genesis.internal:8545';
+const CALLS=[['eth_syncing',[]],['eth_blockNumber',[]],['net_peerCount',[]],['eth_getBlockByNumber',['latest',false]]];
+// Mainnet makes a block every 12 seconds: a node whose newest block is older than this is behind, whatever it says.
+export const ETH_NODE_STALE_MS=5*60*1000;
+const quantity=value=>typeof value==='string'&&/^0x(?:0|[1-9a-f][0-9a-f]{0,12})$/i.test(value)?Number.parseInt(value,16):null;
+const time=seconds=>seconds>0?new Date(seconds*1000).toISOString():null;
+async function bounded(response,limit){
+ const chunks=[];let size=0;
+ for await(const chunk of response.body){size+=chunk.length;if(size>limit)throw Error('ETH_NODE_ANSWER');chunks.push(chunk);}
+ return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+// One answer for every reader within 30 seconds, so a page left open never presses on the node.
+export function createEthNodeStatus({url=ETH_NODE_URL,fetcher=fetch,now=()=>Date.now(),cacheMs=30000,timeoutMs=4000}={}){
+ let cached=null,pending=null;
+ async function read(){
+  const checkedAt=new Date(now()).toISOString();
+  try{
+   const response=await fetcher(url,{method:'POST',headers:{'content-type':'application/json',accept:'application/json'},redirect:'error',
+    body:JSON.stringify(CALLS.map(([method,params],id)=>({jsonrpc:'2.0',id,method,params}))),signal:AbortSignal.timeout(timeoutMs)});
+   if(!response.ok)throw Error('ETH_NODE_HTTP');
+   const answers=await bounded(response,1<<20);
+   if(!Array.isArray(answers))throw Error('ETH_NODE_ANSWER');
+   const result=id=>answers.find(item=>item?.id===id&&!item.error)?.result;
+   const syncing=result(0),block=quantity(result(1)),peers=quantity(result(2)),latestBlockAt=time(quantity(result(3)?.timestamp));
+   if(block===null)throw Error('ETH_NODE_ANSWER');
+   if(syncing&&typeof syncing==='object')
+    return {state:'syncing',block:quantity(syncing.currentBlock),highest:quantity(syncing.highestBlock),peers,latestBlockAt,checkedAt};
+   if(syncing!==false)throw Error('ETH_NODE_ANSWER');
+   if(!block)return {state:'starting',block:0,peers,latestBlockAt:null,checkedAt};
+   return {state:latestBlockAt&&now()-Date.parse(latestBlockAt)<=ETH_NODE_STALE_MS?'synced':'behind',block,peers,latestBlockAt,checkedAt};
+  }catch{return {state:'unreachable',checkedAt};}
+ }
+ return function status(){
+  if(cached&&now()-cached.at<cacheMs)return Promise.resolve(cached.value);
+  return pending??=read().then(value=>{cached={at:now(),value};return value;}).finally(()=>{pending=null;});
+ };
+}

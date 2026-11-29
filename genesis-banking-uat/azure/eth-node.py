@@ -9,8 +9,9 @@ with a network of its own). This job prepares that machine through Azure's run c
   plan    reads the machine, its disk and both networks and says what apply would do; changes nothing.
   apply   adds the 1 TiB data disk where the machine has none; lets only the bank's apps reach the node's query port
           and nothing else in, and the node itself into the bank's network not at all; connects the node's network
-          with the bank's; installs Geth and Lighthouse at fixed versions, checked before they run, and starts them.
-          Run again, it changes only what differs.
+          with the bank's; gives the node its own address, a name known in the bank's network alone; installs Geth
+          and Lighthouse at fixed versions, checked before they run, and starts them. Run again, it changes only what
+          differs.
   status  asks the node how far it is: caught up or still syncing, its block, its peers and its free disk.
 
 The node holds no key and no wallet: it reads the chain and checks every block itself. The secret Geth and Lighthouse
@@ -35,6 +36,11 @@ DISK = {'name': SCALE_SET + '-data', 'sku': 'PremiumV2_LRS', 'gb': 1024, 'iops':
 MIN_DISK_GB = 900
 RPC_RULE, CLOSED_RULE, BANK_CLOSED_RULE = 'bank-rpc-only', 'no-other-inbound', 'no-way-into-bank'
 TO_BANK, FROM_BANK = 'eth-node-to-bank', 'bank-to-eth-node'
+# The owner: "The address must be a dedicated URL". The node's own name, in a private zone that only the bank's network
+# reads (no public name, no public DNS): the bank asks NODE_URL, and the name follows the machine's address.
+ZONE, HOST, ZONE_LINK = 'genesis.internal', 'eth-node', 'bank-network'
+NODE_NAME = HOST + '.' + ZONE
+NODE_URL = 'http://' + NODE_NAME + ':' + str(RPC_PORT)
 # Fixed versions, checked on the machine before anything of them runs: Geth by its archive's SHA-256 (taken from the
 # archive whose signature by Geth's Linux builder key FDE5A1A044FA13D2F7ADA019A61A13569BA28146 was checked when it was
 # pinned); Lighthouse by its signature, which must be Sigma Prime's release key (sigp-release-key.asc, the key
@@ -113,9 +119,30 @@ def state():
     nsg_id = (nic.get('networkSecurityGroup') or {}).get('id')
     if not nsg_id:
         raise Refused("The node's network interface has no network security group.")
+    zone = next((item for item in az('network', 'private-dns', 'zone', 'list', '-g', RG) or [] if item.get('name') == ZONE), None)
+    link = record = None
+    if zone:
+        link = next((item for item in az('network', 'private-dns', 'link', 'vnet', 'list', '-g', RG, '-z', ZONE) or []
+                     if ((item.get('virtualNetwork') or {}).get('id') or '').lower() == bank_vnet['id'].lower()), None)
+        record = next((item for item in az('network', 'private-dns', 'record-set', 'a', 'list', '-g', RG, '-z', ZONE) or []
+                       if item.get('name') == HOST), None)
     return {'vm': vm, 'nic': nic, 'node_vnet': node_vnet, 'node_subnet': node_subnet, 'bank_vnet': bank_vnet,
             'bank_prefix': bank_subnet.get('addressPrefix') or (bank_subnet.get('addressPrefixes') or [None])[0],
-            'nsg': az('network', 'nsg', 'show', '--ids', nsg_id)}
+            'nsg': az('network', 'nsg', 'show', '--ids', nsg_id), 'zone': zone, 'zone_link': link,
+            'record': sorted(item.get('ipv4Address') for item in (record or {}).get('aRecords') or [])}
+
+
+def node_ip(found):
+    return found['nic']['ipConfigurations'][0].get('privateIPAddress')
+
+
+def own_dns(found):
+    """DNS servers the bank's network set for itself; with them its apps would never see the private zone."""
+    return ((found['bank_vnet'].get('dhcpOptions') or {}).get('dnsServers')) or []
+
+
+def named(found):
+    return bool(found['zone'] and found['zone_link'] and found['record'] == [node_ip(found)])
 
 
 def large_disks(vm):
@@ -173,6 +200,10 @@ def checks(found, connecting):
     node, bank = prefixes(found['node_vnet']), prefixes(found['bank_vnet'])
     if connecting and any(a.overlaps(b) for a in node for b in bank):
         raise Refused("The node's network and the bank's overlap; they can't be connected.")
+    if connecting and own_dns(found):
+        raise Refused("The bank's network uses DNS servers of its own; the node's name would not be found there.")
+    if connecting and not node_ip(found):
+        raise Refused("The node's network interface has no private address.")
     if found['vm'].get('powerState') != 'VM running':
         raise Refused('The machine is not running. Start it in Azure first.')
     # The machine formats its data disk once; with two of that size it could take the wrong one.
@@ -199,6 +230,9 @@ def plan(found):
     joined = peering(found['node_vnet'], TO_BANK) and peering(found['bank_vnet'], FROM_BANK)
     lines.append('Networks: node ' + ', '.join(map(str, prefixes(found['node_vnet']))) + ', bank '
                  + ', '.join(map(str, prefixes(found['bank_vnet']))) + (' - connected.' if joined else ' - apply connects them.'))
+    lines.append('Node address: ' + NODE_URL + (" - the bank's network uses DNS servers of its own: apply stops." if own_dns(found)
+                                                else " - set, in the bank's network alone." if named(found)
+                                                else " - apply gives the node this name, known in the bank's network alone."))
     lines.append('Node software: Geth ' + GETH['version'] + ', Lighthouse ' + LIGHTHOUSE['version']
                  + ' (checkpoint start) - apply installs them, checked, and starts them.')
     return lines
@@ -251,6 +285,23 @@ def connect(found):
         time.sleep(10)
 
 
+def name_node(found):
+    """The node's dedicated address: its name in the private zone, which is linked to the bank's network alone and
+    follows the machine's private address."""
+    ip = node_ip(found)
+    if not found['zone']:
+        az('network', 'private-dns', 'zone', 'create', '-g', RG, '-n', ZONE)
+    if not found['zone_link']:
+        az('network', 'private-dns', 'link', 'vnet', 'create', '-g', RG, '-z', ZONE, '-n', ZONE_LINK,
+           '-v', found['bank_vnet']['id'], '-e', 'false')
+    if ip not in found['record']:
+        az('network', 'private-dns', 'record-set', 'a', 'add-record', '-g', RG, '-z', ZONE, '-n', HOST, '-a', ip)
+    for old in found['record']:
+        if old != ip:
+            az('network', 'private-dns', 'record-set', 'a', 'remove-record', '-g', RG, '-z', ZONE, '-n', HOST, '-a', old,
+               '--keep-empty-record-set')
+
+
 def run_on(vm_name, script):
     """A script run on the node's machine through Azure's run command; its one result line, read back. Only lines
     the script itself marks ("node: ...") are ever shown from what it printed."""
@@ -283,7 +334,8 @@ def install_script():
     values = {'@@MIN_BYTES@@': str(MIN_DISK_GB * 2 ** 30), '@@GETH_URL@@': GETH_URL, '@@GETH_SHA256@@': GETH['sha256'],
               '@@GETH_VERSION@@': GETH['version'], '@@LIGHTHOUSE_URL@@': LIGHTHOUSE_URL,
               '@@LIGHTHOUSE_SIGNER@@': LIGHTHOUSE['signer'], '@@LIGHTHOUSE_VERSION@@': LIGHTHOUSE['version'],
-              '@@CHECKPOINT@@': CHECKPOINT, '@@RPC_PORT@@': str(RPC_PORT), '@@RESULT@@': RESULT, '@@SIGP_KEY@@': key}
+              '@@CHECKPOINT@@': CHECKPOINT, '@@RPC_PORT@@': str(RPC_PORT), '@@NODE_NAME@@': NODE_NAME, '@@RESULT@@': RESULT,
+              '@@SIGP_KEY@@': key}
     script = INSTALL
     for placeholder, value in values.items():
         script = script.replace(placeholder, value)
@@ -342,7 +394,8 @@ mv -f /usr/local/bin/lighthouse.new /usr/local/bin/lighthouse
 /usr/local/bin/lighthouse --version | grep -q '^Lighthouse @@LIGHTHOUSE_VERSION@@-' || fail "Lighthouse reports another version"
 lighthouse_sha256=$(sha256sum lighthouse.tar.gz | cut -d' ' -f1)
 # Geth answers questions on its query port (the security group lets only the bank's apps reach it) with the read
-# interfaces alone; no keys, no wallet. It keeps the chain from the Merge on (the owner's choice).
+# interfaces alone; no keys, no wallet. It keeps the chain from the Merge on (the owner's choice). It takes questions
+# sent to its own name (the bank's) or to an address, as Geth does; any other name it refuses.
 cat > /etc/systemd/system/geth.service <<'UNIT'
 [Unit]
 Description=Geth - GENESIS Ethereum node, read and validate only
@@ -353,7 +406,7 @@ RequiresMountsFor=/data
 [Service]
 User=ethnode
 Group=ethnode
-ExecStart=/usr/local/bin/geth --mainnet --datadir /data/geth --syncmode snap --history.chain postmerge --http --http.addr 0.0.0.0 --http.port @@RPC_PORT@@ --http.api eth,net,web3 --authrpc.addr 127.0.0.1 --authrpc.port 8551 --authrpc.jwtsecret /data/jwt.hex --maxpeers 25 --nat none
+ExecStart=/usr/local/bin/geth --mainnet --datadir /data/geth --syncmode snap --history.chain postmerge --http --http.addr 0.0.0.0 --http.port @@RPC_PORT@@ --http.api eth,net,web3 --http.vhosts localhost,@@NODE_NAME@@ --authrpc.addr 127.0.0.1 --authrpc.port 8551 --authrpc.jwtsecret /data/jwt.hex --maxpeers 25 --nat none
 Restart=always
 RestartSec=5
 TimeoutStopSec=300
@@ -442,16 +495,20 @@ def status_script():
 def report(status):
     """The node's status in plain words."""
     gib = 2 ** 30
+    # Only what the programs answered: a Geth without blocks yet is starting (it may be fetching block headers), and a
+    # Lighthouse that gave no answer is not answering yet - never "caught up".
     if status.get('geth') != 'active':
         execution = 'not running (' + str(status.get('geth')) + ')'
     elif status.get('syncing'):
         execution = 'syncing, block ' + format(status.get('current') or 0, ',') + ' of ' + format(status.get('highest') or 0, ',')
     elif not status.get('block'):
-        execution = 'waiting for Lighthouse to lead it to the chain'
+        execution = 'starting, no blocks yet'
     else:
         execution = 'caught up at block ' + format(status['block'], ',')
     if status.get('lighthouse') != 'active':
         consensus = 'not running (' + str(status.get('lighthouse')) + ')'
+    elif status.get('cl_syncing') is None:
+        consensus = 'not answering yet'
     elif status.get('cl_syncing'):
         consensus = 'syncing, ' + format(status.get('cl_distance') or 0, ',') + ' slots behind'
     else:
@@ -484,6 +541,8 @@ def main(mode):
         print('Query port open to the bank\'s apps alone.', flush=True)
         connect(found)
         print('Networks connected.', flush=True)
+        name_node(found)
+        print('Node address: ' + NODE_URL + ", in the bank's network alone.", flush=True)
         installed = run_on(vm['name'], install_script())
         print('Installed: Geth ' + installed['geth'] + ', Lighthouse ' + installed['lighthouse'] + ' (archive SHA-256 '
               + installed['lighthouse_sha256'] + '); data disk ' + str(installed['data_gib']) + ' GiB.', flush=True)
