@@ -77,7 +77,7 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
     const data=await booking({id,method,actor,body,key:idempotencyKey,
      readTerms:async()=>{
       const [exported,positions,treasury]=await Promise.all([fromExchange('GET',recordPath+'/nautilus.json'),readPositions(actor),openingReceipts(actor)]);
-      const record=exported.token,source=portfolioSources(positions,treasury).find(s=>s.key===record?.assetKey);
+      const record=exported.token,source=portfolioSources(positions,treasury).find(s=>s.key===record?.assetKey&&!s.unresolved);
       const metadata=Object.hasOwn(source?.p?.register_terms||{},'issuerName')?[]:(await fromExchange('GET',CONVERTER_ADMIN_PREFIX+'/assets')).metadata;
       return {record,metadata,bookingId:source?.t.booking_id,positionId:source?.p?.position_id};
      },
@@ -123,7 +123,7 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
     const asset=assets.find(a=>a.key===body.asset);
     if(!asset)return invalid(404,'Select a registered Treasury security.');
     if(!metadata)return invalid(502,'The instrument metadata could not be read.');
-    if(!asset.linked)return invalid(422,'Complete the selected Treasury holding details.');
+    if(!asset.linked||asset.issuanceEligible===false)return invalid(422,'Complete the selected Treasury holding details.');
     if(asset.revision!==body.revision){
      // A selector read can precede catalogue recovery. Only the same current
      // bank holding as it appeared without issuer metadata is also valid.
