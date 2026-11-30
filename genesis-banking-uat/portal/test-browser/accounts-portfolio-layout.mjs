@@ -219,6 +219,30 @@ test('a late POS lookup stays out of Crypto and market lookup cannot delay recei
  }finally{await page.close();}
 });
 
+// The bank owner: Open account → Currency "Securities" with "Quality selector (Stock,Bonds, Futures, CDs, Commodity others) short
+// description, ID, ISIN/Cusip, counted units, issuing pice, denomination, market price total, price".
+for(const width of [390,834,1440])test('Open account opens a securities account with its Quality, prices in % for bonds and the bank\'s total at '+width+'px',async()=>{
+ const page=await browser.newPage({viewport:{width,height:950}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
+ try{
+  await page.goto(base+'/admin#accounts');await page.getByRole('heading',{name:'Account holders',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Open account',exact:true}).click();const form=page.locator('#action-form');
+  await form.getByLabel('Account type',{exact:true}).selectOption('BUSINESS');await form.getByLabel('Account holder register',{exact:true}).selectOption(business.user_id);
+  await form.getByLabel('Currency',{exact:true}).selectOption('SECURITIES');
+  for(const label of ['Quality','Short description','ID','ISIN / CUSIP','Counted units','Denomination','Price currency','Issuing price','Market price'])assert.equal(await form.getByLabel(label,{exact:true}).isVisible(),true,label);
+  await form.getByLabel('Quality',{exact:true}).selectOption('BONDS');
+  await form.getByLabel('Short description',{exact:true}).fill('Fixture green bond 2031');await form.getByLabel('ID',{exact:true}).fill('FGB-2031');await form.getByLabel('ISIN / CUSIP',{exact:true}).fill('US0378331005');
+  await form.getByLabel('Counted units',{exact:true}).fill('1.000');await form.getByLabel('Denomination',{exact:true}).fill('1.000');
+  await form.getByLabel('Issuing price (%)',{exact:true}).fill('100');await form.getByLabel('Market price (%)',{exact:true}).fill('98,5');
+  assert.equal(await form.locator('output[name=total]').textContent(),'985.000,00 EUR');
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'the page needs no sideways scrolling');
+  const dialog=await page.locator('#form-dialog').boundingBox();assert.ok(dialog.x>=0&&dialog.x+dialog.width<=width,'the form fits the screen');
+  const start=calls.length;await form.getByRole('button',{name:'Open account',exact:true}).click();await page.getByText('Saved successfully.',{exact:true}).waitFor();
+  assert.equal(calls.length,start+1);assert.equal(calls.at(-1).path,'/api/accounts/open');
+  assert.deepEqual(calls.at(-1).body,{userId:business.user_id,accountType:'BUSINESS',securities:{quality:'BONDS',description:'Fixture green bond 2031',identifier:'FGB-2031',
+   isinCusip:'US0378331005',quantity:'1000',denomination:'1000',currency:'EUR',issuingPrice:'100',marketPrice:'98.5'}});
+  assert.deepEqual(errors,[]);
+ }finally{await page.close();}
+});
 test('the banking form shows server validation beside its field and accepts a corrected retry',async()=>{
  const page=await browser.newPage();let attempts=0;
  try{

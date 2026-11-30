@@ -640,6 +640,8 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
    if(digest(req.headers['x-csrf-token']||'')!==session.csrf_hash)fault('CSRF',null,403);
    if(path==='/api/crypto/institutional-solana-wallet')return send(res,200,await institutionalReceiver(core,actor,true,req.headers['idempotency-key']));
    if((path==='/api/portfolio/register'||path==='/api/portfolio/register/restore')&&!privateDesk)fault('FORBIDDEN',null,403);
+   // A securities account (Open account → Currency "Securities") is saved into the Treasury register, from the bank's own desk as the register is.
+   if(path==='/api/accounts/open'&&body?.securities!==undefined&&!privateDesk)fault('FORBIDDEN',null,403);
    if(path==='/api/portfolio/treasury-book'&&!privateDesk)fault('FORBIDDEN',null,403);
    if(path.startsWith(BANK_CONVERTER_PREFIX+'/')){const result=await converterRequest();return send(res,result.status,result.data);}
    if(privateDesk&&(['/api/crypto/securities/demo-convert','/api/crypto/securities/prepare','/api/crypto/securities/wallet'].includes(path)||path==='/api/crypto/actions/review'&&legacyConversionAction(body.action)))fault('LEGACY_CONVERTER_ARCHIVED',null,403);
