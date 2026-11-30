@@ -23,14 +23,14 @@ export function artModel(node,previous=null){
 // Seconds between two blocks flowing in: one for every real block up to one a second; faster syncs flow faster, never a blur.
 export function flowEvery(rate){return rate>0?rate<=1?1/rate:1/Math.min(24,1+4*Math.log10(rate)):null;}
 
-const speed=rate=>rate>=10?Math.round(rate).toLocaleString('en-US')+' blocks/s':rate>=1?rate.toFixed(1)+' blocks/s'
+const speed=rate=>rate>=10?Math.round(rate).toLocaleString('de-DE')+' blocks/s':rate>=1?rate.toFixed(1).replace('.',',')+' blocks/s'
  :rate>0?'a block every '+Math.round(1/rate)+' s':'';
 // A tapped part's live figure.
 export function artFigure(part,model,words){
  if(part==='geth')return 'Geth · '+words;
  if(part==='lighthouse')return 'Lighthouse · link '+(model.linked?'alive':'quiet');
  if(part==='peers')return [model.peers+' peers',speed(model.rate)].filter(Boolean).join(' · ');
- if(part==='chain')return 'Chain · '+(model.progress*100).toFixed(model.progress<1?1:0)+' %';
+ if(part==='chain')return 'Chain · '+(model.progress*100).toFixed(model.progress<1?1:0).replace('.',',')+' %';
  return ADDRESS+' · '+(model.read?'read '+new Date(model.read).toLocaleTimeString():'not reachable');
 }
 

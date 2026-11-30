@@ -20,15 +20,18 @@ const next=()=>q('form').onsubmit({preventDefault(){}});
 const back=()=>q('[data-back]').click();
 afterEach(()=>{wizard?.close();dom?.window.close();delete globalThis.document;globalThis.FormData=originalFormData;});
 test('sliding popup preserves inputs, displays exact available balance and waits for final Transfer',async()=>{
- const state=setup();fill('from',account.abiq_iban);fill('amount','12.50');
- assert.match(q('[data-balance]').textContent,/1,234,567,890,123,456.12 EUR/);assert.equal(q('[data-back]').hidden,true);
- await next();assert.match(q('.payment-track').className,/step-1/);assert.equal(fields().from.value,account.abiq_iban);assert.equal(fields().amount.value,'12.50');
+ const state=setup();fill('from',account.abiq_iban);
+ // "Only European form must be accepted in all the banking": 12.50 or 1,000.50 keeps the first panel, and nothing is sent.
+ for(const typed of ['12.50','1,000.50','1.000.5']){fill('amount',typed);await next();assert.match(q('.payment-track').className,/step-0/,typed);assert.equal(fields().amount.validity.patternMismatch,true,typed);assert.equal(state.calls.length,0,typed);}
+ fill('amount','12,50');
+ assert.match(q('[data-balance]').textContent,/1\.234\.567\.890\.123\.456,12 EUR/);assert.equal(q('[data-back]').hidden,true);
+ await next();assert.match(q('.payment-track').className,/step-1/);assert.equal(fields().from.value,account.abiq_iban);assert.equal(fields().amount.value,'12,50');
  fill('receiverBic','OTHERGB2LXXX');fill('receiverAccount','000011000102');assert.equal(fields().receiverBic.value,'');await next();assert.match(q('.payment-track').className,/step-2/);
  assert.equal(fields().receiverBic.value,'AVIPTN64XXX');assert.equal(fields().receiverName.value,'Internal Receiver');assert.equal(fields().receiverName.readOnly,true);assert.equal(fields().street.value,address.street);assert.equal(fields().city.value,address.city);assert.equal(fields().street.readOnly,true);assert.equal(fields().country.readOnly,true);
  back();await next();assert.equal(fields().street.value,address.street);await next();fill('reference','Invoice & parts');await next();
- assert.match(q('.payment-track').className,/step-4/);assert.equal(q('[data-message]').textContent,'<message>exact</message>');assert.equal(q('[data-next]').textContent,'Transfer');
+ assert.match(q('.payment-track').className,/step-4/);assert.equal(q('[data-message]').textContent,'<message>exact</message>');assert.match(q('[data-summary]').textContent,/Amount12,50 EUR/);assert.equal(q('[data-next]').textContent,'Transfer');
  assert.equal(state.calls.filter(c=>c.path==='payments/transfer').length,0);
- back();fill('reference','Invoice amended');await next();const reviews=state.calls.filter(c=>c.path==='payments/review');assert.equal(reviews.length,2);assert.notEqual(reviews[0].key,reviews[1].key);assert.equal(reviews[1].body.reference,'Invoice amended');
+ back();fill('reference','Invoice amended');await next();const reviews=state.calls.filter(c=>c.path==='payments/review');assert.equal(reviews.length,2);assert.notEqual(reviews[0].key,reviews[1].key);assert.equal(reviews[1].body.reference,'Invoice amended');assert.equal(reviews[1].body.amount,'12.50');
  await next();assert.equal(state.calls.filter(c=>c.path==='payments/transfer').length,1);assert.equal(q('dialog').open,false);assert.equal(state.refreshes(),1);assert.equal(state.notices[0],'Transfer completed');
 });
 test('field errors return to their panel and prevent advancing or posting a payment',async()=>{

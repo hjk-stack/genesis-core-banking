@@ -30,9 +30,9 @@ test('processing columns follow the supplied register and retain exact amounts, 
   assert.equal(cells.length,heads.length);
   assert.ok(cells[0].querySelector('[role=switch]'));assert.ok(cells[0].querySelector('[data-ip-handler]'));
   assert.match(cells[1].textContent,/Processing bank/);assert.match(cells[2].textContent,/SENDER-IBAN/);
-  assert.match(cells[3].textContent,/199\.999999999999999999/);assert.equal(cells[4].textContent,'EUR');
-  assert.match(cells[5].textContent,/NOSTRO-A/);assert.match(cells[6].textContent,/198\.01/);assert.match(cells[6].textContent,/COMMON-IBAN/);
-  assert.equal(cells[7].textContent,'Beneficiary name');assert.equal(cells[8].textContent,'BENEFICIARY-IBAN');assert.match(cells[9].textContent,/12\.50 %/);
+  assert.match(cells[3].textContent,/199,999999999999999999/);assert.equal(cells[4].textContent,'EUR');
+  assert.match(cells[5].textContent,/NOSTRO-A/);assert.match(cells[6].textContent,/198,01/);assert.match(cells[6].textContent,/COMMON-IBAN/);
+  assert.equal(cells[7].textContent,'Beneficiary name');assert.equal(cells[8].textContent,'BENEFICIARY-IBAN');assert.match(cells[9].textContent,/12,50 %/);
   assert.equal(cells[10].querySelector('textarea').value,processing.manualReport100Digits);assert.equal(cells[10].querySelector('textarea').readOnly,true);
   assert.ok(cells[11].querySelector('[data-ip-proof]'));assert.equal(doc.querySelector('[role=switch]').getAttribute('aria-checked'),'true');
   assert.equal(doc.querySelector('[data-ip-account]').disabled,true);

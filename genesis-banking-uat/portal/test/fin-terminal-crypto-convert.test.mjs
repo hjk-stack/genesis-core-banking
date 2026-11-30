@@ -217,8 +217,8 @@ test('Screen B\'s Fiat-to-Crypto/Stablecoin Selector: each account\'s choice, th
   assert.deepEqual([...choice.querySelectorAll('optgroup')].map(group=>group.label),['EURC (1:1 MiCA Euro Stablecoin)','BTC (Bitcoin)']);
   assert.equal(choice.value,'');
   assert.ok(lines('rates').includes('1 EUR = 1 EURC · MiCA 1:1 · SOLANA'),lines('rates').join('|'));
-  assert.ok(lines('rates').some(line=>/^1 EUR = 0\.0000182\d* BTC · MetaMask · BITCOIN$/.test(line)),lines('rates').join('|'));
-  assert.ok(lines('conversions').some(line=>/ · 250,000\.00 EUR → 249875\.0000 EURC \(SOLANA\) · TX:0x[0-9a-f]{12}\.\.\. · ROBOTIC · IVMS101 ✓ Example Debtor GmbH → Example Treasury Holder$/.test(line)),
+  assert.ok(lines('rates').some(line=>/^1 EUR = 0,0000182\d* BTC · MetaMask · BITCOIN$/.test(line)),lines('rates').join('|'));
+  assert.ok(lines('conversions').some(line=>/ · 250\.000,00 EUR → 249\.875,0000 EURC \(SOLANA\) · TX:0x[0-9a-f]{12}\.\.\. · ROBOTIC · IVMS101 ✓ Example Debtor GmbH → Example Treasury Holder$/.test(line)),
    lines('conversions').join('|'));
   // A choice is kept.
   choice.value=eurc;choice.dispatchEvent(new dom.window.Event('change',{bubbles:true}));

@@ -1,5 +1,7 @@
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
-const money=value=>String(value??'0').replace(/(\.\d*?[1-9])0+$|\.0+$/,'$1');
+import {european} from './european-number.mjs';
+// "Only European form must be accepted in all the banking": 1.234.567,89.
+const money=value=>european(String(value??'0').replace(/(\.\d*?[1-9])0+$|\.0+$/,'$1'));
 const intermediaryValue=value=>{
  const text=String(value??'').trim();
  return /^(?:n\/?a|tba|tbd|none|not applicable|not available|not provided|not recorded|unknown|[-—–]+)$/i.test(text)?'':text;

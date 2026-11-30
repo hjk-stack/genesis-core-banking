@@ -25,8 +25,8 @@ test('a deleted holding stays as a grey tile with its units and one Restore; no 
  const doc=setup(deletedTiles([deleted]));
  assert.equal(doc.querySelector('.treasury-deleted .treasury-group-head h2').textContent,'Deleted holdings');
  assert.equal(doc.querySelector('.treasury-tile strong').textContent,'Example 6.50% Notes 2036');
- assert.equal(doc.querySelector('.treasury-tile-value').textContent,'5,000,000,000.00 USD');
- assert.match(doc.querySelector('.treasury-tile-meta').textContent,/^5,000,000\.00 units · deleted /);
+ assert.equal(doc.querySelector('.treasury-tile-value').textContent,'5.000.000.000,00 USD');
+ assert.match(doc.querySelector('.treasury-tile-meta').textContent,/^5\.000\.000,00 units · deleted /);
  assert.equal(doc.querySelector('[data-position]'),null);
  // One tap restores it: the bank is asked once, and the page refreshes.
  const calls=[],notices=[];let refreshed=0;

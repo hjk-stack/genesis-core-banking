@@ -79,7 +79,7 @@ test('the ledgers: AVISPay PLC\'s account, the NOSTRO and the bank\'s own wallet
  assert.deepEqual([core.label,core.currency,Number(core.balance)],['AVISPay PLC','EUR',1250000]);
  assert.deepEqual([correspondent.institution,correspondent.bic,correspondent.account,correspondent.active,Number(correspondent.balance)],['Example NOSTRO','EXMPDEFFXXX','NOSTRO-EXAMPLE-1',true,1250000]);
  assert.deepEqual(ledgers.wallets.map(item=>[item.currency,item.network,Number(item.balance)]),[['USDC','ETHEREUM',2500.123456]]);
- assert.deepEqual([balance('1250000.000000000000000000'),balance('2500.123456000000000000',8),balance('0'),balance('-12.5')],['1,250,000.00','2,500.123456','0.00','-12.50']);
+ assert.deepEqual([balance('1250000.000000000000000000'),balance('2500.123456000000000000',8),balance('0'),balance('-12.5')],['1.250.000,00','2.500,123456','0,00','-12,50']);
  assert.deepEqual([uptime(0),uptime(65),uptime(3600*26+61)],['00:00:00','00:01:05','26:01:01']);
 });
 
@@ -106,9 +106,9 @@ test('over HTTP and in the terminal: the switch, the running port time while the
   await until(()=>list('nostro').length>0,'the ledgers');
   assert.deepEqual([stp.textContent,stp.dataset.state,stp.getAttribute('aria-pressed')],['MANUAL INTERVENTION: LOCKED','LOCKED','false']);
   assert.match(clock.textContent,/^● AUTO-LISTENING: 00:01:0\d · mTLS 1\.3 · 127\.0\.0\.1:8443$/);assert.equal(clock.dataset.state,'LISTENING');
-  assert.ok(list('coreBanking').includes('AVISPay PLC · '+(await fin.accounts(admin)).bookingAccounts.find(item=>item.accountId===suspense.id).iban+'1,250,000.00 EUR'));
-  assert.deepEqual(list('nostro'),['Example NOSTRO · EXMPDEFFXXX · NOSTRO-EXAMPLE-11,250,000.00 EUR']);
-  assert.deepEqual(list('wallets'),['ETHEREUM2,500.123456 USDC']);
+  assert.ok(list('coreBanking').includes('AVISPay PLC · '+(await fin.accounts(admin)).bookingAccounts.find(item=>item.accountId===suspense.id).iban+'1.250.000,00 EUR'));
+  assert.deepEqual(list('nostro'),['Example NOSTRO · EXMPDEFFXXX · NOSTRO-EXAMPLE-11.250.000,00 EUR']);
+  assert.deepEqual(list('wallets'),['ETHEREUM2.500,123456 USDC']);
   stp.click();
   await until(()=>stp.dataset.state==='ACTIVE','the switch');
   assert.deepEqual([stp.textContent,stp.getAttribute('aria-pressed'),(await fin.telemetry(admin)).roboticStp],['ROBOTIC STP: ACTIVE','true',true]);

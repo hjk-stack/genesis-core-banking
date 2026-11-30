@@ -9,7 +9,8 @@ export function uptime(seconds){const s=Math.max(0,Math.floor(seconds));return t
 export function balance(value,decimals=2){
  const [whole='0',fraction='']=String(value??'0').replace(/^-/,'').split('.'),negative=String(value).startsWith('-');
  const kept=decimals===2?fraction.padEnd(2,'0').slice(0,2):fraction.slice(0,8).replace(/0+$/,'');
- return (negative?'-':'')+whole.replace(/\B(?=(\d{3})+(?!\d))/g,',')+(kept?'.'+kept:'');
+ // "Only European form must be accepted in all the banking": 1.234.567,89.
+ return (negative?'-':'')+whole.replace(/\B(?=(\d{3})+(?!\d))/g,'.')+(kept?','+kept:'');
 }
 
 export function createFinSettlement({root=document,request,view=root.defaultView||globalThis}){

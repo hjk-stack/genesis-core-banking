@@ -26,10 +26,10 @@ test('the node\'s line is the last thing on the FinTerminal\'s last page, and on
 });
 
 test('its words: caught up, syncing, starting, behind, or not reachable',()=>{
- assert.equal(nodeWords(NODE),'Caught up at block 23,456,789');
- assert.equal(nodeWords({state:'syncing',block:100,highest:23456789}),'Syncing, block 100 of 23,456,789');
+ assert.equal(nodeWords(NODE),'Caught up at block 23.456.789');
+ assert.equal(nodeWords({state:'syncing',block:100,highest:23456789}),'Syncing, block 100 of 23.456.789');
  assert.equal(nodeWords({state:'starting',block:0}),'Starting, no blocks yet');
- assert.equal(nodeWords({state:'behind',block:23456000}),'Behind, at block 23,456,000');
+ assert.equal(nodeWords({state:'behind',block:23456000}),'Behind, at block 23.456.000');
  for(const node of [undefined,null,{},{state:'unreachable'},{state:'example'}])assert.equal(nodeWords(node),'Not reachable');
 });
 
@@ -65,7 +65,7 @@ test('↻ at the end of the line reads the node at once and turns until the answ
  button.click();await settle();assert.equal(asked.length,2,'a tap while that question is out asks nothing more');
  waiting.shift().resolve({node:{state:'syncing',block:17477944,highest:26521505,peers:8,latestBlockAt:null,checkedAt:null}});await settle();
  assert.equal(turning(),false,'it stops with the answer');
- assert.deepEqual([box.dataset.state,box.querySelector('[data-fin-node-state]').textContent],['syncing','Syncing, block 17,477,944 of 26,521,505']);
+ assert.deepEqual([box.dataset.state,box.querySelector('[data-fin-node-state]').textContent],['syncing','Syncing, block 17.477.944 of 26.521.505']);
  // On its own, a tap asks at once; a refused question stops it too, and says so.
  button.click();await settle();assert.deepEqual(asked.slice(2),['/api/fin-terminal/node?fresh=1']);assert.equal(turning(),true);
  waiting.shift().reject(Object.assign(new Error('example refusal'),{status:503}));await settle();
@@ -84,10 +84,10 @@ test('asked when the last page is shown, every 30 seconds while it stays in view
  assert.deepEqual(asked,[],'nothing is asked while the last page is not shown');
  page.hidden=false;await settle();
  assert.deepEqual(asked,[['GET','/api/fin-terminal/node']]);assert.deepEqual([...timers.values()].map(timer=>timer.ms),[30000]);
- const [shown,words,detail]=state();assert.deepEqual([shown,words],['synced','Caught up at block 23,456,789']);
+ const [shown,words,detail]=state();assert.deepEqual([shown,words],['synced','Caught up at block 23.456.789']);
  assert.match(detail,/^25 peers · latest block .+ · checked .+$/);
  answer={node:{state:'syncing',block:16470672,highest:26521505,peers:8,latestBlockAt:null,checkedAt:null}};await tick();
- assert.deepEqual(state(),['syncing','Syncing, block 16,470,672 of 26,521,505','8 peers']);
+ assert.deepEqual(state(),['syncing','Syncing, block 16.470.672 of 26.521.505','8 peers']);
  answer={node:{state:'unreachable',checkedAt:NODE.checkedAt}};await tick();assert.deepEqual(state(),['unreachable','Not reachable','']);
  answer=Object.assign(new Error('example refusal'),{status:503});await tick();assert.deepEqual(state(),['unreachable','Not reachable','']);
  page.hidden=true;await settle();assert.equal(timers.size,0,'leaving the last page stops the questions');

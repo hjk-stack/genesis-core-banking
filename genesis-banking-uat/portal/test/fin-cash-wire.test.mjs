@@ -135,7 +135,7 @@ test('Execute & Dispatch: the pacs.008 reaches the peer, settled on the NOSTRO; 
   ['OUT','pacs.008.001.08',form.businessMessageId,'DELIVERED',[order.uetr],'250000.00 EUR -> '+BENEFICIARY+' · NOSTRO & Core Synced',true]);
  assert.deepEqual([answer.direction,answer.answerTo,answer.type,answer.businessMessageId,answer.status,answer.event,answer.parameters],
   ['IN',out.messageId,'pacs.002.001.10','PEERSTS0001','ACK','ACSC',[order.uetr]]);
- assert.match(streamLine(out),new RegExp('^>>> \\[[^\\]]+ UTC\\] IP pacs\\.008 SENT \\(Seq #\\d{6}\\) · 250000\\.00 EUR -> '+BENEFICIARY+' · NOSTRO & Core Synced$'));
+ assert.match(streamLine(out),new RegExp('^>>> \\[[^\\]]+ UTC\\] IP pacs\\.008 SENT \\(Seq #\\d{6}\\) · 250\\.000,00 EUR -> '+BENEFICIARY+' · NOSTRO & Core Synced$'));
  assert.match(streamLine(answer),/^<<< \[[^\]]+ UTC\] PEER pacs\.002 ACSC$/);
  assert.deepEqual((await peers.messages(admin,'EXAMPLE_TLS_PEER')).messages.slice(-2),result.messages);
  assert.equal((await pool.query("SELECT count(*)::int AS n FROM avis_core_v2.operation_audit WHERE operation='FIN_OUTGOING_DISPATCHED' AND resource_id=$1",[order.uetr])).rows[0].n,1);
@@ -175,7 +175,7 @@ test('a peer server not reached gives the money back at once; one that took the 
  let start=await money(),order=wire({amount:'1000.00'}),result=await peers.dispatch(admin,owner,'EXAMPLE_ISO_PEER',order);
  assert.equal(result.wire.status,'RETURNED');assert.deepEqual(moved(start,await money()),{account:'0.00',nostro:'0.00',held:'0.00',suspense:'0.00'});
  assert.deepEqual(result.messages.map(message=>[message.status,message.error]),[['FAILED','ECONNREFUSED']]);
- assert.match(streamLine(result.messages[0]),/^>>> \[[^\]]+ UTC\] IP pacs\.008 NOT DELIVERED \(Seq #\d{6}\) · connection refused \(ECONNREFUSED\) · 1000\.00 EUR -> \S+ · returned to the account$/);
+ assert.match(streamLine(result.messages[0]),/^>>> \[[^\]]+ UTC\] IP pacs\.008 NOT DELIVERED \(Seq #\d{6}\) · connection refused \(ECONNREFUSED\) · 1\.000,00 EUR -> \S+ · returned to the account$/);
  // Taken, then: no answer, technically accepted only (ACTC), or an answer about another transfer - held, its NOSTRO cash reserved.
  for(const [answerWith,peerStatus] of [[()=>null,null],[xml=>status(xml,'ACTC'),'ACTC'],[xml=>status(xml,'ACSC',{uetr:newUetr()}),null]]){
   reply=answerWith;start=await money();order=wire({amount:'1000.00'});result=await peers.dispatch(admin,owner,'EXAMPLE_TLS_PEER',order);
@@ -215,7 +215,7 @@ test('a wire whose finishing failed after it left is finished at the next Execut
  row=await kept(third.uetr);assert.deepEqual([row.status,row.settle_journal_id],['HELD',null]);
  assert.deepEqual(moved(before,await money()),{account:'-10.00',nostro:'-10.00',held:'0.00',suspense:'0.00'});
  const held=(await peers.messages(admin,'EXAMPLE_TLS_PEER')).messages.find(message=>message.messageId===row.message_id);
- assert.match(streamLine(held),/^>>> \[[^\]]+ UTC\] IP pacs\.008 NO RESULT \(Seq #\d{6}\) · 20\.00 EUR -> \S+ · held in suspense$/);
+ assert.match(streamLine(held),/^>>> \[[^\]]+ UTC\] IP pacs\.008 NO RESULT \(Seq #\d{6}\) · 20,00 EUR -> \S+ · held in suspense$/);
  // Neither goes twice.
  for(const order of [first,third])await assert.rejects(peers.dispatch(admin,owner,'EXAMPLE_TLS_PEER',order),refused('FIN_UETR_DUPLICATE',409));
  assert.equal(received.length,4);
@@ -353,28 +353,31 @@ test('Screen B\'s Cash Wire: the peer servers of every type and the EUR accounts
   assert.equal($('[data-fin-wire-pins]').hidden,true);assert.equal($('[data-fin-wire-stream]').hidden,true);
   // Sent: the pacs.008 and the peer's pacs.002 under the button, and the order's fields cleared.
   received.length=0;reply=xml=>status(xml,'ACSC');
-  $('[data-fin-wire-peer]').value='EXAMPLE_TLS_PEER';fill({'[data-fin-wire-amount]':'500.00','[data-fin-wire-name]':'Example Creditor SARL','[data-fin-wire-iban]':BENEFICIARY});
+  $('[data-fin-wire-peer]').value='EXAMPLE_TLS_PEER';fill({'[data-fin-wire-amount]':'500,00','[data-fin-wire-name]':'Example Creditor SARL','[data-fin-wire-iban]':BENEFICIARY});
   button.click();await until(()=>lines().length===2&&!button.disabled,'the answer');
-  assert.match(lines()[0],new RegExp('^>>> \\[[^\\]]+ UTC\\] IP pacs\\.008 SENT \\(Seq #\\d{6}\\) · 500\\.00 EUR -> '+BENEFICIARY+' · NOSTRO & Core Synced$'));
+  assert.match(lines()[0],new RegExp('^>>> \\[[^\\]]+ UTC\\] IP pacs\\.008 SENT \\(Seq #\\d{6}\\) · 500,00 EUR -> '+BENEFICIARY+' · NOSTRO & Core Synced$'));
   assert.match(lines()[1],/^<<< \[[^\]]+ UTC\] PEER pacs\.002 ACSC$/);
   assert.deepEqual(['[data-fin-wire-amount]','[data-fin-wire-name]','[data-fin-wire-iban]'].map(selector=>$(selector).value),['','','']);
   const first=JSON.parse(asked.findLast(request=>request.path.endsWith('/transfers')).body);
   assert.deepEqual(Object.keys(first).sort(),['amount','bookingAccountId','creditorIban','creditorName','uetr']);assert.equal(received.length,1);
   // A refusal shows with its field marked; what was written stays.
-  fill({'[data-fin-wire-amount]':'1.234','[data-fin-wire-name]':'Example Creditor SARL','[data-fin-wire-iban]':BENEFICIARY});button.click();
+  // "Only European form must be accepted in all the banking": 500.50 or 1,000.50 turns red at once, and nothing is sent.
+  for(const typed of ['500.50','1,000.50']){const before=asked.length;fill({'[data-fin-wire-amount]':typed});button.click();
+   assert.deepEqual([$('[data-fin-wire-amount]').getAttribute('aria-invalid'),asked.length,button.disabled],['true',before,false],typed);}
+  fill({'[data-fin-wire-amount]':'1,234','[data-fin-wire-name]':'Example Creditor SARL','[data-fin-wire-iban]':BENEFICIARY});button.click();
   await until(()=>!$('[data-fin-wire-problem]').hidden&&!button.disabled,'the refusal');
   assert.equal($('[data-fin-wire-problem]').textContent,'Enter the amount in EUR, above zero, with at most two decimals.');
   assert.equal($('[data-fin-wire-amount]').getAttribute('aria-invalid'),'true');assert.equal($('[data-fin-wire-iban]').value,BENEFICIARY);
   // 4-Eyes switched on meanwhile: the PINs are asked, shown with their holders, sent with the order and cleared at once.
   await pool.query('DELETE FROM avis_core_v2.fin_terminal_pins');
   await access.setPin(admin,owner,{slot:1,pin:'135790'});await access.setPin(admin,officer,{slot:2,pin:'246802'});await access.fourEyes(admin,owner,{on:true});
-  fill({'[data-fin-wire-amount]':'600.00'});button.click();
+  fill({'[data-fin-wire-amount]':'600,00'});button.click();
   await until(()=>!$('[data-fin-wire-pins]').hidden&&!button.disabled,'the PIN fields');
   assert.equal($('[data-fin-wire-problem]').textContent,'Enter a PIN of 6 to 12 digits.');
   assert.deepEqual([...doc.querySelectorAll('[data-fin-wire-pin]')].map(input=>input.placeholder),['PIN 1 · Example Owner','PIN 2 · Example Officer']);
   fill({'[data-fin-wire-pin="1"]':'135790','[data-fin-wire-pin="2"]':'246802'});button.click();
   assert.deepEqual([...doc.querySelectorAll('[data-fin-wire-pin]')].map(input=>input.value),['','']);
-  await until(()=>lines().length===2&&lines()[0].includes('600.00 EUR')&&!button.disabled,'the second answer');
+  await until(()=>lines().length===2&&lines()[0].includes('600,00 EUR')&&!button.disabled,'the second answer');
   assert.equal($('[data-fin-wire-problem]').hidden,true);assert.equal(received.length,2);
   const second=JSON.parse(asked.findLast(request=>request.path.endsWith('/transfers')).body);assert.deepEqual([second.pin1,second.pin2],['135790','246802']);
   assert.notEqual(second.uetr,first.uetr);
@@ -494,11 +497,11 @@ test('Screen 1\'s Transact: closed until the message passes Validate XML with it
   await until(()=>$('[data-fin-choice="nostroAccountId"]').value===nostro.id,'the default NOSTRO');
   pick('[data-fin-peer-server]','EXAMPLE_TLS_PEER');pick('[data-fin-choice="bookingAccountId"]',account.accountId);
   assert.deepEqual([field('receiverBic').value,field('settlement').value,field('settlementAccount').value],['','INDA','NOSTRO-EXAMPLE-1']);
-  for(const [name,value] of Object.entries({senderBic:BANK,receiverBic:PEER,amount:'40.00',creditorName:'Example Creditor SARL',creditorIban:BENEFICIARY,creditorAgentBic:PEER}))type(name,value);
+  for(const [name,value] of Object.entries({senderBic:BANK,receiverBic:PEER,amount:'40,00',creditorName:'Example Creditor SARL',creditorIban:BENEFICIARY,creditorAgentBic:PEER}))type(name,value);
   assert.equal(transact.disabled,true,'not before Validate XML');
   $('[data-fin-validate]').click();await until(()=>$('[data-fin-xsd]').textContent==='XSD: PASSED'&&!transact.disabled,'the check');
   // Changed after its check: closed again until it is checked again.
-  type('amount','41.00');assert.equal(transact.disabled,true);
+  type('amount','41,00');assert.equal(transact.disabled,true);
   $('[data-fin-validate]').click();await until(()=>!transact.disabled,'the second check');
   // Pressed twice: it shows it is pressed until the bank answered, and the transaction goes once.
   received.length=0;reply=xml=>status(xml,'ACSC');let release;held=new Promise(resolve=>{release=resolve;});
@@ -511,7 +514,7 @@ test('Screen 1\'s Transact: closed until the message passes Validate XML with it
   assert.deepEqual(Object.keys(JSON.parse(sent[0].body)).sort(),['direction','form','selection']);
   assert.deepEqual([transact.hidden,transact.hasAttribute('aria-busy'),$('[data-fin-save]').hidden,$('[data-fin-direction]').disabled],[true,false,true,true]);
   // It shows at once in the Peer Server's stream.
-  await until(()=>[...doc.querySelectorAll('[data-fin-peer-stream] li')].some(item=>item.textContent.includes('41.00 EUR')),'the stream');
+  await until(()=>[...doc.querySelectorAll('[data-fin-peer-stream] li')].some(item=>item.textContent.includes('41,00 EUR')),'the stream');
  }finally{held=null;dom.window.close();await new Promise(resolve=>server.close(resolve));}
 });
 
@@ -566,7 +569,7 @@ test('Debit: the direct debit goes to the debtor\'s bank\'s Peer Server under th
  const [out,answer]=result.messages;
  assert.deepEqual([out.direction,out.type,out.status,out.parameters,out.text,answer.answerTo,answer.type,answer.status,answer.event],
   ['OUT','pacs.003.001.08','DELIVERED',[order.form.uetr],'DEBIT 300.00 EUR <- '+DEBTOR+' · NOSTRO & Core Synced',out.messageId,'pacs.002.001.10','ACK','ACSC']);
- assert.match(streamLine(out),new RegExp('^>>> \\[[^\\]]+ UTC\\] IP pacs\\.003 SENT \\(Seq #\\d{6}\\) · DEBIT 300\\.00 EUR <- '+DEBTOR+' · NOSTRO & Core Synced$'));
+ assert.match(streamLine(out),new RegExp('^>>> \\[[^\\]]+ UTC\\] IP pacs\\.003 SENT \\(Seq #\\d{6}\\) · DEBIT 300,00 EUR <- '+DEBTOR+' · NOSTRO & Core Synced$'));
  assert.match(streamLine(answer),/^<<< \[[^\]]+ UTC\] PEER pacs\.002 ACSC$/);
  assert.deepEqual((await pool.query('SELECT operation,actor_id FROM avis_core_v2.operation_audit WHERE resource_id=ANY($1::text[]) ORDER BY operation',
   [[order.form.uetr,row.booked_journal_id]])).rows,[{operation:'FIN_DEBIT_BOOKED',actor_id:admin.id},{operation:'FIN_DEBIT_SENT',actor_id:admin.id}]);
@@ -746,7 +749,7 @@ test('Screen 1\'s Debit: the message type and the mandate go with it, the accoun
   assert.deepEqual([field('messageType').value,mandate.hidden,transact.hidden,transact.disabled],['pacs.003.001.08',false,false,true]);
   assert.deepEqual(['debtorName','debtorIban','debtorAgentBic','creditorName','creditorIban','creditorAgentBic','receiverBic','settlement','settlementAccount'].map(name=>field(name).value),
    ['','','',account.institution,account.iban,account.bic,'','INDA','NOSTRO-EXAMPLE-1']);
-  for(const [name,value] of Object.entries({senderBic:BANK,receiverBic:PEER,amount:'25.00',debtorName:'Example Debtor GmbH',debtorIban:DEBTOR,debtorAgentBic:PEER,
+  for(const [name,value] of Object.entries({senderBic:BANK,receiverBic:PEER,amount:'25,00',debtorName:'Example Debtor GmbH',debtorIban:DEBTOR,debtorAgentBic:PEER,
    mandateId:'MANDATE-EXAMPLE-0002',mandateSignatureDate:'2026-10-02'}))type(name,value);
   assert.match($('[data-fin-xml]').value,/<FIToFICstmrDrctDbt>[\s\S]*<MndtId>MANDATE-EXAMPLE-0002<\/MndtId>\s*<DtOfSgntr>2026-10-02<\/DtOfSgntr>/);
   $('[data-fin-validate]').click();await until(()=>$('[data-fin-xsd]').textContent==='XSD: PASSED'&&!transact.disabled,'the check');
@@ -757,8 +760,8 @@ test('Screen 1\'s Debit: the message type and the mandate go with it, the accoun
   const sent=asked.filter(request=>request.path.endsWith('/transact'));
   assert.deepEqual([sent.length,sent[0].path,JSON.parse(sent[0].body).direction,received.length],[1,'/api/fin-terminal/peers/EXAMPLE_TLS_PEER/transact','DEBIT',1]);
   assert.deepEqual([transact.hidden,$('[data-fin-save]').hidden,$('[data-fin-direction]').disabled,field('messageType').disabled],[true,true,true,true]);
-  await until(()=>[...doc.querySelectorAll('[data-fin-peer-stream] li')].some(item=>/IP pacs\.003 SENT .*DEBIT 25\.00 EUR/.test(item.textContent)),'the stream');
-  assert.ok([...doc.querySelectorAll('[data-fin-drafts] option')].some(option=>/Debit SETTLED · 25\.00 EUR · Example Debtor GmbH/.test(option.textContent)),'listed with its debtor');
+  await until(()=>[...doc.querySelectorAll('[data-fin-peer-stream] li')].some(item=>/IP pacs\.003 SENT .*DEBIT 25,00 EUR/.test(item.textContent)),'the stream');
+  assert.ok([...doc.querySelectorAll('[data-fin-drafts] option')].some(option=>/Debit SETTLED · 25,00 EUR · Example Debtor GmbH/.test(option.textContent)),'listed with its debtor');
   // A new message is a credit transfer again; the direct debit chosen as its type turns it to a Debit, and back, without the mandate.
   $('[data-fin-new]').click();await until(()=>$('[data-fin-draft-state]').textContent==='New message','a new message');
   assert.deepEqual([field('messageType').value,mandate.hidden,$('[data-fin-direction]').value],['pacs.008.001.08',true,'OUTGOING']);

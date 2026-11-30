@@ -70,11 +70,11 @@ for(const width of [260,390,820,1440])test('Screen B\'s Cash Wire on '+(width<50
   // The three types, each with its peer server (the bank owner: "Peer service selector is missing IP to IP, API, ISO20022").
   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('[data-fin-wire-peer] optgroup')].map(group=>[group.label,[...group.children].map(option=>option.textContent)])),
    [['IP-to-IP',['EXAMPLE-FRANKFURT-GW01 · SMPLFRPPXXX · EUR']],['API',['EXAMPLE-PARIS-API · SMPLFRPPXXX · EUR']],['ISO 20022',['EXAMPLE-ZURICH-ISO20022 · SMPLFRPPXXX · EUR']]]);
-  await panel.locator('[data-fin-wire-amount]').fill('2500.00');await panel.locator('[data-fin-wire-name]').fill('Example Creditor SARL');
+  await panel.locator('[data-fin-wire-amount]').fill('2.500,00');await panel.locator('[data-fin-wire-name]').fill('Example Creditor SARL');
   await panel.locator('[data-fin-wire-iban]').fill(BENEFICIARY);
   await send.click();await panel.locator('[data-fin-wire-stream] li').nth(1).waitFor();
   const lines=await panel.locator('[data-fin-wire-stream] li').allTextContents();
-  assert.match(lines[0],/IP pacs\.008 SENT .* 2500\.00 EUR -> FR\S+ · NOSTRO & Core Synced$/);assert.match(lines[1],/PEER pacs\.002 ACSC$/);
+  assert.match(lines[0],/IP pacs\.008 SENT .* 2\.500,00 EUR -> FR\S+ · NOSTRO & Core Synced$/);assert.match(lines[1],/PEER pacs\.002 ACSC$/);
   // Every control and the stream inside the window, nothing sideways, the controls a finger can hit.
   const boxes=await page.evaluate(()=>[...document.querySelectorAll('[data-fin-wire] :is(select,input:not([type=password]),button,li)')].map(node=>{const box=node.getBoundingClientRect();
    return {name:node.dataset.finWireSend!==undefined?'send':node.tagName,left:box.left,right:box.right,height:box.height};}));

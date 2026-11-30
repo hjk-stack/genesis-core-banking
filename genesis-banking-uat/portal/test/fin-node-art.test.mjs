@@ -17,7 +17,7 @@ async function terminal(){
 
 test('it draws the readings alone: colour, peers, the chain grown to block X of Y, and the measured speed',()=>{
  assert.deepEqual(artModel(FIRST),{state:'syncing',colour:0xf59f0b,block:16466532,highest:26521505,peers:8,progress:16466532/26521505,rate:null,linked:true,read:Date.parse(AT)});
- const next=artModel(NEXT,FIRST);assert.equal(next.rate,138,'4,140 blocks in 30 seconds');assert.equal(next.progress,16470672/26521505);
+ const next=artModel(NEXT,FIRST);assert.equal(next.rate,138,'4.140 blocks in 30 seconds');assert.equal(next.progress,16470672/26521505);
  const synced=artModel({state:'synced',block:26521505,peers:25,checkedAt:LATER});
  assert.deepEqual([synced.colour,synced.progress,synced.linked,synced.peers],[0x34d399,1,true,25]);
  const starting=artModel({state:'starting',block:0,peers:6,checkedAt:AT});assert.deepEqual([starting.colour,starting.progress,starting.linked],[0xf59f0b,0,false]);
@@ -37,11 +37,11 @@ test('blocks flow in at the measured speed: one for each real block, more while 
 });
 
 test('a tapped part shows its live figure',()=>{
- const model=artModel(NEXT,FIRST),words='Syncing, block 16,470,672 of 26,521,505';
- assert.equal(artFigure('geth',model,words),'Geth · Syncing, block 16,470,672 of 26,521,505');
+ const model=artModel(NEXT,FIRST),words='Syncing, block 16.470.672 of 26.521.505';
+ assert.equal(artFigure('geth',model,words),'Geth · Syncing, block 16.470.672 of 26.521.505');
  assert.equal(artFigure('lighthouse',model,words),'Lighthouse · link alive');
  assert.equal(artFigure('peers',model,words),'8 peers · 138 blocks/s');
- assert.equal(artFigure('chain',model,words),'Chain · 62.1 %');
+ assert.equal(artFigure('chain',model,words),'Chain · 62,1 %');
  assert.match(artFigure('bank',model,words),/^eth-node\.genesis\.internal · read .+$/);
  const caughtUp=artModel({state:'synced',block:26521507,peers:25,checkedAt:LATER},{state:'synced',block:26521505,checkedAt:AT});
  assert.deepEqual([artFigure('peers',caughtUp,''),artFigure('chain',caughtUp,'')],['25 peers · a block every 15 s','Chain · 100 %']);
@@ -59,7 +59,7 @@ test('it sits in the node box under the line and fetches three.js from the bank 
  assert.ok(!/https?:\/\//.test(source),'no outside address');
  let loads=0;const view={WebGLRenderingContext:function(){},requestAnimationFrame:()=>1,cancelAnimationFrame(){},setTimeout,clearTimeout};
  const artwork=createFinNodeArt({root:doc,view,load:async()=>{loads++;throw new Error('example: no WebGL here');}});
- artwork.reading(NEXT,'Syncing, block 16,470,672 of 26,521,505');artwork.run(false);await settle();
+ artwork.reading(NEXT,'Syncing, block 16.470.672 of 26.521.505');artwork.run(false);await settle();
  assert.equal(loads,0,'nothing fetched while the last page is not shown');
  artwork.run(true);artwork.run(false);artwork.run(true);await settle();assert.equal(loads,1,'fetched once');
  assert.equal(art.hidden,true,'a device that cannot draw it keeps no empty box');
@@ -79,7 +79,7 @@ test('the line hands each answer to the artwork and runs it only while the last 
  createFinNode({root:doc,request:async()=>{if(answer instanceof Error)throw answer;return answer;},view,art}).start();await settle();
  assert.deepEqual(calls,[['run',false]]);
  page.hidden=false;await settle();
- assert.deepEqual(calls.slice(1),[['run',true],['reading','syncing','Syncing, block 16,470,672 of 26,521,505']]);
+ assert.deepEqual(calls.slice(1),[['run',true],['reading','syncing','Syncing, block 16.470.672 of 26.521.505']]);
  answer=new Error('example refusal');[...timers.values()][0].fn();await settle();assert.deepEqual(calls.at(-1),['reading',null,'Not reachable']);
  page.hidden=true;await settle();assert.deepEqual(calls.at(-1),['run',false]);
  Object.defineProperty(doc,'visibilityState',{value:'hidden',configurable:true});page.hidden=false;await settle();

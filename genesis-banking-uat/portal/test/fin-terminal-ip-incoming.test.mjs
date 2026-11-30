@@ -110,8 +110,8 @@ test('a peer\'s credit transfer over IP is booked at once on the NOSTRO and AVIS
  assert.deepEqual([sent.direction,sent.status,sent.message_type,sent.event_code,sent.event_parameters,sent.event_text,sent.content],
   ['OUT','DELIVERED','pacs.002.001.10','ACSC',[form.uetr],'CORE_BANKING_&_NOSTRO:+1250000.00 EUR',answer]);
  const lines=(await peers.messages(admin,'EXAMPLE_PEER')).messages.slice(-2).map(streamLine);
- assert.match(lines[0],/^<<< \[[0-9: -]+ UTC\] PEER pacs\.008 \(Seq #\d{6}\) · RECEIVED 1250000\.00 EUR -> CORE_BANKING_&_NOSTRO:\+1250000\.00 EUR$/);
- assert.match(lines[1],/^>>> \[[0-9: -]+ UTC\] ANSWER pacs\.002 ACSC SENT \(Seq #\d{6}\) · CORE_BANKING_&_NOSTRO:\+1250000\.00 EUR$/);
+ assert.match(lines[0],/^<<< \[[0-9: -]+ UTC\] PEER pacs\.008 \(Seq #\d{6}\) · RECEIVED 1\.250\.000,00 EUR -> CORE_BANKING_&_NOSTRO:\+1\.250\.000,00 EUR$/);
+ assert.match(lines[1],/^>>> \[[0-9: -]+ UTC\] ANSWER pacs\.002 ACSC SENT \(Seq #\d{6}\) · CORE_BANKING_&_NOSTRO:\+1\.250\.000,00 EUR$/);
  // The same transfer again: answered as before, booked once.
  const [again]=await exchange([message]);
  assert.deepEqual([value(again,'TxSts'),value(again,'OrgnlUETR')],['ACSC',form.uetr]);

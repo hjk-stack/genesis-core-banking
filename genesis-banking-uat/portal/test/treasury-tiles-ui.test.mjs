@@ -39,8 +39,8 @@ test('the Treasury\'s Securities are tiles of securities alone, each opening its
  assert.equal(doc.querySelector('.treasury-group-head span').textContent,'2 holdings');
  assert.deepEqual(texts(doc,'.treasury-tile strong'),['Example PLC','Example 6.50% Notes 2036']);
  assert.deepEqual([...doc.querySelectorAll('.treasury-tile-open')].map(b=>b.dataset.position),['position-stock','position-note']);
- assert.deepEqual(texts(doc,'.treasury-tile-value'),['100,000,000.00 CHF','5,000,000.00 USD']);
- assert.deepEqual(texts(doc,'.treasury-tile-meta'),['100,000,000.00 units','5,000,000.00 units · XS0000000000']);
+ assert.deepEqual(texts(doc,'.treasury-tile-value'),['100.000.000,00 CHF','5.000.000,00 USD']);
+ assert.deepEqual(texts(doc,'.treasury-tile-meta'),['100.000.000,00 units','5.000.000,00 units · XS0000000000']);
  assert.deepEqual([...doc.querySelectorAll('.treasury-tile-actions')].map(group=>texts(group,'button')),[['Buy','Sell'],['Buy','Sell']]);
  assert.doesNotMatch(doc.body.innerHTML,/AG|stock register/i);
  // The coins are left out of the securities everywhere, the customers' table included.
@@ -53,15 +53,15 @@ test('the coins are tiles of their own under Coins Holdings, and a tap opens a c
  const doc=setup(coinTiles(coins));
  assert.equal(doc.querySelector('.treasury-group-head h2').textContent,'Coins Holdings');
  assert.deepEqual([...doc.querySelectorAll('.treasury-tile-open')].map(b=>b.dataset.coin),['AG|ETHEREUM','ETH|ETHEREUM']);
- assert.deepEqual(texts(doc,'.treasury-tile-value'),['10,000,000,000.00','0.00']);
- assert.deepEqual(texts(doc,'.treasury-tile-meta'),['2,000.00 reserved','0.00 reserved']);
+ assert.deepEqual(texts(doc,'.treasury-tile-value'),['10.000.000.000,00','0,00']);
+ assert.deepEqual(texts(doc,'.treasury-tile-meta'),['2.000,00 reserved','0,00 reserved']);
  const manager=createPortfolio({api:async()=>{throw Error('no request expected');},getRows:async()=>{},data:view=>({portfolio:coins})[view]||[],
   refresh:async()=>{},notice:()=>{},isAdmin:()=>true});
  manager.bind(doc.querySelector('main'));
  doc.querySelector('[data-coin="AG|ETHEREUM"]').click();await new Promise(resolve=>setImmediate(resolve));
  const dialog=doc.querySelector('#portfolio-dialog');
  assert.equal(dialog.open,true);assert.equal(dialog.querySelector('h2').textContent,'AG · ETHEREUM');
- assert.equal(detail(dialog,'Available holdings').textContent,'10,000,000,000.00');assert.equal(detail(dialog,'Reserved holdings').textContent,'2,000.00');
+ assert.equal(detail(dialog,'Available holdings').textContent,'10.000.000.000,00');assert.equal(detail(dialog,'Reserved holdings').textContent,'2.000,00');
  const contract=detail(dialog,'Historical smart contract').querySelector('a');
  assert.equal(contract.textContent,'example-contract');assert.equal(contract.getAttribute('rel'),'noopener noreferrer');
  assert.equal(detail(dialog,'Historical wallet address').textContent,'example-wallet');

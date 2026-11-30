@@ -57,7 +57,7 @@ test('empty catalogue collects explicit security metadata and prices before link
  const ui=fixture();await ui.open();let form=ui.form();
  assert.equal(ui.writes().length,0);assert.equal(form.elements.securityId.options.length,1);
  assert.equal(form.elements.issuingPrice.value,'');assert.equal(form.elements.marketPrice.value,'');
- assert.match(form.querySelector('[data-treasury-source]').textContent,/30000000000/);
+ assert.match(form.querySelector('[data-treasury-source]').textContent,/30\.000\.000\.000/);
  await submit(form);assert.equal(ui.writes().length,0,'missing security and prices cannot submit');
  form.querySelector('[data-source-add-security]').click();form=ui.form();
  assert.equal(form.elements.name.value,source.asset_name);assert.equal(form.elements.name.readOnly,false);
@@ -72,7 +72,9 @@ test('empty catalogue collects explicit security metadata and prices before link
  assert.equal(form.elements.issuingPrice.value,'');assert.equal(form.elements.marketPrice.value,'');
  assert.match(form.querySelector('[data-source-metadata]').textContent,/CurrencyCHF/);
  await submit(form);assert.equal(ui.writes().length,1,'security save does not invent prices or register the holding');
- set(form,'issuingPrice','0.123456789012345678');set(form,'marketPrice','1.000000000000000001');await submit(form);
+ // "Only European form must be accepted in all the banking": a point as the decimal sign, or a US form, is refused and nothing is sent.
+ for(const typed of ['0.123456789012345678','1,000.5']){set(form,'issuingPrice',typed);set(form,'marketPrice','1,000000000000000001');await submit(form);assert.equal(form.elements.issuingPrice.validity.patternMismatch,true,typed);assert.equal(ui.writes().length,1,typed+' sends nothing');}
+ set(form,'issuingPrice','0,123456789012345678');set(form,'marketPrice','1,000000000000000001');await submit(form);
  const linked=ui.writes()[1];assert.equal(linked.path,'portfolio/treasury-source');
  assert.deepEqual(linked.input,{bookingId:BOOKING,securityId:SECURITY,issuingPrice:'0.123456789012345678',marketPrice:'1.000000000000000001'});
  assert.deepEqual(ui.registered,[receipt]);assert.equal(ui.dialog(),null);
@@ -87,9 +89,9 @@ test('a linked Treasury holding opens editable units, prices and security identi
  assert.equal(form.elements.quantity.readOnly,false);
  assert.equal(form.elements.issuingPrice.readOnly,false);
  assert.equal(form.elements.marketPrice.readOnly,false);
- assert.equal(form.elements.quantity.value,'30000000000');
+ assert.equal(form.elements.quantity.value,'30.000.000.000');
  assert.equal(form.elements.issuingPrice.value,'0');
- assert.equal(form.elements.marketPrice.value,'12.123456789012345678');
+ assert.equal(form.elements.marketPrice.value,'12,123456789012345678');
  assert.equal(form.elements.name.value,source.asset_name);
  assert.equal(ui.writes().length,0);
  set(form,'quantity','29999999999');set(form,'marketPrice','15');

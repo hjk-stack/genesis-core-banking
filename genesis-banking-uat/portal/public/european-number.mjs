@@ -14,3 +14,13 @@ export function plainNumber(text){
  const typed=String(text??'').trim();
  return typedForm.test(typed)?typed.replace(/\./g,'').replace(',','.'):null;
 }
+// The attributes of a field that takes a figure: the European form only, a decimal keypad on phones and tablets.
+export const FIGURE_FIELD=`inputmode="decimal" pattern="${EUROPEAN_PATTERN}" data-figure`;
+// A field that takes money: the same, with at most two decimals (1.234,56).
+export const MONEY_FIELD=`inputmode="decimal" pattern="(?:\\d{1,3}(?:\\.\\d{3})+|\\d+)(?:,\\d{1,2})?" data-figure`;
+// A figure field's plain number; a field not written the European way turns red and gives null, so nothing is sent.
+export function figureValue(field){
+ const plain=plainNumber(field.value);
+ if(plain===null)field.setAttribute('aria-invalid','true');else field.removeAttribute('aria-invalid');
+ return plain;
+}

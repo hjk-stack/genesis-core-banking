@@ -23,7 +23,7 @@ test('accepted AG and AGi appear without depending on USD price or market rank',
  const {host}=setup();await controller.ready;
  assert.equal(host.querySelectorAll('[data-trading-wallet]').length,2);
  assert.equal(host.querySelectorAll('button[role=switch]').length,2);
- assert.match(host.textContent,/2,000 AG/);assert.match(host.textContent,/1,000 AGi/);
+ assert.match(host.textContent,/2\.000 AG/);assert.match(host.textContent,/1\.000 AGi/);
  assert.deepEqual([...host.querySelectorAll('img')].map(i=>i.src),['https://bank.invalid/crypto-icons/ag.png','https://bank.invalid/crypto-icons/agi.png']);
 });
 test('multiple coins activate independently and reloading preserves both without replaying activation',async()=>{
@@ -61,8 +61,8 @@ test('an outstanding response cannot re-render a disconnected or replaced sessio
 test('coin and network identity remain separate and decimal allowances retain all digits',()=>{
  const sameSymbol={...ag,account_id:'33333333-3333-4333-8333-333333333333',network:'POLYGON'};
  assert.equal(eligibleAllowanceRows([ag,agi,sameSymbol,ag,{...ag,account_id:'zero',quantity:'0'}]).length,3);
- assert.equal(allowanceText('0.123456789012345678'),'0.123456789012345678');
- assert.equal(allowanceText('123456789012345678.1'),'123,456,789,012,345,678.1');
+ assert.equal(allowanceText('0.123456789012345678'),'0,123456789012345678');
+ assert.equal(allowanceText('123456789012345678.1'),'123.456.789.012.345.678,1');
  assert.equal(allowanceIcon({...ag,currency_code:'ETH',icon_url:'https://coin-images.coingecko.com.evil.invalid/key'}),null);
 });
 // The bank owner: "Add standard tools as the minting must have liberty": a Suspense wallet's allowance is told apart from the wallet's.

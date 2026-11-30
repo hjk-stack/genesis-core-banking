@@ -1,4 +1,5 @@
 import {mountSecurityOptic} from './security-optic.mjs';
+import {european} from './european-number.mjs';
 // Mount the canonical AVIS converter in the bank administration row.
 // The isolated frame never receives the bank session, CSRF token or service key.
 const SITE='https://avis.land';
@@ -108,7 +109,7 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
    if(!holding||asset!==selectedAsset)throw Error('The selected holding changed. Refresh the portfolio.');
    const address=wallet.wallets?.[0]?.address;
    if(!address)throw Error('Register the institutional Solana receiving wallet for this holding.');
-   dialog.querySelector('[data-security]').textContent=holding.name+' · '+holding.availableQuantity+' units · '+holding.amount+' '+holding.currency+(haircut===undefined?'':' · haircut '+haircut+' %');
+   dialog.querySelector('[data-security]').textContent=holding.name+' · '+european(holding.availableQuantity)+' units · '+european(holding.amount)+' '+holding.currency+(haircut===undefined?'':' · haircut '+european(haircut)+' %');
    dialog.querySelector('code').textContent=address;status.textContent='Issue one security token. The receiving wallet pays the Solana network fee and account rent.';
    button.disabled=false;
    button.onclick=async()=>{

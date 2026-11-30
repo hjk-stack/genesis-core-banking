@@ -4,7 +4,8 @@
 // Each answer also feeds the node's artwork under the line (fin-node-art.mjs), which moves only while the line is asked.
 import {createFinNodeArt} from './fin-node-art.mjs';
 const EVERY=30000,STATES=['synced','syncing','starting','behind'];
-const number=value=>Number.isSafeInteger(value)?value.toLocaleString('en-US'):'—';
+// "Only European form must be accepted in all the banking": block 21.345.678.
+const number=value=>Number.isSafeInteger(value)?value.toLocaleString('de-DE'):'—';
 export function nodeWords(node){
  const state=STATES.includes(node?.state)?node.state:'unreachable';
  return state==='synced'?'Caught up at block '+number(node.block):state==='syncing'?'Syncing, block '+number(node.block)+' of '+number(node.highest)

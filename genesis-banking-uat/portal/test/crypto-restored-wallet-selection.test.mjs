@@ -32,7 +32,7 @@ test('a visible empty duplicate cannot redirect Receive away from the funded car
   if(path==='crypto/wallet')return {address_id:'2',network:'ETHEREUM',public_address:funded.public_address,qr:'data:image/png;base64,fixture'};
  }});
  assert.equal(document.querySelector('[data-wallet]').dataset.wallet,'funded');
- assert.match(document.querySelector('[data-wallet] dl').textContent,/10,000,000,000/);
+ assert.match(document.querySelector('[data-wallet] dl').textContent,/10\.000\.000\.000/);
  document.querySelector('[data-send]').click();
  assert.deepEqual(sent,['funded']);
  document.querySelector('[data-receive]').click();await flush();await flush();
@@ -57,5 +57,5 @@ test('currency icon selection restores an archived booked AG wallet without addi
  assert.equal(document.querySelector('[data-wallet]').dataset.wallet,'funded');
  assert.equal(funded.available_balance,'10000000000');
  assert.equal(calls.filter(c=>c.path==='crypto/activate').length,1);
- assert.match(document.querySelector('[data-wallet]').textContent,/10,000,000,000/);
+ assert.match(document.querySelector('[data-wallet]').textContent,/10\.000\.000\.000/);
 });

@@ -1,5 +1,6 @@
 import {FIELDS,PACS008,PACS003,COUNTRIES,REPORTING_CODES,blankForm,buildFinMessage,readFinMessage,normalizeForm,newUetr,defaultNostro} from './fin-message.mjs';
 import {balance} from './fin-settlement.mjs';
+import {european,plainNumber} from './european-number.mjs';
 
 // Screen 1 of the FinTerminal (fin-terminal.mjs), the "FIN - ISO 20022 Composer" of the bank owner's specification: the form
 // and its XML kept in step both ways (fin-message.mjs), the XML checked against the official schemas on the server
@@ -44,7 +45,14 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   if(![...select.options].some(option=>option.value===value)){const extra=root.createElement('option');extra.value=value;extra.textContent=value||'—';extra.dataset.finExtra='';select.append(extra);}
   select.value=value;
  }
- function paint(){for(const input of inputs){const value=form[input.dataset.finField]??'';if(input.tagName==='SELECT')choose(input,value);else if(input.value!==value)input.value=value;}}
+ // The amount is shown the European way (1.234,56); the message keeps it as 1234.56. An amount typed another way stays as it was
+ // typed, red, while the message has none (take), until it is written right or another message is opened (start, open).
+ const amountInput=inputs.find(input=>input.dataset.finField==='amount');
+ function paint(){for(const input of inputs){const value=form[input.dataset.finField]??'';
+  if(input.tagName==='SELECT')choose(input,value);
+  else if(input!==amountInput){if(input.value!==value)input.value=value;}
+  else if(plainNumber(input.value)!==value&&(value||plainNumber(input.value)!==null||!input.value.trim())){input.value=value?european(value):'';input.removeAttribute('aria-invalid');}}}
+ const clearAmount=()=>{if(amountInput){amountInput.value='';amountInput.removeAttribute('aria-invalid');}};
  const write=()=>{xml.value=buildFinMessage(form);};
  const label=input=>input.getAttribute('aria-label')||input.closest('label')?.querySelector('span')?.textContent||input.dataset.finField;
  // The check's findings under the XML, a field's own with that field's name, and the fields they name marked where they are.
@@ -59,7 +67,7 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   for(const input of inputs)if(named.has(input.dataset.finField))input.setAttribute('aria-invalid','true');else input.removeAttribute('aria-invalid');
   if(named.has('bankFeeBps'))feeInput.setAttribute('aria-invalid','true');else feeInput.removeAttribute('aria-invalid');
  }
- const coins=()=>converted?[converted.quantity+' '+converted.asset]:[];
+ const coins=()=>converted?[european(converted.quantity)+' '+converted.asset]:[];
  const closed=()=>direction==='OUTGOING'?'Transacted · '+(transacted||'SENDING'):direction==='DEBIT'?['Debit',transacted||'SENDING',...coins()].join(' · ')
   :converted?['Incoming converted','ACSC',...coins()].join(' · '):'Incoming booked · ACSC';
  function paintState(){
@@ -92,7 +100,7 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   const now=normalizeForm(form);if(!fee||!amountOf(now.amount))return now.currency;
   const [whole,fraction='']=now.amount.split('.'),scaled=BigInt(whole+fraction.padEnd(5,'0'))*BigInt(fee),unit=10n**7n,rest=scaled%unit;
   let cents=scaled/unit;if(rest*2n>unit||rest*2n===unit&&cents%2n===1n)cents++;
-  return (cents/100n)+'.'+String(cents%100n).padStart(2,'0')+' '+now.currency;
+  return european((cents/100n)+'.'+String(cents%100n).padStart(2,'0'))+' '+now.currency;
  }
  // The live rate, as Tab 2's converter writes it (fin-converter.mjs): one unit of the message's currency in the wallet's asset and,
  // with the amount written, what the transfer converts to - as it would be converted now; a transfer converted already shows its
@@ -104,7 +112,7 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   rateRow.hidden=!shown;if(!shown)return;
   rateRow.dataset.state=quoted.error?'error':'live';
   rateRow.textContent=quoted.error||'1 '+quoted.currency+' = '+balance(quoted.rate,8)+' '+quoted.asset+' · '+quoted.source
-   +(quoted.quantity?' · '+balance(quoted.amount)+' '+quoted.currency+' → '+quoted.quantity+' '+quoted.asset:'');
+   +(quoted.quantity?' · '+balance(quoted.amount)+' '+quoted.currency+' → '+european(quoted.quantity)+' '+quoted.asset:'');
  }
  async function requote(){
   view.clearTimeout(quoting);quoting=null;
@@ -141,7 +149,7 @@ export function createFinComposer({root=document,request,view=root.defaultView||
  // (the server lists them so). A choice a draft keeps that the lists no longer hold is shown as not available.
  const option=(value,text,enabled=true)=>{const item=root.createElement('option');item.value=value;item.textContent=text;item.disabled=!enabled;return item;};
  // The bank fee's percentages: none, or 0.05% to 10% in steps of 0.05% (basis points).
- feeInput.replaceChildren(option('','—'),...Array.from({length:200},(_,step)=>option(String((step+1)*5),((step+1)*5/100).toFixed(2)+' %')));
+ feeInput.replaceChildren(option('','—'),...Array.from({length:200},(_,step)=>option(String((step+1)*5),((step+1)*5/100).toFixed(2).replace('.',',')+' %')));
  // The Authority Country's country and reporting code are chosen from their lists (fin-message.mjs), each with its name; a code
  // the XML holds that the lists do not offer is shown as a choice of its own (choose).
  const regions=(()=>{try{return new Intl.DisplayNames(['en'],{type:'region'});}catch{return null;}})();
@@ -257,10 +265,14 @@ export function createFinComposer({root=document,request,view=root.defaultView||
  turn.addEventListener('change',()=>turnTo(['INCOMING','DEBIT'].includes(turn.value)?turn.value:'OUTGOING'));
  // The form writes the XML; the message type chosen, the direction it goes with.
  const take=event=>{
-  const field=event.target?.dataset?.finField;if(!field||form[field]===event.target.value)return;
+  // "Only European form must be accepted in all the banking": an amount not written 1.234,56 leaves the message without one.
+  const field=event.target?.dataset?.finField,value=field==='amount'?plainNumber(event.target.value)??'':event.target.value;
+  // It turns red once the field is left (change), not while it is still being typed.
+  if(field==='amount'){if(value||!event.target.value.trim())event.target.removeAttribute('aria-invalid');else if(event.type==='change')event.target.setAttribute('aria-invalid','true');}
+  if(!field||form[field]===value)return;
   if(field==='messageType'){turnTo(event.target.value===PACS003?'DEBIT':direction==='DEBIT'?'OUTGOING':direction);paint();return;}
   if(event.target.tagName==='SELECT')choose(event.target,event.target.value);
-  const before=form;form={...form,[field]:event.target.value};broken=null;write();rebind(before);changed();
+  const before=form;form={...form,[field]:value};broken=null;write();rebind(before);changed();
  };
  const sheet=$('[data-fin-form]');
  sheet.addEventListener('input',take);sheet.addEventListener('change',take);sheet.addEventListener('submit',event=>event.preventDefault());
@@ -290,7 +302,7 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   const status=row=>incoming(row)?['·',row.registered?(row.conversion?'Incoming converted':'Incoming booked'):'Incoming']
    :debit(row)?['·','Debit',...(row.transacted?[row.transacted]:[])]:row.registered?['·','Transacted',...(row.transacted?[row.transacted]:[])]:[];
   list.replaceChildren(choice('','New message'),...rows.map(row=>choice(row.draftId,[row.schemaValid?'XSD ✓':'XSD ✗',...status(row),
-   '·',row.amount||'—',row.currency,'·',(incoming(row)||debit(row)?row.debtorName:row.creditorName)||'—','·',when(row.updatedAt)].join(' '))));
+   '·',row.amount?balance(row.amount):'—',row.currency,'·',(incoming(row)||debit(row)?row.debtorName:row.creditorName)||'—','·',when(row.updatedAt)].join(' '))));
   list.value=draft?.draftId||'';
  }
  // One action at a time; a refusal is shown with its reason and its field. The button pressed shows it is pressed until its action
@@ -354,14 +366,14 @@ export function createFinComposer({root=document,request,view=root.defaultView||
  function start(){
   form=blankForm(new Date());selection=noChoice();draft=null;dirty=false;broken=null;refused=null;direction='OUTGOING';registered=false;converted=null;
   converter=false;fee='';quoted=null;
-  passed=-1;transacted=null;preselect();paint();paintChoices();write();show('unchecked','XSD: not checked');paintState();paintDirection();
+  passed=-1;transacted=null;preselect();clearAmount();paint();paintChoices();write();show('unchecked','XSD: not checked');paintState();paintDirection();
  }
  async function open(draftId){
   const {draft:loaded}=await request('GET','/api/fin-terminal/drafts/'+encodeURIComponent(draftId));
   form=whole(loaded.form);selection=chosen(loaded.selection);draft={draftId:loaded.draftId,revision:loaded.revision};dirty=false;broken=null;refused=null;
   direction=['INCOMING','DEBIT'].includes(loaded.direction)?loaded.direction:'OUTGOING';registered=loaded.registered===true;converted=loaded.conversion||null;
   converter=!!selection.tokenWalletId;fee=feeOf(loaded);quoted=null;
-  passed=-1;transacted=loaded.transacted||null;paint();paintChoices();xml.value=loaded.xml;paintState();paintDirection();track();await check();
+  passed=-1;transacted=loaded.transacted||null;clearAmount();paint();paintChoices();xml.value=loaded.xml;paintState();paintDirection();track();await check();
  }
  async function listAccounts(){
   let listed;try{listed=(await request('GET','/api/fin-terminal/accounts'))?.accounts;}catch{return;}

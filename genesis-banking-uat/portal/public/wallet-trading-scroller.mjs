@@ -3,7 +3,8 @@ export function allowanceText(value) {
  const match = /^(\d+)(?:\.(\d+))?$/.exec(String(value ?? ''));
  if (!match) return '—';
  const fraction = (match[2] || '').replace(/0+$/, '');
- return match[1].replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (fraction ? '.' + fraction : '');
+ // "Only European form must be accepted in all the banking": 1.234.567,89.
+ return match[1].replace(/\B(?=(\d{3})+(?!\d))/g, '.') + (fraction ? ',' + fraction : '');
 }
 export function allowanceIcon(row) {
  const code = String(row.currency_code || '').toUpperCase();

@@ -2,7 +2,10 @@ const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;
 const option=(value,label)=>`<option value="${esc(value)}">${esc(label)}</option>`;
 const field=(name,label,attributes='')=>`<label>${esc(label)}<input name="${name}" aria-label="${esc(label)}" ${attributes}></label>`;
 const select=(name,label,rows,attributes='')=>`<label>${esc(label)}<select name="${name}" aria-label="${esc(label)}" ${attributes}>${option('','Select…')+rows.map(row=>option(...row)).join('')}</select></label>`;
-const decimal=value=>String(value??'').replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1');
+import {european,plainNumber,FIGURE_FIELD} from './european-number.mjs';
+// "Only European form must be accepted in all the banking": a stored figure is shown and typed 1.234.567,89.
+const decimal=value=>european(String(value??'').replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1'));
+const plainFigures=values=>{for(const name of ['quantity','issuingPrice','marketPrice','denomination'])if(values[name]!==undefined)values[name]=plainNumber(values[name])??values[name];return values;};
 const currencies=['EUR','USD','GBP','CHF','SEK','NOK','DKK','PLN','CZK','HUF','RON','AED','SGD','JPY'];
 
 // Registration connects an existing Treasury source to its Portfolio record.
@@ -40,9 +43,9 @@ export async function openTreasurySource({api,modal,bookingId,isCurrent=()=>true
    `<form><fieldset class="crypto-source-fields">${sourceSummary()}<div class="crypto-form-grid">`+
    select('securityId','Registered security',candidates().map(row=>[row.security_id,row.short_name+' · '+row.isin+' · '+row.currency_code]),'required')+
    '<button type="button" data-source-add-security>＋ Add security details</button><div data-source-metadata></div>'+
-   field('quantity','Holding units','required inputmode="decimal"')+
-   field('issuingPrice','Issuing price','required inputmode="decimal"')+
-   field('marketPrice','Market price','required inputmode="decimal"')+
+   field('quantity','Holding units','required '+FIGURE_FIELD)+
+   field('issuingPrice','Issuing price','required '+FIGURE_FIELD)+
+   field('marketPrice','Market price','required '+FIGURE_FIELD)+
    '<div data-source-identity hidden>'+
    field('name','Security name','maxlength="200"')+
    field('shortName','Short name','maxlength="80"')+
@@ -72,7 +75,7 @@ export async function openTreasurySource({api,modal,bookingId,isCurrent=()=>true
    calculate();
   };
   sync();if(!existing(selectedId))for(const name of ['issuingPrice','marketPrice'])if(saved[name]!==undefined)form.elements[name].value=saved[name];
-  function calculate(){const security=candidates().find(row=>row.security_id===form.elements.securityId.value);try{form.querySelector('[data-source-value]').textContent='Portfolio market value: '+portfolioValue(form.elements.quantity.value,security.denomination,form.elements.marketPrice.value,security.quote_basis,security.currency_code)+' '+security.currency_code;}catch{form.querySelector('[data-source-value]').textContent='';}}
+  function calculate(){const security=candidates().find(row=>row.security_id===form.elements.securityId.value);try{form.querySelector('[data-source-value]').textContent='Portfolio market value: '+european(portfolioValue(plainNumber(form.elements.quantity.value)??'',security.denomination,plainNumber(form.elements.marketPrice.value)??'',security.quote_basis,security.currency_code))+' '+security.currency_code;}catch{form.querySelector('[data-source-value]').textContent='';}}
   form.elements.securityId.onchange=sync;form.elements.quantity.oninput=calculate;form.elements.marketPrice.oninput=calculate;
   form.querySelector('[data-source-cancel]').onclick=()=>el.close();
   form.querySelector('[data-source-add-security]').onclick=()=>{
@@ -80,7 +83,7 @@ export async function openTreasurySource({api,modal,bookingId,isCurrent=()=>true
   };
   form.onsubmit=async event=>{
    event.preventDefault();if(busy||!active(serial)||!form.reportValidity())return;
-   const values=Object.fromEntries(new FormData(form)),linked=existing(form.elements.securityId.value);
+   const values=plainFigures(Object.fromEntries(new FormData(form))),linked=existing(form.elements.securityId.value);
    const input=linked?{bookingId:source.booking_id,securityId:form.elements.securityId.value,
     version:linked.version,quantity:values.quantity,issuingPrice:values.issuingPrice,marketPrice:values.marketPrice,
     name:values.name,shortName:values.shortName,isin:values.isin,cusip:values.cusip,reference:values.reference}:
@@ -107,7 +110,7 @@ export async function openTreasurySource({api,modal,bookingId,isCurrent=()=>true
    select('kind','Security type',[['share','Share'],['bond','Bond'],['note','Note'],['cd','Certificate of deposit'],['fund','Fund'],['token','Security token'],['other','Other']],'required')+
    field('isin','ISIN','maxlength="12" autocapitalize="characters"')+
    field('cusip','CUSIP','maxlength="9" autocapitalize="characters"')+
-   field('denomination','Denomination','required inputmode="decimal"')+
+   field('denomination','Denomination','required '+FIGURE_FIELD)+
    select('quoteBasis','Price basis',[['UNIT','Price per unit'],['PERCENT','% of denomination']],'required')+
    field('quantityDecimals','Quantity decimal places','type="number" required min="0" max="18" step="1"')+
    '</div><p class="form-error" role="alert"></p><div class="dialog-actions"><button type="button" data-source-back>Back</button><button class="primary" type="submit">Save security details</button></div></fieldset></form>');
@@ -118,7 +121,7 @@ export async function openTreasurySource({api,modal,bookingId,isCurrent=()=>true
   form.querySelector('[data-source-back]').onclick=()=>registration(saved.securityId,saved);
   form.onsubmit=async event=>{
    event.preventDefault();if(busy||!active(serial)||!form.reportValidity())return;
-   const input={...Object.fromEntries(new FormData(form)),...(source.asset_code==='AVISPAY-PLC-SHARES'?{kind:'share'}:{})};
+   const input={...plainFigures(Object.fromEntries(new FormData(form))),...(source.asset_code==='AVISPAY-PLC-SHARES'?{kind:'share'}:{})};
    input.quantityDecimals=Number(input.quantityDecimals);
    form.querySelector('.form-error').textContent='';busy=true;lock(form,true);
    try{

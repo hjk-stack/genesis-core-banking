@@ -107,7 +107,7 @@ before(async()=>{
    }
    return json({id:'result'});
   }
-  if(['/treasury-source.mjs','/portfolio.mjs','/crypto-workspace.mjs','/rolling-converter-admin.mjs','/security-optic.mjs','/crypto-basket.mjs','/wallet-trading-scroller.mjs','/wallet-trading-scroller.css','/trading-panel.mjs','/approved-robot.mjs','/approved-robot.css','/trading-testing.mjs','/trading-live.mjs','/index-advice.mjs','/crypto.css','/styles.css','/crypto-icons/ag.png','/crypto-icons/agi.png','/crypto-icons/avispay.webp','/crypto-icons/robot-approved.jpg'].includes(req.url.split('?')[0])){
+  if(['/european-number.mjs','/treasury-source.mjs','/portfolio.mjs','/crypto-workspace.mjs','/rolling-converter-admin.mjs','/security-optic.mjs','/crypto-basket.mjs','/wallet-trading-scroller.mjs','/wallet-trading-scroller.css','/trading-panel.mjs','/approved-robot.mjs','/approved-robot.css','/trading-testing.mjs','/trading-live.mjs','/index-advice.mjs','/crypto.css','/styles.css','/crypto-icons/ag.png','/crypto-icons/agi.png','/crypto-icons/avispay.webp','/crypto-icons/robot-approved.jpg'].includes(req.url.split('?')[0])){
    const asset=req.url.split('?')[0];
    res.setHeader('content-type',asset.endsWith('.jpg')?'image/jpeg':asset.endsWith('.webp')?'image/webp':asset.endsWith('.png')?'image/png':asset.endsWith('.css')?'text/css':'text/javascript');
    return res.end(await readFile(new URL('../public'+asset,import.meta.url)));
@@ -127,10 +127,10 @@ async function verifyGroupedCurrency(page,width){
  assert.deepEqual(await network.locator('option').evaluateAll(options=>options.map(o=>o.value).filter(Boolean)),['ETHEREUM','SOLANA']);
  assert.equal(await network.inputValue(),'ETHEREUM');
  assert.equal(await usdc.getAttribute('data-wallet'),'wallet-usdc-ethereum');
- assert.equal(await usdc.locator('dd').nth(0).textContent(),'121.456789');
+ assert.equal(await usdc.locator('dd').nth(0).textContent(),'121,456789');
  assert.equal(await usdc.locator('dd').nth(1).textContent(),'2');
  await network.selectOption('SOLANA');
- await page.waitForFunction(()=>document.querySelector('[data-wallet="wallet-usdc-solana"] dd')?.textContent==='980.654321');
+ await page.waitForFunction(()=>document.querySelector('[data-wallet="wallet-usdc-solana"] dd')?.textContent==='980,654321');
  assert.equal(await usdc.count(),1);assert.equal(await usdc.locator('dd').nth(1).textContent(),'7');
  // Send opens the Withdraw window (the PDF's four cards) on the wallet and blockchain chosen in the tile; opening and
  // closing it asks nothing of the bank.
@@ -177,18 +177,18 @@ async function verifyGroupedCurrency(page,width){
  await dialog.getByRole('button',{name:'Transaction details',exact:true}).click();
  await dialog.locator('select[data-receive-network]').selectOption('SOLANA');
  await dialog.getByRole('button',{name:'Read blockchain balance',exact:true}).click();
- await page.waitForFunction(()=>document.querySelector('dialog[open] [data-balance-result]')?.textContent.startsWith('Blockchain: 987.654321 USDC'));
+ await page.waitForFunction(()=>document.querySelector('dialog[open] [data-balance-result]')?.textContent.startsWith('Blockchain: 987,654321 USDC'));
  await dialog.locator('select[data-receive-network]').selectOption('ETHEREUM');
  assert.equal(await dialog.locator('[data-deposit-form]').count(),1);
  await dialog.getByRole('button',{name:'Read blockchain balance',exact:true}).click();
- await page.waitForFunction(()=>document.querySelector('dialog[open] [data-balance-result]')?.textContent.startsWith('Blockchain: 123.456789 USDC'));
+ await page.waitForFunction(()=>document.querySelector('dialog[open] [data-balance-result]')?.textContent.startsWith('Blockchain: 123,456789 USDC'));
  const reads=calls.slice(start).filter(c=>c.url==='/api/crypto/balance');
  assert.deepEqual(reads.map(c=>c.body),[{addressId:'2',assetId:'asset-usdc'},{addressId:'1',assetId:'asset-usdc'}]);
  const box=await dialog.boundingBox();assert.ok(box.x>=0&&box.x+box.width<=width+1,'the network-aware receiving popup must fit the viewport');
  await mkdir('test-results',{recursive:true});
  await page.screenshot({path:'test-results/crypto-networks-'+width+'.png',fullPage:false});
  await dialog.getByRole('button',{name:'Close',exact:true}).click();
- await page.waitForFunction(()=>document.querySelector('[data-wallet="wallet-usdc-ethereum"] dd')?.textContent==='121.456789');
+ await page.waitForFunction(()=>document.querySelector('[data-wallet="wallet-usdc-ethereum"] dd')?.textContent==='121,456789');
  assert.equal(await network.inputValue(),'ETHEREUM','QR selection must update the same currency tile selection');
  await sendSelected('wallet-usdc-ethereum','ETHEREUM');
  const tile=await usdc.evaluate(element=>{const card=element.getBoundingClientRect(),select=element.querySelector('[data-wallet-network]').getBoundingClientRect();return {width:element.clientWidth,scroll:element.scrollWidth,left:card.left,right:card.right,selectLeft:select.left,selectRight:select.right};});
@@ -220,7 +220,7 @@ async function verifyPurchase(page,width){
  assert.deepEqual(await box.locator('fieldset label:not([hidden])').allTextContents(),['AVISPay account','Credit or debit card','Crypto wallet']);
  await page.screenshot({path:'test-results/crypto-purchase-method-'+width+'.png',fullPage:false});
  await box.getByRole('button',{name:'Next',exact:true}).click();
- await page.waitForFunction(()=>document.querySelector('dialog[open] [data-purchase-summary]')?.textContent.includes('TotalEUR 23.55'));
+ await page.waitForFunction(()=>document.querySelector('dialog[open] [data-purchase-summary]')?.textContent.includes('TotalEUR 23,55'));
  await fits('Quote');await page.screenshot({path:'test-results/crypto-purchase-quote-'+width+'.png',fullPage:false});
  await box.getByRole('button',{name:'Pay',exact:true}).click();
  await box.getByRole('button',{name:'Authorize AVISPay payment',exact:true}).click();
@@ -258,7 +258,7 @@ async function verifyCurrencyActivation(page,width){
  assert.equal(await page.locator('dialog[open]').count(),0);
  const usdc=page.locator('article[data-wallet-group]').filter({hasText:'USD Coin'});
  assert.equal(await usdc.count(),1);assert.equal(await usdc.getAttribute('data-wallet'),'wallet-usdc-ethereum');
- assert.equal(await usdc.locator('dd').first().textContent(),'121.456789','activating another currency must retain existing balances and selected accounts');
+ assert.equal(await usdc.locator('dd').first().textContent(),'121,456789','activating another currency must retain existing balances and selected accounts');
 }
 
 async function verifyTradingTests(page,width){
@@ -285,7 +285,7 @@ async function verifyTradingTests(page,width){
  const replays=calls.slice(mark).filter(call=>call.url==='/api/crypto/trading/tests'&&call.body.mode==='REPLAY');
  assert.equal(replays.length,1);assert.deepEqual(replays[0].body,{robotId,mode:'REPLAY',initialCash:'10000',feeBps:10,slippageBps:5,dataset:replayDataset});assert.match(replays[0].key,/^[a-f0-9-]{36}$/i);
  assert.equal(await start.isDisabled(),true,'passing without review still cannot enable live start');
- assert.match(await lab.locator('[data-test-report]').textContent(),/10,001\.123456789012345678/);
+ assert.match(await lab.locator('[data-test-report]').textContent(),/10\.001,123456789012345678/);
  await lab.getByRole('button',{name:'Mark replay reviewed',exact:true}).click();
  await page.waitForFunction(()=>document.querySelector('[data-toggle]')?.disabled===false);
  assert.equal(calls.slice(mark).filter(call=>call.url==='/api/crypto/trading/tests/review').length,1);
@@ -302,11 +302,11 @@ async function verifyTradingTests(page,width){
 
 async function verifyLiveTrading(page,width){
  const mark=calls.length,live=page.locator('.trading-live'),instructions=page.locator('.trading-instructions-grid');
- await page.waitForFunction(()=>document.querySelector('[data-live-quote]')?.textContent.includes('100.123456789012345678 CHF'));
+ await page.waitForFunction(()=>document.querySelector('[data-live-quote]')?.textContent.includes('100,123456789012345678 CHF'));
  await page.waitForFunction(()=>document.querySelector('[data-robot-instruction-form] textarea')?.disabled===false);
  assert.equal(await live.locator('[data-robot-activity]').getAttribute('data-robot-activity'),'','reading existing fills must not animate a new trade');
  assert.equal(await live.locator('.ar-robot-image').count(),1);await page.waitForFunction(()=>document.querySelector('.ar-robot-image')?.naturalWidth===891);assert.equal(await instructions.locator('textarea').count(),2);
- assert.match(await live.locator('[data-live-audit]').textContent(),/1,234\.123456789012345678 aAVISP/);assert.match(await live.locator('[data-live-audit]').textContent(),/Net realised profit1\.123456789012345678 CHF/);assert.match(await live.locator('[data-live-audit]').textContent(),/Fees by currency0\.123456789012345678 CHF/);assert.doesNotMatch(await live.textContent(),/Virtual funds|Acceptance suite/);
+ assert.match(await live.locator('[data-live-audit]').textContent(),/1\.234,123456789012345678 aAVISP/);assert.match(await live.locator('[data-live-audit]').textContent(),/Net realised profit1,123456789012345678 CHF/);assert.match(await live.locator('[data-live-audit]').textContent(),/Fees by currency0,123456789012345678 CHF/);assert.doesNotMatch(await live.textContent(),/Virtual funds|Acceptance suite/);
  if(width===390)await page.emulateMedia({reducedMotion:'reduce'});
  liveFills.unshift(execution('new-sell-'+width,'SELL'));
  await live.getByRole('button',{name:'Refresh trading data',exact:true}).click();
@@ -318,7 +318,7 @@ async function verifyLiveTrading(page,width){
  assert.equal(backingReads,0,'ordinary live reads must not query finalized security backing');
  await live.locator('[data-live-liquidity]>summary').click();assert.equal(await live.locator('[data-live-book] [data-live-lots] tbody tr').count(),1);
  await live.getByRole('button',{name:'Read security backing',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[data-live-backing]')?.textContent.includes('Finalized checkpointYes'));
- assert.equal(backingReads,1);assert.equal(await live.locator('[data-live-backing] tbody tr').count(),2);assert.match(await live.locator('[data-live-backing]').textContent(),/Configured collateral valuation/);assert.match(await live.locator('[data-live-backing]').textContent(),/1\.123456789012345678/);assert.match(await live.locator('[data-live-backing]').textContent(),/5\.123456789012345678/);
+ assert.equal(backingReads,1);assert.equal(await live.locator('[data-live-backing] tbody tr').count(),2);assert.match(await live.locator('[data-live-backing]').textContent(),/Configured collateral valuation/);assert.match(await live.locator('[data-live-backing]').textContent(),/1,123456789012345678/);assert.match(await live.locator('[data-live-backing]').textContent(),/5,123456789012345678/);
  const layout=await page.evaluate(()=>{
   const live=document.querySelector('.trading-live'),robot=live.querySelector('.trading-live-robot').getBoundingClientRect(),screen=live.querySelector('.trading-live-screen').getBoundingClientRect(),fields=[...document.querySelectorAll('.trading-instructions-grid textarea')].map(element=>{const b=element.getBoundingClientRect();return {left:b.left,right:b.right,top:b.top,bottom:b.bottom,width:element.clientWidth,scroll:element.scrollWidth};});
   return {page:document.documentElement.scrollWidth,viewport:document.documentElement.clientWidth,liveWidth:live.clientWidth,liveScroll:live.scrollWidth,robot:{left:robot.left,right:robot.right,top:robot.top,bottom:robot.bottom},screen:{left:screen.left,right:screen.right,top:screen.top,bottom:screen.bottom},fields};
@@ -365,7 +365,7 @@ for(const width of [2560,1440,834,390])test('real banking shell fits crypto scro
   assert.ok(Math.abs(layout.mainRight-layout.viewport)<=1,'crypto must fill the available width of the real banking shell');
   assert.ok(Math.abs(layout.marketWidth-layout.contentWidth)<=1,'the market scroller must span the main content width');
   assert.ok(layout.marketScroll>layout.marketWidth,'the top 100 must scroll within their own row');
-  assert.equal(await page.locator('[data-wallet] dd').first().textContent(),'100.123456789012345678');
+  assert.equal(await page.locator('[data-wallet] dd').first().textContent(),'100,123456789012345678');
   await page.waitForFunction(()=>document.querySelector('[data-wallet] img')?.naturalWidth>0);
   await page.locator('[data-wallet]').first().click({button:'right',position:{x:12,y:12}});
   const delegation=page.locator('.wallet-trading-popup');
@@ -375,7 +375,7 @@ for(const width of [2560,1440,834,390])test('real banking shell fits crypto scro
   const agreement=delegation.locator('[data-consent]');
   const freeze=delegation.getByRole('button',{name:'Freeze & Authorize Robot'});
   assert.equal(await freeze.isDisabled(),true);
-  await allocation.fill('1.25');
+  await allocation.fill('1,25');
   assert.equal(await agreement.isEnabled(),true);
   await agreement.check();
   assert.equal(await allocation.getAttribute('readonly'),'');
@@ -401,8 +401,8 @@ for(const width of [2560,1440,834,390])test('real banking shell fits crypto scro
   await page.waitForFunction(()=>document.querySelector('[data-deposit-result]')?.textContent==='Confirmations: 12 / 12 · Awaiting blockchain finalization');
   assert.equal(await receipt.textContent(),'Confirmations: 12 / 12 · Awaiting blockchain finalization');
   await d.getByRole('button',{name:'Check incoming transfer',exact:true}).click();
-  await page.waitForFunction(hash=>document.querySelector('[data-deposit-result]')?.textContent==='Received 0.123456789012345678 AG · '+hash,txHash);
-  assert.equal(await receipt.textContent(),'Received 0.123456789012345678 AG · '+txHash);
+  await page.waitForFunction(hash=>document.querySelector('[data-deposit-result]')?.textContent==='Received 0,123456789012345678 AG · '+hash,txHash);
+  assert.equal(await receipt.textContent(),'Received 0,123456789012345678 AG · '+txHash);
   const submissions=calls.filter(c=>c.url==='/api/crypto/deposits/reconcile'&&c.body.txHash===txHash);
   assert.deepEqual(submissions.map(c=>c.body),Array.from({length:2},()=>({accountId:'wallet',addressId:'1',txHash})));
   assert.match(submissions[0].key,/^[0-9a-f-]{36}$/i);assert.equal(submissions[0].key,submissions[1].key,'pending receipt retry must keep its idempotency key');
@@ -458,7 +458,7 @@ test('a card purchase from the Purchase window goes to Stripe\'s own card page a
   await page.waitForFunction(()=>document.querySelector('dialog[open] [data-purchase-price]')?.textContent.includes(' EUR / USDC · '));
   await box.getByLabel('Quantity',{exact:true}).fill('25');await box.getByRole('button',{name:'Next',exact:true}).click();
   await box.getByText('Credit or debit card',{exact:true}).click();await box.getByRole('button',{name:'Next',exact:true}).click();
-  await page.waitForFunction(()=>document.querySelector('dialog[open] [data-purchase-summary]')?.textContent.includes('TotalEUR 23.55'));
+  await page.waitForFunction(()=>document.querySelector('dialog[open] [data-purchase-summary]')?.textContent.includes('TotalEUR 23,55'));
   await box.getByRole('button',{name:'Pay',exact:true}).click();
   await Promise.all([page.waitForURL(/^https:\/\/checkout\.stripe\.com\/c\/pay\/cs_test_Layout$/),box.getByRole('button',{name:'Pay by card',exact:true}).click()]);
   assert.deepEqual(errors,[]);

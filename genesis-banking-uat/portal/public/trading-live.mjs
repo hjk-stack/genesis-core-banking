@@ -1,5 +1,6 @@
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const amount=value=>value===null||value===undefined?'—':String(value).replace(/^([+-]?\d+)(.*)$/,(_,whole,tail)=>whole.replace(/\B(?=(\d{3})+(?!\d))/g,',')+tail);
+// "Only European form must be accepted in all the banking": 1.234.567,89.
+const amount=value=>value===null||value===undefined?'—':String(value).replace(/^([+-]?\d+)(.*)$/,(_,whole,tail)=>whole.replace(/\B(?=(\d{3})+(?!\d))/g,'.')+tail.replace(/^\./,','));
 const time=value=>Number.isFinite(Date.parse(value))?new Date(value).toLocaleString():'—';
 const positive=value=>typeof value==='string'&&/^\d+(?:\.\d+)?$/.test(value)&&/[1-9]/.test(value);
 

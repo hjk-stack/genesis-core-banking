@@ -40,8 +40,8 @@ test('all stored security slots are standard wallet cards and only the highlight
  assert.equal(document.querySelector('.crypto-stock-register'),null);assert.equal(document.querySelector('[data-stock-convert]'),null);
  assert.equal(securityDesk.querySelectorAll('article[data-security]').length,10);assert.equal(securityDesk.querySelectorAll('[data-security-details]').length,10);assert.equal(securityDesk.querySelectorAll('[data-security-create]').length,0);
  assert.equal(ui.card(ui.views.cryptosecurities[1].card_id).querySelector('strong').textContent,'Security wallet 02');
- assert.doesNotMatch(securityDesk.textContent,/Demo security|DEMO0|Demo wallet|99,999,999/);
- assert.match(ui.card(ui.views.cryptosecurities[0].card_id).textContent,/Source holding30,000,000,000 units/);
+ assert.doesNotMatch(securityDesk.textContent,/Demo security|DEMO0|Demo wallet|99\.999\.999|99,999,999/);
+ assert.match(ui.card(ui.views.cryptosecurities[0].card_id).textContent,/Source holding30\.000\.000\.000 units/);
  assert.equal(ui.card(ui.views.cryptosecurities[1].card_id).querySelector('[data-security-solana-receive]').disabled,false);
  assert.ok(document.querySelector('.security-conversion'));assert.equal(document.querySelectorAll('[data-security-send]:not(:disabled)').length,0);
  assert.equal(ui.calls.some(call=>call.input),false,'opening the scroller cannot create wallets or holdings');
@@ -50,7 +50,7 @@ test('all stored security slots are standard wallet cards and only the highlight
 test('booked security balance and Send use one exact custody account while Receive shows its real address and QR',async()=>{
  const card=booked(),wallet=custody(),qr='data:image/png;base64,cmVhbC1yZXNwb25zZQ==';
  const ui=await setup({cardRows:[card],wallets:[wallet],action:async(path,input)=>path==='crypto/wallet'?{address_id:'address-1',user_id:1,network:'ETHEREUM',public_address:address,qr}:undefined});
- const element=ui.card(card.card_id);assert.match(element.textContent,/Available10\.023456789012345677/);assert.match(element.textContent,/Reserved0\.100000000000000001/);
+ const element=ui.card(card.card_id);assert.match(element.textContent,/Available10,023456789012345677/);assert.match(element.textContent,/Reserved0,100000000000000001/);
  assert.equal(element.querySelector('.security-wallet-address').textContent,address);element.querySelector('[data-security-send]').click();assert.equal(ui.sent[0],wallet);
  await element.querySelector('[data-security-receive]').onclick();const dialog=document.querySelector('dialog');assert.equal(dialog.parentElement,document.body);assert.equal(dialog.querySelectorAll('[aria-label=Close]').length,1);assert.equal(dialog.querySelector('img').src,qr);
  await dialog.querySelector('[data-security-copy]').onclick();await dialog.querySelector('[data-security-share]').onclick();assert.deepEqual(ui.copied,[address]);assert.match(ui.shared[0].text,new RegExp(address));
@@ -140,7 +140,7 @@ test('wallet card displays the registered delivery and selling terms and authori
  ]}:path==='crypto/trading/delegate-wallet'?{}:undefined});
  const card=ui.card(item.card_id);
  assert.equal(card.querySelector('.wallet-robot-frozen').textContent,document.querySelector('[data-wallet-group] .wallet-robot-frozen').textContent);
- assert.match(card.textContent,/0\.09 aAVISP/);assert.match(card.textContent,/Delivery to the named custodian/);assert.match(card.textContent,/Limit order in CHF/);
+ assert.match(card.textContent,/0,09 aAVISP/);assert.match(card.textContent,/Delivery to the named custodian/);assert.match(card.textContent,/Limit order in CHF/);
  card.querySelector('[data-security-delegate]').click();const popup=document.querySelector('.wallet-trading-popup');
  const amount=popup.querySelector('input[data-allocate-quantity]');amount.value='2';amount.dispatchEvent(new ui.dom.window.Event('input'));
  const consent=popup.querySelector('[data-consent]');consent.checked=true;consent.onchange();

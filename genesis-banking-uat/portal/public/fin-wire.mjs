@@ -1,5 +1,6 @@
 import {paintPeerChoice,streamLine} from './fin-peer.mjs';
 import {newUetr} from './fin-message.mjs';
+import {plainNumber} from './european-number.mjs';
 
 // Screen B's Cash Wire (NOSTRO) in the FinTerminal (fin-terminal.mjs), the specification v3's IP transfer with "Execute & Dispatch":
 // the amount in euros from AVISPay PLC's account to the beneficiary's name and account (an IBAN or any other account number), through
@@ -42,7 +43,9 @@ export function createFinWire({root=document,request,onDispatched=()=>{},onRefus
  }
  async function dispatch(){
   if(busy||button.disabled)return;
-  const profileId=peerChoice.value,body={uetr,bookingAccountId:accountChoice.value,amount:amount.value,creditorName:name.value,creditorIban:iban.value,
+  // "Only European form must be accepted in all the banking": an amount not written 1.234,56 turns red and nothing is sent.
+  const sum=plainNumber(amount.value);if(sum===null){say('','amount');return;}
+  const profileId=peerChoice.value,body={uetr,bookingAccountId:accountChoice.value,amount:sum,creditorName:name.value,creditorIban:iban.value,
    ...(fourEyes?{pin1:pins[0].value,pin2:pins[1].value}:{})};
   // The PINs leave the page at once: never kept in its fields.
   for(const input of pins)input.value='';

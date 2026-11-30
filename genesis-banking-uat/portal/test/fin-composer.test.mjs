@@ -14,6 +14,7 @@ import {finTerminalOwner} from './helpers/fin-example.mjs';
 import {startFinTerminal} from '../public/fin-terminal.mjs';
 import {buildFinMessage,normalizeForm} from '../public/fin-message.mjs';
 import {exampleForm} from './helpers/fin-example.mjs';
+import {european,plainNumber} from '../public/european-number.mjs';
 
 // Requested by the bank owner with the FinTerminal ISO 20022 specification, screen 1 "FIN - ISO 20022 Composer": "live two-way
 // XML synchronization", XSD validation, the UETR made and a duplicate refused, drafts. The window talks to the real bank server.
@@ -63,7 +64,10 @@ async function composer(){
  const page={dom,doc,$,field,terminal,xml:$('[data-fin-xml]'),verdict:()=>$('[data-fin-xsd]').textContent,state:()=>$('[data-fin-draft-state]').textContent,
   errors:()=>[...doc.querySelectorAll('[data-fin-errors] li')].map(item=>item.textContent),
   type(name,value){const input=field(name);input.value=value;input.dispatchEvent(new dom.window.Event(input.tagName==='SELECT'?'change':'input',{bubbles:true}));},
-  fill(form){for(const [name,value] of Object.entries(form))if(name!=='uetr'&&field(name).value!==value)page.type(name,value);},
+  // The amount as a person types it, the European way (1.250.000,00); the message keeps 1250000.00.
+  fill(form){for(const [name,value] of Object.entries(form)){const typed=name==='amount'&&value?european(value):value;if(name!=='uetr'&&field(name).value!==typed)page.type(name,typed);}},
+  // The form's own message: every field as written, the amount as the message keeps it.
+  form:()=>Object.fromEntries([...doc.querySelectorAll('[data-fin-field]')].map(input=>[input.dataset.finField,input.dataset.finField==='amount'?plainNumber(input.value)??'':input.value])),
   async writeXml(text){page.xml.value=text;page.xml.dispatchEvent(new dom.window.Event('input',{bubbles:true}));await new Promise(resolve=>setTimeout(resolve,360));},
   async press(selector){await until(idle);$(selector).click();await new Promise(resolve=>setTimeout(resolve,0));await until(idle,selector);},
   // The schema check - or another request named - waits until released: what happens while it is under way.
@@ -107,7 +111,7 @@ test('a new message: its own UETR and message ID, the spec\'s defaults, and its 
    ['pacs.008.001.08','HIGH/URGP','EUR','SHAR','INDA','NOSTRO-EXAMPLE-1','NOTPROVIDED']);
   assert.equal(page.verdict(),'XSD: not checked');assert.equal(page.state(),'New message');
   // Every field of the form is written in the XML from the start, the form and the XML the same message.
-  assert.equal(page.xml.value,buildFinMessage(Object.fromEntries([...page.doc.querySelectorAll('[data-fin-field]')].map(input=>[input.dataset.finField,input.value]))));
+  assert.equal(page.xml.value,buildFinMessage(page.form()));
   // One press makes a new UETR, in the form and in the XML.
   page.$('[data-fin-new-uetr]').click();
   assert.notEqual(page.field('uetr').value,uetr);assert.equal(uetrOf(page.xml.value),page.field('uetr').value);
@@ -129,7 +133,7 @@ test('the form and the XML are kept in step both ways: typed in one, it is in th
   assert.equal(page.state(),'New message · not saved');
   // Typed in the XML, a moment later in the form.
   await page.writeXml(page.xml.value.replace('>1250000.00<','>990.50<').replace('<Nm>Example Creditor SARL</Nm>','<Nm>Another Creditor &amp; Co</Nm>'));
-  assert.equal(page.field('amount').value,'990.50');assert.equal(page.field('creditorName').value,'Another Creditor & Co');
+  assert.equal(page.field('amount').value,'990,50');assert.equal(page.field('creditorName').value,'Another Creditor & Co');
   // A choice the list does not have is shown as it is in the XML.
   await page.writeXml(page.xml.value.replace('<ChrgBr>SHAR</ChrgBr>','<ChrgBr>OTHR</ChrgBr>'));
   assert.equal(page.field('chargeBearer').value,'OTHR');
@@ -137,13 +141,13 @@ test('the form and the XML are kept in step both ways: typed in one, it is in th
   // XML that does not read leaves the form as it is and says why; written right again, it goes on.
   const good=page.xml.value;
   await page.writeXml(good.replace('</Envelope>',''));
-  assert.match(page.verdict(),/^XML: /);assert.equal(page.field('amount').value,'990.50');
+  assert.match(page.verdict(),/^XML: /);assert.equal(page.field('amount').value,'990,50');
   await page.writeXml(good.replace('>990.50<','>991.00<'));
-  assert.equal(page.verdict(),'XSD: not checked');assert.equal(page.field('amount').value,'991.00');
+  assert.equal(page.verdict(),'XSD: not checked');assert.equal(page.field('amount').value,'991,00');
   // Left, the XML is set out again as the form gives it; written in small letters, the codes are in capitals.
   await page.writeXml(page.xml.value.replace(/<BICFI>EXMPDEFFXXX<\/BICFI>/g,'<BICFI>exmpdeffxxx</BICFI>').replace(/\n\s+/g,''));
   page.xml.dispatchEvent(new page.dom.window.Event('blur'));
-  assert.equal(page.xml.value,buildFinMessage(Object.fromEntries([...page.doc.querySelectorAll('[data-fin-field]')].map(input=>[input.dataset.finField,input.value]))));
+  assert.equal(page.xml.value,buildFinMessage(page.form()));
   assert.match(page.xml.value,/<BICFI>EXMPDEFFXXX<\/BICFI>/);
  }finally{page.close();}
 });
@@ -153,7 +157,7 @@ test('Validate XML: the official schemas\' findings, and a field\'s own finding 
   page.fill(exampleForm());
   await page.press('[data-fin-validate]');
   assert.equal(page.verdict(),'XSD: PASSED');assert.deepEqual(page.errors(),[]);assert.equal(page.$('[data-fin-xsd]').dataset.state,'passed');
-  page.type('senderBic','BAD');page.type('amount','0.00');const iban=exampleForm().debtorIban;page.type('debtorIban',iban.slice(0,-1)+((Number(iban.at(-1))+1)%10));
+  page.type('senderBic','BAD');page.type('amount','0,00');const iban=exampleForm().debtorIban;page.type('debtorIban',iban.slice(0,-1)+((Number(iban.at(-1))+1)%10));
   assert.equal(page.verdict(),'XSD: not checked');
   await page.press('[data-fin-validate]');
   assert.equal(page.verdict(),'XSD: FAILED');
@@ -163,7 +167,7 @@ test('Validate XML: the official schemas\' findings, and a field\'s own finding 
   assert.ok(!page.errors().some(error=>/Debtor Account|IBAN/.test(error)),page.errors().join('\n'));
   assert.equal(page.field('amount').getAttribute('aria-invalid'),'true');assert.equal(page.field('debtorIban').hasAttribute('aria-invalid'),false);
   // Only part of a message - the transfer without its header - is no message (reported directly: "XSD: PASSED" for a part).
-  page.type('senderBic','EXMPDEFFXXX');page.type('debtorIban',iban);page.type('amount',exampleForm().amount);const whole=page.xml.value;
+  page.type('senderBic','EXMPDEFFXXX');page.type('debtorIban',iban);page.type('amount',european(exampleForm().amount));const whole=page.xml.value;
   await page.writeXml(whole.slice(whole.indexOf('<Document'),whole.indexOf('</Document>')+'</Document>'.length));
   await page.press('[data-fin-validate]');
   assert.equal(page.verdict(),'XSD: FAILED');
@@ -228,7 +232,7 @@ test('a check that answers after the message was changed is not shown as this me
   const release=page.holdChecks();
   page.$('[data-fin-validate]').click();await new Promise(resolve=>setTimeout(resolve,50));
   // Written while the check is under way: the message shown is no longer the one checked.
-  page.type('amount','2.00');assert.equal(page.verdict(),'XSD: not checked');
+  page.type('amount','2,00');assert.equal(page.verdict(),'XSD: not checked');
   release();await page.idle();
   assert.equal(page.verdict(),'XSD: not checked');assert.equal(page.$('[data-fin-xsd]').dataset.state,'unchecked');
   await page.press('[data-fin-validate]');assert.equal(page.verdict(),'XSD: PASSED');
@@ -241,15 +245,15 @@ test('drafts: saved, saved again with its revision, listed, opened again - and a
   await page.press('[data-fin-save]');
   assert.equal(page.state(),'Draft saved · revision 1');assert.equal(page.verdict(),'XSD: PASSED');
   const list=page.$('[data-fin-drafts]'),draftId=list.value,uetr=page.field('uetr').value;
-  assert.match(draftId,/^[0-9a-f-]{36}$/);assert.match(list.selectedOptions[0].textContent,/^XSD ✓ · 1250000\.00 EUR · Example Creditor SARL · .+$/);
-  page.type('amount','2000.00');assert.equal(page.state(),'Draft · changes not saved');
+  assert.match(draftId,/^[0-9a-f-]{36}$/);assert.match(list.selectedOptions[0].textContent,/^XSD ✓ · 1\.250\.000,00 EUR · Example Creditor SARL · .+$/);
+  page.type('amount','2.000,00');assert.equal(page.state(),'Draft · changes not saved');
   await page.press('[data-fin-save]');assert.equal(page.state(),'Draft saved · revision 2');
   await page.press('[data-fin-new]');
   assert.equal(page.state(),'New message');assert.equal(list.value,'');assert.equal(page.field('amount').value,'');assert.notEqual(page.field('uetr').value,uetr);
   // Written and not saved: choosing the draft keeps this message as a draft of its own first.
   page.fill({...exampleForm(),creditorName:'Second Creditor'});
   await page.choose(draftId);
-  assert.equal(page.state(),'Draft saved · revision 2');assert.equal(page.field('uetr').value,uetr);assert.equal(page.field('amount').value,'2000.00');
+  assert.equal(page.state(),'Draft saved · revision 2');assert.equal(page.field('uetr').value,uetr);assert.equal(page.field('amount').value,'2.000,00');
   assert.equal(page.verdict(),'XSD: PASSED');
   const rows=(await pool.query('SELECT form FROM avis_core_v2.fin_terminal_drafts ORDER BY created_at')).rows.map(row=>row.form.creditorName);
   assert.deepEqual(rows.slice(-2),['Example Creditor SARL','Second Creditor']);
@@ -342,7 +346,7 @@ test('Incoming: the chosen account is the creditor; the NOSTRO is where the bank
   assert.deepEqual([page.state(),page.verdict()],['Incoming booked · ACSC','XSD: PASSED']);
   assert.deepEqual([register.hidden,save.hidden,turn.disabled],[true,true,true]);
   const list=page.$('[data-fin-drafts]'),draftId=list.value;
-  assert.match(list.selectedOptions[0].textContent,/^XSD ✓ · Incoming booked · 1250000\.00 EUR · Example Debtor GmbH · /);
+  assert.match(list.selectedOptions[0].textContent,/^XSD ✓ · Incoming booked · 1\.250\.000,00 EUR · Example Debtor GmbH · /);
   // A new message is outgoing again; the registered transfer opens as it was kept.
   await page.press('[data-fin-new]');
   assert.deepEqual([turn.value,turn.disabled,register.hidden,save.hidden],['OUTGOING',false,true,false]);
@@ -378,7 +382,7 @@ test('the NOSTRO by default: the currency\'s only one, or of several the one at 
   page.type('currency','CHF');assert.deepEqual(values(),['','SMPLFRPPXXX','INDA','']);
   // Back in euros, the one there; let go by hand, it stays let go.
   page.type('currency','EUR');assert.equal(select.value,nostroEur.id);
-  page.pick('nostroAccountId','');page.type('amount','10.00');assert.equal(select.value,'');
+  page.pick('nostroAccountId','');page.type('amount','10,00');assert.equal(select.value,'');
   // A NOSTRO whose number a message cannot name as its settlement account: offered for an incoming transfer only, and let go when the
   // message turns outgoing (review finding).
   const turn=page.$('[data-fin-direction]'),offered=()=>[...select.options].map(option=>option.value).filter(Boolean);
@@ -409,7 +413,7 @@ test('FIAT Converter: for an incoming transfer and a Debit, off at first with th
   }
   // The fee in percent: none, or 0.05% to 10% in steps of 0.05%; beside it the money it takes, once the amount is written.
   assert.deepEqual([fee.tagName,fee.options.length,fee.options[0].textContent,fee.options[1].textContent,fee.options[200].textContent,$('[data-fin-fee-money]').textContent],
-   ['SELECT',201,'—','0.05 %','10.00 %','EUR']);
+   ['SELECT',201,'—','0,05 %','10,00 %','EUR']);
   // Switched on: the "+" wallet beside it, the fee kept; the live rate under the accounts with what the amount converts to.
   turnTo('INCOMING');fee.value='100';fee.dispatchEvent(new page.dom.window.Event('change',{bubbles:true}));
   button.click();
@@ -418,13 +422,13 @@ test('FIAT Converter: for an incoming transfer and a Debit, off at first with th
   const before=sent.length;await page.press('[data-fin-register]');
   assert.equal(page.verdict(),'Select a "+" wallet, or switch the FIAT Converter off.');
   assert.deepEqual(sent.slice(before).filter(request=>request.method==='POST').map(request=>request.path),[]);
-  page.type('amount','1000.00');page.pick('tokenWalletId',walletEurc);
+  page.type('amount','1.000,00');page.pick('tokenWalletId',walletEurc);
   await until(()=>!rate.hidden,'the live rate');
-  assert.equal(rate.textContent,'1 EUR = 1 EURC · MiCA 1:1 · 1,000.00 EUR → 999.5000 EURC');
-  assert.equal($('[data-fin-fee-money]').textContent,'10.00 EUR');
-  page.type('amount','250.00');
-  await until(()=>!rate.hidden&&rate.textContent.endsWith('249.8750 EURC'),'the new amount quoted');
-  assert.equal($('[data-fin-fee-money]').textContent,'2.50 EUR');
+  assert.equal(rate.textContent,'1 EUR = 1 EURC · MiCA 1:1 · 1.000,00 EUR → 999,5000 EURC');
+  assert.equal($('[data-fin-fee-money]').textContent,'10,00 EUR');
+  page.type('amount','250,00');
+  await until(()=>!rate.hidden&&rate.textContent.endsWith('249,8750 EURC'),'the new amount quoted');
+  assert.equal($('[data-fin-fee-money]').textContent,'2,50 EUR');
   // Switched off: no wallet and no rate; the Bank fee again. Outgoing: none of it.
   button.click();
   assert.deepEqual([seen(),wallet.value],[{converter:true,pressed:'false',wallets:false,rate:null,fee:true},'']);
@@ -442,11 +446,11 @@ test('Bank fee: chosen in percent for an incoming transfer, the money it takes b
   page.fill(exampleForm());page.pick('bookingAccountId',commonEur.id);page.pick('nostroAccountId',nostroEur.id);
   turn.value='INCOMING';turn.dispatchEvent(new page.dom.window.Event('change',{bubbles:true}));
   page.fill({debtorName:'Example Debtor GmbH',debtorIban:exampleForm().debtorIban,debtorAgentBic:'EXMPDEFFXXX',amount:'2500.00'});
-  chooseFee('50');assert.deepEqual([fee.value,money.textContent,page.state()],['50','12.50 EUR','New message · not saved']);
+  chooseFee('50');assert.deepEqual([fee.value,money.textContent,page.state()],['50','12,50 EUR','New message · not saved']);
   await page.press('[data-fin-save]');const draftId=page.$('[data-fin-drafts]').value;
   assert.deepEqual((({bankFee,bankFeeBps})=>[bankFee,bankFeeBps])(await new FinTerminal(pool).draft(admin,draftId)),['12.50',50]);
   await page.press('[data-fin-new]');assert.equal(fee.value,'');
-  await page.choose(draftId);assert.deepEqual([fee.value,money.textContent],['50','12.50 EUR']);
+  await page.choose(draftId);assert.deepEqual([fee.value,money.textContent],['50','12,50 EUR']);
   await page.press('[data-fin-register]');
   assert.deepEqual([page.state(),fee.disabled],['Incoming booked · ACSC',true]);
   const booked=(await pool.query(`SELECT e.direction,e.amount::numeric(20,2)::text AS amount,a.owner_type FROM avis_core_v2.fin_terminal_drafts d
@@ -467,9 +471,9 @@ test('converted: an incoming transfer registered with the FIAT Converter on is b
   page.fill({debtorName:'Example Debtor GmbH',debtorIban:exampleForm().debtorIban,debtorAgentBic:'EXMPDEFFXXX'});
   button.click();page.pick('tokenWalletId',walletEurc);
   await until(()=>!rate.hidden,'the live rate');
-  assert.equal(rate.textContent,'1 EUR = 1 EURC · MiCA 1:1 · 1,250,000.00 EUR → 1249375.0000 EURC');
+  assert.equal(rate.textContent,'1 EUR = 1 EURC · MiCA 1:1 · 1.250.000,00 EUR → 1.249.375,0000 EURC');
   await page.press('[data-fin-register]');
-  assert.equal(page.state(),'Incoming converted · ACSC · 1249375.0000 EURC');
+  assert.equal(page.state(),'Incoming converted · ACSC · 1.249.375,0000 EURC');
   assert.deepEqual([rate.hidden,button.getAttribute('aria-pressed'),button.disabled,select('tokenWalletId').value],[true,'true',true,walletEurc]);
   assert.equal((await pool.query('SELECT available_balance::numeric(38,4)::text AS b FROM avis_core_v2.ledger_accounts WHERE account_id=$1',[walletEurc])).rows[0].b,'1249375.0000');
   assert.deepEqual((await pool.query(`SELECT client_label,quantity::numeric(38,4)::text AS q,state FROM avis_core_v2.crypto_suspense_bookings WHERE account_id=$1`,[walletEurc])).rows
@@ -483,7 +487,7 @@ test('Bank fee chosen while the draft saves: the draft shows its changes are not
   const turn=page.$('[data-fin-direction]'),fee=page.$('[data-fin-fee]');
   const chooseFee=value=>{fee.value=value;fee.dispatchEvent(new page.dom.window.Event('change',{bubbles:true}));};
   turn.value='INCOMING';turn.dispatchEvent(new page.dom.window.Event('change',{bubbles:true}));
-  page.type('amount','100.00');chooseFee('100');
+  page.type('amount','100,00');chooseFee('100');
   const release=page.holdChecks('/api/fin-terminal/drafts');
   page.$('[data-fin-save]').click();await new Promise(resolve=>setTimeout(resolve,20));
   chooseFee('200');release();await page.idle();
@@ -492,5 +496,32 @@ test('Bank fee chosen while the draft saves: the draft shows its changes are not
   assert.equal((await new FinTerminal(pool).draft(admin,draftId)).bankFee,'1.00');
   await page.press('[data-fin-save]');
   assert.deepEqual([page.state(),(await new FinTerminal(pool).draft(admin,draftId)).bankFee],['Draft saved · revision 2','2.00']);
+ }finally{page.close();}
+});
+
+// The bank owner: "we have as well a mismatch between US and European dots and commas in figures and for monies writing" and "Only
+// European form must be accepted in all the banking".
+test('the amount is typed only the European way; a US form or a point as the decimal sign writes no amount and is red once left',async()=>{
+ const page=await composer();try{
+  const amount=page.field('amount'),left=()=>amount.dispatchEvent(new page.dom.window.Event('change',{bubbles:true})),inXml=()=>/<IntrBkSttlmAmt Ccy="EUR">([^<]*)</.exec(page.xml.value)[1];
+  page.fill(exampleForm());
+  assert.deepEqual([amount.value,amount.getAttribute('inputmode'),inXml()],['1.250.000,00','decimal','1250000.00']);
+  for(const typed of ['1,250,000.00','1250000.00','1.250.000.5','12,50.5']){
+   page.type('amount','1.250.000,00');page.type('amount',typed);assert.equal(amount.hasAttribute('aria-invalid'),false,typed+' is not red while it is typed');left();
+   assert.deepEqual([amount.value,amount.getAttribute('aria-invalid'),inXml()],[typed,'true',''],typed);
+  }
+  // Painted again meanwhile, by a choice, the amount stays as typed and red.
+  page.pick('nostroAccountId','');assert.deepEqual([amount.value,amount.getAttribute('aria-invalid'),inXml()],['12,50.5','true','']);
+  // Without dots or with them, the decimals after a comma.
+  for(const [typed,kept] of [['1250000,5','1250000.5'],['50.000.000','50000000'],['50000000','50000000'],['0,25','0.25']]){
+   page.type('amount',typed);left();assert.deepEqual([amount.hasAttribute('aria-invalid'),inXml()],[false,kept],typed);
+  }
+  await page.press('[data-fin-validate]');assert.equal(page.verdict(),'XSD: PASSED',page.errors().join('\n'));
+  // Written right in the XML meanwhile, the XML's amount is shown, no longer red.
+  page.type('amount','1.5');left();await page.writeXml(page.xml.value.replace('<IntrBkSttlmAmt Ccy="EUR"></IntrBkSttlmAmt>','<IntrBkSttlmAmt Ccy="EUR">990.50</IntrBkSttlmAmt>'));
+  assert.deepEqual([amount.value,amount.hasAttribute('aria-invalid'),inXml()],['990,50',false,'990.50']);
+  // A new message starts without it.
+  page.type('amount','1.5');left();await page.press('[data-fin-new]');
+  assert.deepEqual([amount.value,amount.hasAttribute('aria-invalid'),inXml()],['',false,'']);
  }finally{page.close();}
 });

@@ -1,5 +1,6 @@
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const number=s=>{const[w,f='']=String(s??0).split('.');return w.replace(/\B(?=(\d{3})+(?!\d))/g,',')+'.'+f.replace(/0+$/,'').padEnd(2,'0');};
+// "Only European form must be accepted in all the banking": 1.234.567,89.
+const number=s=>{const[w,f='']=String(s??0).split('.');return w.replace(/\B(?=(\d{3})+(?!\d))/g,'.')+','+f.replace(/0+$/,'').padEnd(2,'0');};
 const date=s=>s?new Date(s).toLocaleString():'—';
 const abiq=s=>/^TN\d{2}AVIP000\d{15}$/.test(s||'')?s.slice(0,14)+' '+s.slice(14):/^TN\d{2}AVIP\d{17}$/.test(s||'')?s.slice(0,11)+' '+s.slice(11):s;
 export const accountTypes=[['PERSONAL','Personal'],['BUSINESS','Business'],['COMMON','Common Account'],['SUSPENSE','Suspense Account']];

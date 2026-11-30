@@ -1,9 +1,14 @@
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const fmt=v=>{const[a,b='']=String(v??'0').split('.');return a.replace(/\B(?=(\d{3})+(?!\d))/g,',')+'.'+b.replace(/0+$/,'').padEnd(2,'0');};
+import {european,plainNumber,FIGURE_FIELD} from './european-number.mjs';
+// "Only European form must be accepted in all the banking": 1.234.567,89.
+const fmt=v=>{const[a,b='']=String(v??'0').split('.');return a.replace(/\B(?=(\d{3})+(?!\d))/g,'.')+','+b.replace(/0+$/,'').padEnd(2,'0');};
+// A stored figure ("100.000000000000000000") put into a field the European way ("100").
+const shown=v=>v===null||v===undefined||v===''?'':european(String(v).replace(/(\.\d*?[1-9])0+$|\.0+$/,'$1'));
+const figure=(n,t,attrs='')=>input(n,t,FIGURE_FIELD+' '+attrs);
 const option=(v,t)=>`<option value="${esc(v)}">${esc(t)}</option>`;
 const input=(n,t,attrs='')=>`<label>${esc(t)}<input name="${n}" aria-label="${esc(t)}" ${attrs}><span class="field-error" data-error="${n}"></span></label>`;
 const select=(n,t,rows,attrs='')=>`<label>${esc(t)}<select name="${n}" aria-label="${esc(t)}" ${attrs}>${option('','Select…')+rows.map(r=>option(...r)).join('')}</select><span class="field-error" data-error="${n}"></span></label>`;
-const units=s=>{if(!/^[0-9]{1,18}(\.[0-9]{1,18})?$/.test(s))throw Error('Enter an amount using digits and a decimal point.');const[w,f='']=s.split('.');return BigInt(w)*10n**18n+BigInt(f.padEnd(18,'0'));};
+const units=s=>{if(!/^[0-9]{1,18}(\.[0-9]{1,18})?$/.test(s))throw Error('Enter an amount, written 1.234,56.');const[w,f='']=s.split('.');return BigInt(w)*10n**18n+BigInt(f.padEnd(18,'0'));};
 const decimal=n=>{const s=n.toString().padStart(19,'0');return s.slice(0,-18)+'.'+s.slice(-18).replace(/0+$/,'').padEnd(2,'0');};
 export function portfolioValue(q,d,p,basis,currency){const scale=10n**18n,quantum=currency==='JPY'?scale:10n**16n,numerator=basis==='PERCENT'?units(q)*units(d)*units(p):units(q)*units(p),divisor=basis==='PERCENT'?scale*scale*100n:scale;return decimal(((numerator+divisor*quantum/2n)/(divisor*quantum))*quantum);}
 const columns=[['name','Name of security'],['portfolio_abiq_iban','Portfolio ABIQ IBAN'],['currency_code','Currency'],['short_name','Short name'],['isin','ISIN'],['cusip','CUSIP'],['denomination','Denomination'],['quantity','Quantity'],['issuing_price','Issuing price'],['market_price','Market price'],['portfolio_value','Portfolio value']];
@@ -43,7 +48,10 @@ export function securityBookTable(rows){return `<details class="panel"><summary 
 export function createPortfolio({api,getRows,data,refresh,notice,actionError=err=>notice(err.message),unifiedRegister=()=>false,isAdmin}){
  const dialog=document.createElement('dialog');dialog.className='payment-dialog portfolio-dialog';dialog.id='portfolio-dialog';dialog.setAttribute('aria-labelledby','portfolio-title');document.body.append(dialog);
  let epoch=0,step=0,busy=false,review=null,requestKey='',submitKey='',side='BUY',holder=null,mode='',draft={};
- const q=s=>dialog.querySelector(s),form=()=>q('form'),els=()=>form()?.elements,values=()=>Object.fromEntries(new FormData(form()));
+ const q=s=>dialog.querySelector(s),form=()=>q('form'),els=()=>form()?.elements,typed=()=>Object.fromEntries(new FormData(form()));
+ // The figures typed the European way go to the bank as plain numbers.
+ const values=()=>{const v=typed();for(const f of form().querySelectorAll('[data-figure]'))if(f.name in v)v[f.name]=plainNumber(v[f.name])??v[f.name];return v;};
+ const plain=n=>plainNumber(els()[n].value)??'';
  function close(){epoch++;dialog.close();dialog.replaceChildren();review=null;busy=false;}
  function setBusy(value){busy=value;dialog.querySelectorAll('button').forEach(b=>b.disabled=value);dialog.querySelectorAll('.payment-slide').forEach((p,i)=>p.inert=value||i!==step);form()?.setAttribute('aria-busy',String(value));}
  function error(e){if(!form())return;q('.payment-error').textContent=e.message;const el=els().namedItem(e.field);if(el){const panel=el.closest('.payment-slide');if(panel)show([...dialog.querySelectorAll('.payment-slide')].indexOf(panel));el.setAttribute('aria-invalid','true');el.focus();}}
@@ -72,22 +80,22 @@ export function createPortfolio({api,getRows,data,refresh,notice,actionError=err
   const previous=els().offerId.value;els().offerId.innerHTML=option('','Select…')+data('cryptooffers').filter(o=>a&&s&&o.asset===a.currency_code&&o.network===a.network&&o.fiat===s.currency_code).map(o=>option(o.offer_id,`${fmt(o.unit_price)} ${o.fiat} / ${o.asset} · ${o.network}`)).join('');if([...els().offerId.options].some(o=>o.value===previous))els().offerId.value=previous;if(els().offerId.options.length===2)els().offerId.selectedIndex=1;
   const p=data('securitypositions').find(p=>s&&p.security_id===s.security_id&&String(p.user_id)===String(a?.user_id));q('[data-held]').textContent=side==='SELL'?`Available quantity: ${fmt(p?.available_quantity||'0')}`:'';calculate();
  }
- function calculate(){const s=security();if(!s)return;try{els().total.value=portfolioValue(els().quantity.value,s.denomination,els().price.value,s.quote_basis,s.currency_code);}catch{els().total.value='';}const offer=data('cryptooffers').find(o=>o.offer_id===els().offerId.value);let amount='';try{if(offer&&els().total.value){const value=units(els().total.value)*10n**18n,rate=units(offer.unit_price);amount=`${side==='BUY'?'Crypto to debit':'Crypto to receive'}: ${decimal((value+(side==='BUY'?rate-1n:0n))/rate)} ${offer.asset}`;}}catch{}q('[data-crypto-total]').textContent=amount;}
- function syncSecurity(){const s=security();q('[data-metadata]').innerHTML=metadata(s);els().denomination.innerHTML=s?option(s.denomination,fmt(s.denomination)+' '+s.currency_code):option('','Select security');q('[data-price-label]').textContent=s?.quote_basis==='PERCENT'?'Price (% of denomination)':'Price per unit';if(s)els().price.value=s.reference_price||data('securitypositions').find(p=>p.security_id===s.security_id)?.market_price||'';syncSources();calculate();}
+ function calculate(){const s=security();if(!s)return;let total='';try{total=portfolioValue(plain('quantity'),s.denomination,plain('price'),s.quote_basis,s.currency_code);}catch{}els().total.value=total&&fmt(total);const offer=data('cryptooffers').find(o=>o.offer_id===els().offerId.value);let amount='';try{if(offer&&total){const value=units(total)*10n**18n,rate=units(offer.unit_price);amount=`${side==='BUY'?'Crypto to debit':'Crypto to receive'}: ${fmt(decimal((value+(side==='BUY'?rate-1n:0n))/rate))} ${offer.asset}`;}}catch{}q('[data-crypto-total]').textContent=amount;}
+ function syncSecurity(){const s=security();q('[data-metadata]').innerHTML=metadata(s);els().denomination.innerHTML=s?option(s.denomination,fmt(s.denomination)+' '+s.currency_code):option('','Select security');q('[data-price-label]').textContent=s?.quote_basis==='PERCENT'?'Price (% of denomination)':'Price per unit';if(s)els().price.value=shown(s.reference_price||data('securitypositions').find(p=>p.security_id===s.security_id)?.market_price);syncSources();calculate();}
  async function openTrade(direction='BUY',securityId='',userId=null,restored=null){
   if(!await dependencies())return;side=direction;holder=userId;mode='TRADE';step=0;review=null;busy=false;requestKey=crypto.randomUUID();submitKey=crypto.randomUUID();
   const names=['Security',side==='BUY'?'Debit account':'Receive proceeds','Quantity & denomination','Price & total','Review & order'];
   shell(side==='BUY'?'Buy security':'Sell security',`<ol class="payment-progress">${names.map((n,i)=>`<li><span>${i+1}</span><small>${n}</small></li>`).join('')}</ol><p class="step-caption" aria-live="polite"></p><form novalidate><div class="payment-viewport"><div class="payment-track">
    <section class="payment-slide">${selector()}<div data-metadata></div></section>
    <section class="payment-slide">${select('paymentMethod',side==='BUY'?'Pay with':'Receive into',[['ACCOUNT','Bank account'],['CARD','Card'],['CRYPTO','Crypto']],'required')}${select('source',side==='BUY'?'Debit account / holding':'Credit account / holding',[],'required')}<p class="account-balance" data-balance></p><div data-offer>${select('offerId','Crypto exchange quote',[],'required')}</div><p data-held></p></section>
-   <section class="payment-slide">${input('quantity','Quantity','required inputmode="decimal"')}${select('denomination','Denomination',[],'required')}</section>
-   <section class="payment-slide"><label><span data-price-label>Price</span><input name="price" aria-label="Price" required inputmode="decimal"><span class="field-error" data-error="price"></span></label>${input('total',side==='BUY'?'Total price for debiting':'Total sale proceeds','readonly required')}<p data-crypto-total></p>${input('reference','Reference','required maxlength="128"')}</section>
+   <section class="payment-slide">${figure('quantity','Quantity','required')}${select('denomination','Denomination',[],'required')}</section>
+   <section class="payment-slide"><label><span data-price-label>Price</span><input name="price" aria-label="Price" required ${FIGURE_FIELD}><span class="field-error" data-error="price"></span></label>${figure('total',side==='BUY'?'Total price for debiting':'Total sale proceeds','readonly required')}<p data-crypto-total></p>${input('reference','Reference','required maxlength="128"')}</section>
    <section class="payment-slide"><h3>Please check your order</h3><div data-review></div></section>
   </div></div><p class="payment-error" role="alert"></p><div class="payment-footer"><button type="button" data-back>Back</button><button type="submit" class="primary" data-next>Next</button></div></form>`);
   els().paymentMethod.value='ACCOUNT';els().securityId.value=securityId;els().reference.value=(direction==='BUY'?'Buy ':'Sell ');syncSecurity();
-  if(restored){for(const[n,v]of Object.entries(restored))if(els().namedItem(n)&&n!=='source')els()[n].value=v;syncSources();if(restored.source!==undefined)els().source.value=restored.source;syncBalance();}
+  if(restored){for(const[n,v]of Object.entries(restored))if(els().namedItem(n)&&n!=='source')els()[n].value=v;calculate();syncSources();if(restored.source!==undefined)els().source.value=restored.source;syncBalance();}
   els().securityId.onchange=syncSecurity;els().paymentMethod.onchange=syncSources;els().source.onchange=syncBalance;els().offerId.onchange=calculate;els().quantity.oninput=calculate;els().price.oninput=calculate;
-  q('[data-add-security]')?.addEventListener('click',()=>{draft={...values(),direction:side,holder};void addSecurity('TRADE');});
+  q('[data-add-security]')?.addEventListener('click',()=>{draft={...typed(),direction:side,holder};void addSecurity('TRADE');});
   q('[data-back]').onclick=()=>{review=null;requestKey=crypto.randomUUID();q('.payment-error').textContent='';show(step-1);};
   form().onsubmit=async e=>{e.preventDefault();if(busy)return;q('.payment-error').textContent='';for(const el of q('.payment-slide[aria-hidden="false"]').querySelectorAll('input,select'))if(!el.reportValidity())return;const serial=epoch;setBusy(true);
    try{
@@ -101,14 +109,14 @@ export function createPortfolio({api,getRows,data,refresh,notice,actionError=err
  async function openRecord(positionId='',selected='',restored=null){
   const catalogueError=await ensureBookingCatalogue();
   if(!await dependencies())return;mode='RECORD';busy=false;requestKey=crypto.randomUUID();const p=data('securitypositions').find(p=>p.position_id===positionId);
-  shell(p?'Edit portfolio holding':'Record portfolio holding',`<form><div class="portfolio-fields">${select('userId','Portfolio holder',data('customers').map(c=>[c.user_id,c.full_name+' · User '+c.user_id]),'required')}${selector()}<div data-metadata></div><div class="payment-grid">${input('quantity','Quantity','required inputmode="decimal"')}${input('issuingPrice','Issuing price','required inputmode="decimal"')}${input('marketPrice','Market price','required inputmode="decimal"')}${input('portfolioValue','Portfolio value','readonly')}</div><p data-price-basis></p>${input('reference','Booking reference','required maxlength="128"')}</div><p class="payment-error" role="alert"></p><div class="payment-footer"><button type="submit" class="primary">Save holding</button></div></form>`);
+  shell(p?'Edit portfolio holding':'Record portfolio holding',`<form><div class="portfolio-fields">${select('userId','Portfolio holder',data('customers').map(c=>[c.user_id,c.full_name+' · User '+c.user_id]),'required')}${selector()}<div data-metadata></div><div class="payment-grid">${figure('quantity','Quantity','required')}${figure('issuingPrice','Issuing price','required')}${figure('marketPrice','Market price','required')}${figure('portfolioValue','Portfolio value','readonly')}</div><p data-price-basis></p>${input('reference','Booking reference','required maxlength="128"')}</div><p class="payment-error" role="alert"></p><div class="payment-footer"><button type="submit" class="primary">Save holding</button></div></form>`);
   if(catalogueError)q('.payment-error').textContent='Green Bond catalogue refresh: '+catalogueError+'. You may register this security manually.';
-  if(p){els().userId.value=p.user_id;els().securityId.value=p.security_id;els().userId.disabled=true;els().securityId.disabled=true;els().quantity.value=p.quantity;els().issuingPrice.value=p.issuing_price;els().marketPrice.value=p.market_price;q('[data-add-security]').hidden=true;}
+  if(p){els().userId.value=p.user_id;els().securityId.value=p.security_id;els().userId.disabled=true;els().securityId.disabled=true;els().quantity.value=shown(p.quantity);els().issuingPrice.value=shown(p.issuing_price);els().marketPrice.value=shown(p.market_price);q('[data-add-security]').hidden=true;}
   else els().securityId.value=selected;
   if(restored)for(const[n,v]of Object.entries(restored))if(els().namedItem(n))els()[n].value=v;
-  function sync(){const s=security();q('[data-metadata]').innerHTML=metadata(s);q('[data-price-basis]').textContent=s?.quote_basis==='PERCENT'?'Issuing and market prices are % of denomination.':'Issuing and market prices are per unit.';try{els().portfolioValue.value=portfolioValue(els().quantity.value,s.denomination,els().marketPrice.value,s.quote_basis,s.currency_code);}catch{els().portfolioValue.value='';}}
-  els().securityId.onchange=()=>{const s=security();if(s?.reference_price){els().issuingPrice.value=s.reference_price;els().marketPrice.value=s.reference_price;}sync();};els().quantity.oninput=sync;els().marketPrice.oninput=sync;sync();
-  q('[data-add-security]')?.addEventListener('click',()=>{draft=values();void addSecurity('RECORD');});
+  function sync(){const s=security();q('[data-metadata]').innerHTML=metadata(s);q('[data-price-basis]').textContent=s?.quote_basis==='PERCENT'?'Issuing and market prices are % of denomination.':'Issuing and market prices are per unit.';try{els().portfolioValue.value=fmt(portfolioValue(plain('quantity'),s.denomination,plain('marketPrice'),s.quote_basis,s.currency_code));}catch{els().portfolioValue.value='';}}
+  els().securityId.onchange=()=>{const s=security();if(s?.reference_price){els().issuingPrice.value=shown(s.reference_price);els().marketPrice.value=shown(s.reference_price);}sync();};els().quantity.oninput=sync;els().marketPrice.oninput=sync;sync();
+  q('[data-add-security]')?.addEventListener('click',()=>{draft=typed();void addSecurity('RECORD');});
   form().onsubmit=async e=>{e.preventDefault();if(busy)return;setBusy(true);const serial=epoch;try{await api('portfolio/positions',{...values(),userId:p?.user_id||els().userId.value,securityId:p?.security_id||els().securityId.value,version:p?.version},requestKey);if(serial!==epoch)return;close();notice('Portfolio holding saved.');await refresh();}catch(e){if(serial===epoch)error(e);}finally{if(serial===epoch)setBusy(false);}};
  }
  async function openTreasuryBooking(selected='',restored=null){
@@ -122,16 +130,16 @@ export function createPortfolio({api,getRows,data,refresh,notice,actionError=err
    select('userId','Treasury holder',institutions.map(c=>[c.user_id,c.full_name]),'required')+
    select('securityId','Registered security',[],'required')+
    '<button type="button" data-add-security>＋ Add security details</button><div data-metadata></div><div class="payment-grid">'+
-   input('quantity','Held quantity','required inputmode="decimal"')+
-   input('issuingPrice','Issuing price','required inputmode="decimal"')+
-   input('marketPrice','Market price','required inputmode="decimal"')+
-   input('portfolioValue','Portfolio value','readonly')+'</div><p data-price-basis></p>'+
+   figure('quantity','Held quantity','required')+
+   figure('issuingPrice','Issuing price','required')+
+   figure('marketPrice','Market price','required')+
+   figure('portfolioValue','Portfolio value','readonly')+'</div><p data-price-basis></p>'+
    input('reference','Custody / source booking reference','required maxlength="128"')+
    '</div><p class="payment-error" role="alert"></p><div class="payment-footer"><button type="submit" class="primary">Book holding</button></div></form>');
   els().sourceMode.value=restored?.sourceMode||'CATALOGUE';
   if(institutions.length===1)els().userId.value=institutions[0].user_id;
   if(restored)for(const[n,v]of Object.entries(restored))if(n!=='securityId'&&els().namedItem(n))els()[n].value=v;
-  const sync=()=>{const s=security();q('[data-metadata]').innerHTML=metadata(s);q('[data-price-basis]').textContent=s?.quote_basis==='PERCENT'?'Prices are % of denomination.':'Prices are per unit.';try{els().portfolioValue.value=portfolioValue(els().quantity.value,s.denomination,els().marketPrice.value,s.quote_basis,s.currency_code);}catch{els().portfolioValue.value='';}};
+  const sync=()=>{const s=security();q('[data-metadata]').innerHTML=metadata(s);q('[data-price-basis]').textContent=s?.quote_basis==='PERCENT'?'Prices are % of denomination.':'Prices are per unit.';try{els().portfolioValue.value=fmt(portfolioValue(plain('quantity'),s.denomination,plain('marketPrice'),s.quote_basis,s.currency_code));}catch{els().portfolioValue.value='';}};
   function sourceOptions(chosen=''){
    const manual=els().sourceMode.value==='MANUAL';
    els().securityId.innerHTML=option('','Select…')+securities().filter(s=>!['token','crypto'].includes(s.kind)&&(manual||s.source==='GREEN_BOND')).map(s=>option(s.security_id,s.short_name+' · '+(s.isin||s.currency_code))).join('');
@@ -142,7 +150,7 @@ export function createPortfolio({api,getRows,data,refresh,notice,actionError=err
   if(catalogueError&&els().sourceMode.value==='CATALOGUE')q('.payment-error').textContent='Green Bond catalogue refresh: '+catalogueError;
   els().sourceMode.onchange=()=>{q('.payment-error').textContent='';sourceOptions();};
   els().securityId.onchange=sync;els().quantity.oninput=sync;els().marketPrice.oninput=sync;
-  q('[data-add-security]').onclick=()=>{draft=values();void addSecurity('TREASURY');};
+  q('[data-add-security]').onclick=()=>{draft=typed();void addSecurity('TREASURY');};
   form().onsubmit=async e=>{e.preventDefault();if(busy||!isAdmin()||!form().reportValidity())return;
    const {portfolioValue:ignored,...input}=values(),serial=epoch;
    setBusy(true);try{const result=await api('portfolio/treasury-book',input,requestKey);if(serial!==epoch)return;
@@ -151,7 +159,7 @@ export function createPortfolio({api,getRows,data,refresh,notice,actionError=err
    }catch(e){if(serial===epoch)error(e);}finally{if(serial===epoch)setBusy(false);}};
  }
  async function addSecurity(returnTo='RECORD'){
-  mode='ADD';busy=false;requestKey=crypto.randomUUID();shell('Add security',`<form><div class="portfolio-fields">${input('name','Name of security','required maxlength="200"')}${input('shortName','Short name','required maxlength="80"')}<div class="payment-grid">${select('currency','Currency',['EUR','USD','GBP','CHF','SEK','NOK','DKK','PLN','CZK','HUF','RON','AED','SGD','JPY'].map(c=>[c,c]),'required')}${select('kind','Security type',[['bond','Bond'],['note','Note'],['cd','Certificate of deposit'],['share','Share'],['fund','Fund'],['token','Crypto / security token'],['other','Other']],'required')}${input('isin','ISIN','maxlength="12"')}${input('cusip','CUSIP','maxlength="9"')}${input('denomination','Denomination','required inputmode="decimal"')}${select('quoteBasis','Price basis',[['PERCENT','% of denomination'],['UNIT','Price per unit']],'required')}</div></div><p class="payment-error" role="alert"></p><div class="payment-footer"><button type="button" data-return>Back</button><button type="submit" class="primary">Add security</button></div></form>`);
+  mode='ADD';busy=false;requestKey=crypto.randomUUID();shell('Add security',`<form><div class="portfolio-fields">${input('name','Name of security','required maxlength="200"')}${input('shortName','Short name','required maxlength="80"')}<div class="payment-grid">${select('currency','Currency',['EUR','USD','GBP','CHF','SEK','NOK','DKK','PLN','CZK','HUF','RON','AED','SGD','JPY'].map(c=>[c,c]),'required')}${select('kind','Security type',[['bond','Bond'],['note','Note'],['cd','Certificate of deposit'],['share','Share'],['fund','Fund'],['token','Crypto / security token'],['other','Other']],'required')}${input('isin','ISIN','maxlength="12"')}${input('cusip','CUSIP','maxlength="9"')}${figure('denomination','Denomination','required')}${select('quoteBasis','Price basis',[['PERCENT','% of denomination'],['UNIT','Price per unit']],'required')}</div></div><p class="payment-error" role="alert"></p><div class="payment-footer"><button type="button" data-return>Back</button><button type="submit" class="primary">Add security</button></div></form>`);
   const back=async id=>returnTo==='TRADE'?openTrade(draft.direction,id||draft.securityId,draft.holder,{...draft,...(id?{securityId:id}:{} )}):returnTo==='TREASURY'?openTreasuryBooking(id||draft.securityId,{...draft,sourceMode:'MANUAL',...(id?{securityId:id}:{})}):openRecord('',id||draft.securityId,{...draft,...(id?{securityId:id}:{} )});q('[data-return]').onclick=()=>void back();
   form().onsubmit=async e=>{e.preventDefault();if(busy)return;setBusy(true);const serial=epoch;try{const r=await api('portfolio/securities',values(),requestKey);if(serial!==epoch)return;await back(r.id);}catch(e){if(serial===epoch)error(e);}finally{if(serial===epoch)setBusy(false);}};
  }
@@ -189,7 +197,8 @@ export function createPortfolio({api,getRows,data,refresh,notice,actionError=err
  async function open(action){if(action==='treasurybook')return unifiedRegister()?registerCard({}):openTreasuryBooking();if(action==='syncsecurities'){const serial=epoch;await api('portfolio/catalogue/sync',{});if(serial!==epoch)return;notice('Green Bond catalogue refreshed.');await refresh();return;}if(action==='recordsecurity')return openRecord();return openTrade(action==='sellsecurity'?'SELL':'BUY');}
  async function fromExchange(intent){
   const serial=++epoch,r=await api('portfolio/exchange-security',{symbol:intent.symbol});if(serial!==epoch)return;
-  await openTrade(intent.side,r.id,null,{...(intent.quantity?{quantity:intent.quantity}:{}),...(intent.price?{price:intent.price}:{}),reference:(intent.side==='BUY'?'Buy ':'Sell ')+intent.symbol});
+  // The exchange's link names them as plain numbers ("97.25"); the fields take them the European way ("97,25").
+  await openTrade(intent.side,r.id,null,{...(intent.quantity?{quantity:european(intent.quantity)}:{}),...(intent.price?{price:european(intent.price)}:{}),reference:(intent.side==='BUY'?'Buy ':'Sell ')+intent.symbol});
  }
  async function registerCard(ids){
   const serial=++epoch;
