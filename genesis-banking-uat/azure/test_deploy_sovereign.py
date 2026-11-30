@@ -807,11 +807,10 @@ class PrivateDeskSettingsTests(unittest.TestCase):
             ingress['clientCertificateMode'] = mode
         return {'id': self.APP_ID, 'properties': {'provisioningState': state, 'configuration': {'ingress': ingress}}}
 
-    def test_protected_shared_host_keeps_its_entire_ingress_and_existing_secret_bindings(self):
+    def test_the_release_keeps_the_entire_ingress_and_binds_the_existing_secrets(self):
         application = self.application('ignore')
         application['properties']['configuration']['ingress']['customDomains'] = [
             {'name': 'bank.avispay.online', 'bindingType': 'SniEnabled', 'certificateId': '/existing/certificate'},
-            {'name': 'banking.avis.exchange', 'bindingType': 'Disabled'},
         ]
         before = json.dumps(application, sort_keys=True)
         known = [{'name': 'bank-desk-channel-secret'}, {'name': 'avis-connector-listener'}]
@@ -824,15 +823,12 @@ class PrivateDeskSettingsTests(unittest.TestCase):
         self.assertEqual(env, ['BANK_DESK_MTLS_INGRESS=',
                               'BANK_DESK_CHANNEL_SECRET=secretref:bank-desk-channel-secret',
                               'AVIS_CONNECTOR_LISTENER=secretref:avis-connector-listener'])
-        self.assertIn('Preserved ingress shared with banking.avis.exchange', output.getvalue())
+        self.assertIn('Preserved the bank ingress as it is', output.getvalue())
 
-    def test_existing_shared_certificate_ingress_is_preserved_without_downgrading_require(self):
+    def test_an_existing_certificate_ingress_is_preserved_without_downgrading_require(self):
         for mode in ('accept', 'Accept', 'require'):
             with self.subTest(mode=mode):
                 application = self.application(mode)
-                application['properties']['configuration']['ingress']['customDomains'] = [
-                    {'name': 'BANKING.AVIS.EXCHANGE.', 'bindingType': 'Disabled'},
-                ]
                 before = json.dumps(application, sort_keys=True)
                 with patch.object(deploy, 'az') as azure, contextlib.redirect_stdout(io.StringIO()):
                     result, env = deploy.private_desk_settings(application)
@@ -840,11 +836,8 @@ class PrivateDeskSettingsTests(unittest.TestCase):
                 self.assertEqual(json.dumps(result, sort_keys=True), before)
                 self.assertEqual(env, ['BANK_DESK_MTLS_INGRESS=azure-container-apps'])
 
-    def test_unfinished_shared_certificate_change_is_observed_without_disabling_existing_admission(self):
+    def test_unfinished_certificate_change_is_observed_without_disabling_existing_admission(self):
         application = self.application('accept', 'InProgress')
-        application['properties']['configuration']['ingress']['customDomains'] = [
-            {'name': 'banking.avis.exchange'},
-        ]
         ready = json.loads(json.dumps(application))
         ready['properties']['provisioningState'] = 'Succeeded'
         with patch.object(deploy, 'az', side_effect=[application, ready]) as azure, \
@@ -855,18 +848,16 @@ class PrivateDeskSettingsTests(unittest.TestCase):
         self.assertEqual(result['properties']['configuration']['ingress'], application['properties']['configuration']['ingress'])
         self.assertEqual(env, ['BANK_DESK_MTLS_INGRESS=azure-container-apps'])
 
-    def test_unfinished_shared_application_cannot_release_a_disabled_certificate_path(self):
+    def test_unfinished_application_cannot_release_a_disabled_certificate_path(self):
         application = self.application('accept', 'InProgress')
-        application['properties']['configuration']['ingress']['customDomains'] = [{'name': 'banking.avis.exchange'}]
         with patch.object(deploy, 'az', return_value=application) as azure, \
                 patch.object(deploy.time, 'sleep'), contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaisesRegex(RuntimeError, 'still provisioning'):
                 deploy.private_desk_settings(application)
         self.assertEqual([call.args[:2] for call in azure.call_args_list], [('containerapp', 'show')] * 36)
 
-    def test_concurrently_changed_shared_ingress_is_not_adopted_as_release_authorization(self):
+    def test_concurrently_changed_ingress_is_not_adopted_as_release_authorization(self):
         application = self.application('accept', 'InProgress')
-        application['properties']['configuration']['ingress']['customDomains'] = [{'name': 'banking.avis.exchange'}]
         changed = json.loads(json.dumps(application))
         changed['properties']['provisioningState'] = 'Succeeded'
         changed['properties']['configuration']['ingress']['clientCertificateMode'] = 'require'
@@ -875,37 +866,25 @@ class PrivateDeskSettingsTests(unittest.TestCase):
                 deploy.private_desk_settings(application)
         self.assertEqual([call.args[:2] for call in azure.call_args_list], [('containerapp', 'show')])
 
-    def test_ingress_asks_for_client_certificates_before_the_bank_may_read_them(self):
-        calls, shown = [], iter([self.application('accept', 'InProgress'), self.application('accept')])
-        def azure(*args):
-            calls.append(args)
-            return next(shown) if args[:2] == ('containerapp', 'show') else None
-        with patch.object(deploy, 'az', side_effect=azure), patch.object(deploy.time, 'sleep') as sleep, \
-                contextlib.redirect_stdout(io.StringIO()) as output:
-            application, env = deploy.private_desk_settings(self.application('ignore'), [])
-        sleep.assert_called_once_with(5)
-        patch_call = calls[0]
-        self.assertEqual(patch_call[:3], ('rest', '--method', 'PATCH'))
-        self.assertEqual(patch_call[patch_call.index('--url') + 1],
-                         'https://management.azure.com' + self.APP_ID + '?api-version=' + deploy.CONTAINER_APPS_API)
-        self.assertEqual(json.loads(patch_call[patch_call.index('--body') + 1]),
-                         {'properties': {'configuration': {'ingress': {'clientCertificateMode': 'accept'}}}})
-        self.assertEqual([call[:2] for call in calls[1:]], [('containerapp', 'show')] * 2)
-        self.assertEqual(application['properties']['configuration']['ingress']['clientCertificateMode'], 'accept')
-        self.assertEqual(env, ['BANK_DESK_MTLS_INGRESS=azure-container-apps'])
-        self.assertIn('Private desk secret bindings: 0 of 2', output.getvalue())
-
-    def test_an_ingress_that_does_not_take_client_certificates_stops_before_the_bank_trusts_the_header(self):
-        shows = []
-        def azure(*args):
-            if args[:2] == ('containerapp', 'show'):
-                shows.append(args)
-                return self.application()
-        with patch.object(deploy, 'az', side_effect=azure), patch.object(deploy.time, 'sleep'), \
-                contextlib.redirect_stdout(io.StringIO()):
-            with self.assertRaisesRegex(RuntimeError, 'did not take client certificates'):
-                deploy.private_desk_settings(self.application(), [])
-        self.assertEqual(len(shows), 36)
+    def test_without_banking_avis_exchange_the_release_never_changes_the_ingress(self):
+        # The bank owner, removing banking.avis.exchange: "be carefully for not damaging new systems when something is still
+        # connected". Before, an ingress without that host was switched to ask every caller of bank.avispay.online for a
+        # client certificate, and "require" was turned down to "accept".
+        for mode, desk in ((None, ''), ('ignore', ''), ('Ignore', ''), ('accept', 'azure-container-apps'), ('require', 'azure-container-apps')):
+            with self.subTest(mode=mode):
+                application = self.application(mode)
+                application['properties']['configuration']['ingress']['customDomains'] = [
+                    {'name': 'bank.avispay.online', 'bindingType': 'SniEnabled', 'certificateId': '/existing/certificate'}]
+                before = json.dumps(application, sort_keys=True)
+                with patch.object(deploy, 'az') as azure, patch.object(deploy.time, 'sleep') as sleep, \
+                        contextlib.redirect_stdout(io.StringIO()) as output:
+                    result, env = deploy.private_desk_settings(application, [])
+                azure.assert_not_called()
+                sleep.assert_not_called()
+                self.assertEqual(json.dumps(result, sort_keys=True), before)
+                self.assertEqual(env, ['BANK_DESK_MTLS_INGRESS=' + desk])
+                self.assertIn('Preserved the bank ingress as it is', output.getvalue())
+                self.assertIn('Private desk secret bindings: 0 of 2', output.getvalue())
 
     def test_an_accept_still_being_applied_is_awaited_without_patching_again(self):
         # Review finding: a release interrupted after the change finds "accept" while Azure is still applying it.

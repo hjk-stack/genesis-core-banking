@@ -21,8 +21,12 @@ DNS").
          part into the run's summary for the peer banks.
   vault  makes the Key Vault of the peer banks' logins, once: the bank app gets an identity of its own where it has
          none, the right to keep secrets there (get, list, set) and the vault's address as AVIS_PEER_VAULT.
+  survey-old  reads what is left of the old environment and whatever of the new system still reaches it, and where
+         banking.avis.exchange is bound; changes nothing.
+  remove-old  takes banking.avis.exchange off the bank, then deletes what is left of the old environment and the
+         environment itself - and stops before any change while anything of the new system still reaches it.
 
-Secret values are read only to carry them over, and are never printed.
+Secret values are read only to carry them over, or to look for the old environment's addresses, and are never printed.
 """
 import hashlib
 import json
@@ -58,6 +62,11 @@ LISTENER_DAYS = 365
 VAULT_PURPOSE = 'fin-peer-logins'
 VAULT_SETTING = 'AVIS_PEER_VAULT'
 VAULT_PERMISSIONS = ('get', 'list', 'set')
+# The bank owner, of the old environment's address: "that is the old moved ... we should remove that totally as it is
+# obsolete", "There are obsolete systems in we cant merge with the new system", "Remove banking.avis.exchange that has
+# nothing in", and "be carefully for not damaging new systems when something is still connected".
+RETIRED_HOST = 'banking.avis.exchange'
+CERTIFICATE_KINDS = ('certificates', 'managedCertificates')
 # An app that pulls its images with an identity of its own gets a new one when it moves, without the old one's right
 # to pull (the plan's finding): it pulls with the test server's own pull identity (deploy-uat.sh) where that one may
 # pull from the registry, or else with the registry login the test server's other apps pull with (deploy-uat.sh's
@@ -194,6 +203,29 @@ def apex(hostname):
 def database_servers(text):
     """The Azure PostgreSQL servers a setting names (only their names are ever kept or shown)."""
     return set(re.findall(r'([a-z0-9][a-z0-9-]{1,62})\.postgres\.database\.azure\.com', str(text or '').lower()))
+
+
+def settings_of(resource):
+    """The plain settings of a resource's containers, as (name, value); a setting from a secret has no value here."""
+    template = properties_of(resource).get('template') or {}
+    return [(str(item.get('name')), str(item['value'])) for container in (template.get('containers') or []) + (template.get('initContainers') or [])
+            for item in container.get('env') or [] if item.get('value')]
+
+
+def domain_name(domain):
+    return str((domain or {}).get('name') or '').lower().rstrip('.')
+
+
+def shape(resource):
+    """What taking banking.avis.exchange off an app leaves as it was: its other domains and their certificates, who may
+    call it and on which ports, and its client-certificate setting."""
+    ingress = ingress_of(resource)
+    return {'domains': sorted((domain_name(item), str(item.get('bindingType')), str(item.get('certificateId') or '').lower())
+                              for item in ingress.get('customDomains') or [] if domain_name(item) != RETIRED_HOST),
+            'clientCertificateMode': str(ingress.get('clientCertificateMode') or 'ignore').lower(),
+            'external': bool(ingress.get('external')), 'targetPort': ingress.get('targetPort'),
+            'ports': sorted(json.dumps(item, sort_keys=True) for item in ingress.get('additionalPortMappings') or []),
+            'rules': json.dumps(ingress.get('ipSecurityRestrictions') or [], sort_keys=True), 'environment': environment_of(resource)}
 
 
 def body_for(resource, secrets, environment_id, profile, port=None, access=None):
@@ -729,10 +761,133 @@ class Move:
         self.say('The bank app keeps and reads the peer banks\' logins in ' + uri + ' (secrets: ' + ', '.join(VAULT_PERMISSIONS)
                  + '), as ' + VAULT_SETTING + '.')
 
+    def leftovers(self, secrets=False):
+        """What is left of the old environment; whatever of the new system still reaches it - a plain setting (with secrets,
+        a secret too) of an app or job outside it that names one of its addresses, or a custom domain holding one of its
+        certificates; and banking.avis.exchange wherever it is bound. Values are only compared, never shown."""
+        if not self.environment(NEW_ENV):
+            raise Refused('The new environment ' + NEW_ENV + ' was not found.')
+        old = self.environment(OLD_ENV)
+        old_id = old['id'].lower() if old else ''
+        resources = [('job', item) for item in listing(self.group + '/providers/Microsoft.App/jobs', self.api['jobs'])] \
+            + [('app', item) for item in listing(self.group + '/providers/Microsoft.App/containerApps', self.api['containerApps'])]
+        inside = [(kind, item) for kind, item in resources if old_id and environment_of(item) == old_id]
+        outside = [(kind, item) for kind, item in resources if not old_id or environment_of(item) != old_id]
+        marks = [str(value).lower() for value in (properties_of(old).get('defaultDomain'), properties_of(old).get('staticIp')) if value] if old else []
+        prefix, links = (self.environments + OLD_ENV + '/').lower(), []
+        for kind, item in outside:
+            for name, value in settings_of(item):
+                if any(mark in value.lower() for mark in marks):
+                    links.append(kind + ' ' + item['name'] + ': its setting ' + name + ' names the old environment.')
+            for domain in ingress_of(item).get('customDomains') or []:
+                if str(domain.get('certificateId') or '').lower().startswith(prefix):
+                    links.append(kind + ' ' + item['name'] + ': its domain ' + domain_name(domain) + ' holds a certificate of the old environment.')
+            if secrets and marks:
+                for secret in (arm('post', self.path(kind, item['name']) + '/listSecrets', self.version(kind), {}) or {}).get('value') or []:
+                    if any(mark in str(secret.get('value') or '').lower() for mark in marks):
+                        links.append(kind + ' ' + item['name'] + ': its secret ' + str(secret.get('name')) + ' names the old environment.')
+        certificates = [item for kind in CERTIFICATE_KINDS for item in listing(self.environments + OLD_ENV + '/' + kind, self.api['managedEnvironments'])] if old else []
+        return {'old': old, 'inside': inside, 'links': links, 'certificates': certificates,
+                'components': len(listing(self.environments + OLD_ENV + '/daprComponents', self.api['managedEnvironments'])) if old else 0,
+                'retired': [(kind, item, domain) for kind, item in resources for domain in ingress_of(item).get('customDomains') or []
+                            if domain_name(domain) == RETIRED_HOST],
+                'spare': [item for kind in CERTIFICATE_KINDS for item in listing(self.environments + NEW_ENV + '/' + kind, self.api['managedEnvironments'])
+                          if str(properties_of(item).get('subjectName') or '').lower().rstrip('.') == RETIRED_HOST],
+                'bank': next((item for kind, item in outside if kind == 'app' and item['name'] == BANK), None)}
+
+    def report_old(self, state):
+        old = state['old']
+        if old:
+            self.say('Old environment ' + OLD_ENV + ': addresses *.' + str(properties_of(old).get('defaultDomain')) + ', incoming address '
+                     + str(properties_of(old).get('staticIp')) + '.')
+        else:
+            self.say('The old environment ' + OLD_ENV + ' is gone already.')
+        for kind, item in state['inside']:
+            fqdn = ingress_of(item).get('fqdn')
+            self.say('Left in it: ' + kind + ' ' + item['name'] + (' at ' + str(fqdn) if fqdn else '') + '.')
+        for item in state['certificates']:
+            self.say('Certificate of the old environment: ' + item['name'] + ' (' + str(properties_of(item).get('subjectName')) + ').')
+        if state['components']:
+            self.say('Dapr components of the old environment: ' + str(state['components']) + '.')
+        if old and not (state['inside'] or state['certificates'] or state['components']):
+            self.say('Nothing else is left in it.')
+        for kind, item, domain in state['retired']:
+            certificate = str(domain.get('certificateId') or '')
+            self.say(RETIRED_HOST + ' on ' + kind + ' ' + item['name'] + ': binding ' + str(domain.get('bindingType') or 'none') + ', '
+                     + ('certificate ' + certificate.rsplit('/', 1)[-1] if certificate else 'no certificate') + '.')
+        for item in state['spare']:
+            self.say('Certificate of ' + RETIRED_HOST + ' in ' + NEW_ENV + ': ' + item['name'] + '.')
+        if not (state['retired'] or state['spare']):
+            self.say(RETIRED_HOST + ' is bound nowhere.')
+        if state['bank']:
+            ingress = ingress_of(state['bank'])
+            kept = sorted(domain_name(item) for item in ingress.get('customDomains') or [] if domain_name(item) != RETIRED_HOST)
+            self.say('Stays as it is: the bank app ' + BANK + ' with ' + (', '.join(kept) or 'no other domain') + ', its ports and its'
+                     ' client-certificate setting (' + str(ingress.get('clientCertificateMode') or 'ignore') + ').')
+        for link in state['links']:
+            self.say('STOP: still connected - ' + link)
+
+    def answers(self):
+        """The new bank answers at its own name (its health, which anyone may read)."""
+        end = time.monotonic() + WAIT
+        while True:
+            try:
+                with urllib.request.urlopen('https://' + LISTENER_HOST + '/healthz', timeout=15) as answer:
+                    body = json.loads(answer.read(4096) or b'{}')
+                    if body.get('status') == 'ok':
+                        return str(body.get('release'))
+            except (urllib.error.URLError, OSError, ValueError):
+                pass
+            if time.monotonic() > end:
+                raise RuntimeError(LISTENER_HOST + ' did not answer.')
+            time.sleep(10)
+
+    def remove_old(self):
+        """banking.avis.exchange off every app that carries it, a certificate of it no domain holds any more, then what is
+        left of the old environment and the environment itself. Nothing changes while anything of the new system still
+        reaches the old environment or the bank does not answer; after each step the bank must answer, all else of it as
+        it was - or nothing more is removed."""
+        state = self.leftovers(secrets=True)
+        self.report_old(state)
+        if state['links']:
+            raise Refused('Stopped before any change: something of the new system still reaches the old environment.')
+        self.say(LISTENER_HOST + ' answers (release ' + self.answers() + ').')
+        for kind, item, domain in state['retired']:
+            path, version = self.path(kind, item['name']), self.version(kind)
+            before = arm('get', path, version)
+            az('containerapp', 'hostname', 'delete', '-g', RG, '-n', item['name'], '--hostname', domain_name(domain), '--yes')
+            after = self.settled(path, version)
+            if shape(after) != shape(before) or any(domain_name(other) == RETIRED_HOST for other in ingress_of(after).get('customDomains') or []):
+                raise RuntimeError(item['name'] + ' changed in more than ' + RETIRED_HOST + ': nothing more is removed.')
+            self.say('Removed: ' + RETIRED_HOST + ' from ' + kind + ' ' + item['name'] + '; all else of it is as it was.')
+            self.say(LISTENER_HOST + ' answers (release ' + self.answers() + ').')
+        held = {str(domain.get('certificateId') or '').lower() for item in listing(self.group + '/providers/Microsoft.App/containerApps', self.api['containerApps'])
+                for domain in ingress_of(item).get('customDomains') or []}
+        for certificate in state['spare']:
+            if certificate['id'].lower() in held:
+                self.say('Kept: the certificate ' + certificate['name'] + ', which a domain still holds.')
+                continue
+            arm('delete', certificate['id'], self.api['managedEnvironments'])
+            self.say('Deleted: the certificate ' + certificate['name'] + ' of ' + RETIRED_HOST + '.')
+        if state['old']:
+            for kind, item in state['inside']:
+                az(*self.delete(kind, item['name']))
+                self.say('Deleted: ' + kind + ' ' + item['name'] + ' of the old environment.')
+            az('containerapp', 'env', 'delete', '-g', RG, '-n', OLD_ENV, '--yes')
+            end = time.monotonic() + WAIT
+            while self.environment(OLD_ENV):
+                if time.monotonic() > end:
+                    raise RuntimeError('The old environment ' + OLD_ENV + ' is still there.')
+                time.sleep(10)
+            self.say('Deleted: the old environment ' + OLD_ENV + ' and its addresses *.' + str(properties_of(state['old']).get('defaultDomain')) + '.')
+            self.say(LISTENER_HOST + ' answers (release ' + self.answers() + ').')
+        if state['retired'] or state['spare']:
+            self.say("ChatGPT's part: the DNS records of " + RETIRED_HOST + ' (the bank owner: "ChatGPT does the DNS").')
+
 
 def main(mode, hostname=''):
-    if mode not in ('plan', 'apply', 'bind', 'listener', 'vault'):
-        raise SystemExit('mode must be plan, apply, bind, listener or vault')
+    if mode not in ('plan', 'apply', 'bind', 'listener', 'vault', 'survey-old', 'remove-old'):
+        raise SystemExit('mode must be plan, apply, bind, listener, vault, survey-old or remove-old')
     move = Move(mode)
     try:
         if mode == 'bind':
@@ -741,6 +896,12 @@ def main(mode, hostname=''):
             move.listener()
         elif mode == 'vault':
             move.vault()
+        elif mode == 'survey-old':
+            move.report_old(move.leftovers())
+            move.say('Secret values are looked at only by remove-old, before it changes anything, and never shown.')
+            move.say('Nothing was changed.')
+        elif mode == 'remove-old':
+            move.remove_old()
         else:
             state = move.survey()
             move.plan(state)
