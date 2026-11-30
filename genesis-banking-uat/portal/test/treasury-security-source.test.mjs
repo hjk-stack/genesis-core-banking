@@ -333,6 +333,31 @@ test('the dedicated converter amount joins the reserved units and the Portfolio 
  await assert.rejects(token({dedicated:'0',custodyAccountId:custody.id}),e=>e.code==='INVALID_FIELD'&&e.field==='custodyAccountId');
 });
 
+// The bank owner: "the issuing price is 100% the market price is 100% not 100. This means we must change the 2 fields into %".
+test('a bond, note or certificate of deposit is priced in % of its denomination, also when it was registered with a price per unit',async()=>{
+ const {portfolioConverterAssets}=await import('../src/rolling-converter-portfolio-source.mjs');
+ const bond=await security({name:'Example bond',shortName:'EXB',kind:'bond',currency:'USD',denomination:'1000'});
+ const opened=await core.recordPosition(admin,{userId:'1',securityId:bond.id,quantity:'50000',issuingPrice:'100',marketPrice:'100',reference:key()},key());
+ const listed=async()=>(await core.list(admin,'securitypositions')).find(p=>p.position_id===opened.id);
+ assert.equal((await listed()).quote_basis,'UNIT');
+ const p=await position(opened.id),edit={positionId:opened.id,bookingId:p.treasury_booking_id||'',securityId:bond.id,userId:'1',version:p.version,name:'Example bond',shortName:'EXB',
+  kind:'bond',currency:'USD',denomination:'1000',quoteBasis:'UNIT',quantity:'50000',issuingPrice:'100',marketPrice:'100',dedicated:'100',sourceReference:'EXAMPLE-BOND'};
+ // 100 % of 1.000 USD for 50.000 units is 50.000.000 USD, not the 5.000.000 USD of a price of 100 USD a unit.
+ await assert.rejects(core.ratifyPortfolioRegister(admin,holding({...edit,portfolioValue:'5000000.00'}),key()),e=>e.code==='INVALID_FIELD'&&e.field==='portfolioValue');
+ assert.equal(Number((await core.ratifyPortfolioRegister(admin,holding({...edit,portfolioValue:'50000000.00'}),key())).portfolioValue),50000000);
+ const row=await listed(),[asset]=portfolioConverterAssets([row],[],await core.list(admin,'treasurypositions'));
+ assert.equal(row.quote_basis,'PERCENT');
+ assert.deepEqual([asset.unitValue,asset.totalValue,asset.amount],['1000.00','50000000.00','100000.00']);
+ for(const kind of ['note','cd']){
+  const made=await core.ratifyPortfolioRegister(admin,holding({userId:'1',name:'Example '+kind,shortName:'EX'+kind.toUpperCase(),kind,currency:'USD',denomination:'1000',quoteBasis:'UNIT',
+   quantity:'10',issuingPrice:'100',marketPrice:'100',portfolioValue:'10000.00',sourceReference:'EXAMPLE-'+kind.toUpperCase()}),key());
+  assert.equal((await pool.query('SELECT quote_basis FROM avis_core_v2.portfolio_securities WHERE security_id=$1',[made.securityId])).rows[0].quote_basis,'PERCENT',kind);
+ }
+ // A share keeps its price per unit.
+ const share=await core.ratifyPortfolioRegister(admin,holding({userId:'1',name:'Example share',shortName:'EXS',sourceReference:'EXAMPLE-SHARE'}),key());
+ assert.equal((await pool.query('SELECT quote_basis FROM avis_core_v2.portfolio_securities WHERE security_id=$1',[share.securityId])).rows[0].quote_basis,'UNIT');
+});
+
 test('manual booking, custody assignment, deletion and re-registration use the same audited register',async()=>{
  const inst=await security(), input={action:'save',securityId:inst.id,userId:'1',name:'Manual register holding',shortName:'MRH',currency:'CHF',kind:'share',quoteBasis:'UNIT',denomination:'1',quantity:'12',issuingPrice:'2',marketPrice:'3',portfolioValue:'36',sourceReference:key(),reference:key()};
  const submit=data=>core.ratifyPortfolioRegister(admin,data,key());

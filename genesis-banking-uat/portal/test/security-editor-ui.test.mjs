@@ -65,10 +65,10 @@ test('the holding editor picks its Portfolio Account from the Correspondent Bank
  assert.equal(e.custodyAccountId.value,closed);
  for(const gone of ['abiq','haircut','available','availableValue'])assert.equal(e.namedItem(gone),null);
  assert.deepEqual(['reserved','dedicated','dedicatedValue'].map(label),['Reserved units','Dedicated converter amount','Dedicated converter value']);
- assert.deepEqual(['quantity','reserved','dedicated','dedicatedValue','portfolioValue'].map(k=>e[k].value),['100','50','30','60.00','200.00']);
+ assert.deepEqual(['quantity','reserved','dedicated','dedicatedValue','portfolioValue'].map(k=>e[k].value),['100','50','30','60,00','200,00']);
  assert.equal(e.dedicatedValue.readOnly,true);assert.equal(e.reserved.readOnly,true);
  type('dedicated','45');
- assert.deepEqual(['quantity','reserved','dedicated','dedicatedValue'].map(k=>e[k].value),['100','65','45','90.00']);
+ assert.deepEqual(['quantity','reserved','dedicated','dedicatedValue'].map(k=>e[k].value),['100','65','45','90,00']);
  e.custodyAccountId.value=custody;
  form.dispatchEvent(new window.Event('submit',{cancelable:true}));
  assert.equal(await done,'save');
@@ -79,4 +79,53 @@ test('the holding editor picks its Portfolio Account from the Correspondent Bank
  // Coins have no converter amount and no Portfolio Account.
  e.kind.value='token';e.kind.dispatchEvent(new window.Event('change'));
  assert.deepEqual([e.custodyAccountId.value,e.custodyAccountId.disabled,e.dedicated.value,e.dedicated.readOnly,e.reserved.value],['',true,'0',true,'20']);
+});
+
+// The bank owner: "the issuing price is 100% the market price is 100% not 100. This means we must change the 2 fields into %",
+// "As well in all numbers must be standard comas and dots" and "Only European form must be accepted in all the banking".
+test('the holding editor prices a bond in % of its denomination and writes and takes every figure only the European way',async()=>{
+ const dom=new JSDOM('<!doctype html><body></body>',{url:'https://bank.invalid'});windows.push(dom);
+ const {window}=dom,document=window.document,dialog=document.createElement('dialog');dialog.className='payment-dialog portfolio-dialog';dialog.setAttribute('open','');document.body.append(dialog);
+ // An example bond registered with a price per unit, as an older register held it.
+ const position={position_id:'41111111-1111-4111-8111-111111111111',security_id:'42222222-2222-4222-8222-222222222222',user_id:'1',version:2,treasury_booking_id:null,
+  quantity:'50000000.000000000000000000',reserved_quantity:'0.000000000000000000',converter_quantity:'0.000000000000000000',issuing_price:'100.000000000000000000',
+  market_price:'100.000000000000000000',custody_cash_account_id:null,register_terms:{sourceReference:'EXAMPLE-BOND'}};
+ const rows={'views/treasurypositions':[],'views/securitypositions':[position],'views/customers':[{user_id:'1',full_name:'Example Treasury',account_role:'INSTITUTION'}],'views/nostroclearing':[],
+  'views/securities':[{security_id:position.security_id,name:'Example bond',short_name:'EXB',kind:'bond',currency_code:'USD',denomination:'1000.000000000000000000',quote_basis:'UNIT',source:'MANUAL'}]};
+ const posted=[];let saved;const done=new Promise(resolve=>{saved=resolve;});
+ await openPortfolioRegister({api:async(path,body)=>{if(body!==undefined){posted.push(body);return {};}return path in rows?{rows:rows[path]}:{assets:[]};},
+  isCurrent:()=>true,onSaved:async action=>saved(action),positionId:position.position_id,
+  modal:(title,body)=>{dialog.innerHTML='<div class="payment-heading"><h2>'+title+'</h2></div>'+body;return dialog;}});
+ const form=dialog.querySelector('form'),e=form.elements,label=name=>e[name].closest('label'),values=names=>names.map(k=>e[k].value);
+ const type=(name,value,leave)=>{e[name].value=value;e[name].dispatchEvent(new window.Event('input',{bubbles:true}));if(leave)e[name].dispatchEvent(new window.Event('change',{bubbles:true}));};
+ // Issuing and market price are % of the denomination; no other price basis is offered.
+ assert.deepEqual(['issuingPrice','marketPrice'].map(k=>[label(k).firstChild.textContent,e[k].getAttribute('aria-label')]),[['Issuing price (%)','Issuing price (%)'],['Market price (%)','Market price (%)']]);
+ assert.deepEqual([label('quoteBasis').hidden,e.quoteBasis.value],[true,'PERCENT']);
+ assert.deepEqual(values(['denomination','quantity','issuingPrice','marketPrice','portfolioValue','reserved','dedicated']),['1.000','50.000.000','100','100','50.000.000.000,00','0','0']);
+ type('dedicated','100.000');
+ assert.deepEqual(values(['reserved','dedicated','dedicatedValue']),['100.000','100.000','100.000.000,00']);
+ // The US form and a point as the decimal sign are refused.
+ for(const typed of ['1,000.50','1000.50','100.5']){type('marketPrice',typed);assert.equal(e.marketPrice.validity.patternMismatch,true,typed);assert.equal(e.portfolioValue.value,'',typed);}
+ type('marketPrice','99,5',true);
+ assert.deepEqual([e.marketPrice.validity.valid,e.portfolioValue.value],[true,'49.750.000.000,00']);
+ // A figure typed without dots is written with them once the field is left.
+ type('quantity','40000000',true);
+ assert.deepEqual(values(['quantity','portfolioValue']),['40.000.000','39.800.000.000,00']);
+ type('portfolioValue','40.000.000.000,00');
+ assert.deepEqual(values(['marketPrice','dedicatedValue']),['100','100.000.000,00']);
+ form.dispatchEvent(new window.Event('submit',{cancelable:true}));
+ assert.equal(await done,'save');
+ // The bank receives plain numbers.
+ assert.deepEqual(['quoteBasis','denomination','quantity','issuingPrice','marketPrice','portfolioValue','dedicated'].map(k=>posted[0][k]),['PERCENT','1000','40000000','100','100','40000000000.00','100000']);
+ // Shares and funds keep the price per unit.
+ e.kind.value='share';e.kind.dispatchEvent(new window.Event('change'));
+ assert.deepEqual([label('quoteBasis').hidden,e.quoteBasis.value,label('issuingPrice').firstChild.textContent,label('marketPrice').firstChild.textContent],[false,'UNIT','Issuing price','Market price']);
+});
+
+test('figures are written and taken in the European form only, and the bank serves the helper',async()=>{
+ const {european,plainNumber}=await import('../public/european-number.mjs');
+ assert.deepEqual(['50000000','50000000000.00','1000','0.5','-1234567.891','100','0'].map(european),['50.000.000','50.000.000.000,00','1.000','0,5','-1.234.567,891','100','0']);
+ assert.deepEqual(['50.000.000','50000000','5.000.000.000,00','1.000,50','1000,5','0,5','1.500',' 100 '].map(plainNumber),['50000000','50000000','5000000000.00','1000.50','1000.5','0.5','1500','100']);
+ for(const typed of ['1,000.50','1000.50','100.5','1.5','10.00','1.0000',',5','1,','1.','1 000','abc','','-5'])assert.equal(plainNumber(typed),null,typed);
+ assert.match(await read('../server.mjs'),/'\/portfolio\.mjs','\/european-number\.mjs'/);
 });
