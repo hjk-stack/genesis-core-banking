@@ -675,64 +675,34 @@ def existing_stripe_settings(current_env, known_secrets=()):
 # (a value or a Key Vault reference): bound here when they are there, never read or printed.
 DESK_INGRESS = 'azure-container-apps'
 DESK_SECRETS = (('BANK_DESK_CHANNEL_SECRET', 'bank-desk-channel-secret'), ('AVIS_CONNECTOR_LISTENER', 'avis-connector-listener'))
-CONTAINER_APPS_API = '2024-03-01'
-PROTECTED_BANK_HOST = 'banking.avis.exchange'
-
-
-def desk_ingress_ready(application):
-    return (str(application['properties']['configuration']['ingress'].get('clientCertificateMode', '')).lower() == 'accept'
-            and application['properties'].get('provisioningState') == 'Succeeded')
 
 
 def private_desk_settings(application, known_secrets=()):
-    """The application as it is once its ingress accepts client certificates, and the desk's environment bindings."""
+    """The application with its ingress as it is, and the desk's environment bindings. The release kept the ingress exactly
+    as it was while banking.avis.exchange shared it; the bank owner, removing that host: "be carefully for not damaging new
+    systems when something is still connected". The client-certificate setting is the whole app's, bank.avispay.online's
+    too, so the release still never changes it: a certificate ingress set before stays usable, and without one the bank
+    never trusts a forwarded certificate header a caller could forge."""
     ingress = application['properties']['configuration']['ingress']
     known = {item['name'] for item in known_secrets}
     bound = [setting + '=secretref:' + name for setting, name in DESK_SECRETS if name in known]
-    protected = any(str(domain.get('name', '')).lower().rstrip('.') == PROTECTED_BANK_HOST
-                    for domain in (ingress.get('customDomains') or []))
-    if protected:
-        # The owner explicitly excluded banking.avis.exchange. Client-certificate
-        # mode belongs to this entire app, so changing it also changes that host.
-        # Retain its exact ingress and bind only already-available desk secrets.
-        # A preconfigured certificate ingress remains usable; otherwise never
-        # enable trust in a caller-supplied forwarded certificate header.
-        # Do not turn off an existing certificate path just because an unrelated
-        # platform operation is still completing. Observe it without mutation;
-        # a changed ingress must be reviewed on a fresh deployment snapshot.
-        if application['properties'].get('provisioningState') != 'Succeeded':
-            for attempt in range(36):
-                current = app(APP)
-                if current['properties']['configuration']['ingress'] != ingress:
-                    raise RuntimeError('Shared bank ingress changed during deployment preparation')
-                if current['properties'].get('provisioningState') == 'Succeeded':
-                    application = current
-                    break
-                time.sleep(5)
-            else:
-                raise RuntimeError('Shared bank application is still provisioning')
-        ready = str(ingress.get('clientCertificateMode', '')).lower() in ('accept', 'require')
-        print('Preserved ingress shared with ' + PROTECTED_BANK_HOST)
-        print('Private desk secret bindings: ' + str(len(bound)) + ' of ' + str(len(DESK_SECRETS)))
-        return application, ['BANK_DESK_MTLS_INGRESS=' + (DESK_INGRESS if ready else ''), *bound]
-    if not desk_ingress_ready(application):
-        if str(application['properties']['configuration']['ingress'].get('clientCertificateMode', '')).lower() != 'accept':
-            az('rest', '--method', 'PATCH', '--url',
-               'https://management.azure.com' + application['id'] + '?api-version=' + CONTAINER_APPS_API,
-               '--body', json.dumps({'properties': {'configuration': {'ingress': {'clientCertificateMode': 'accept'}}}}),
-               '--headers', 'Content-Type=application/json')
-        # Azure finishes the change after it answers - also one an interrupted release left running (review finding):
-        # the release starts only once the application has it.
+    # Do not turn off an existing certificate path just because an unrelated platform operation is still completing.
+    # Observe it without mutation; a changed ingress must be reviewed on a fresh deployment snapshot.
+    if application['properties'].get('provisioningState') != 'Succeeded':
         for attempt in range(36):
-            application = app(APP)
-            if desk_ingress_ready(application):
+            current = app(APP)
+            if current['properties']['configuration']['ingress'] != ingress:
+                raise RuntimeError('Bank ingress changed during deployment preparation')
+            if current['properties'].get('provisioningState') == 'Succeeded':
+                application = current
                 break
             time.sleep(5)
         else:
-            raise RuntimeError('Bank ingress did not take client certificates')
-        print('Bank ingress now accepts workstation client certificates')
+            raise RuntimeError('Bank application is still provisioning')
+    ready = str(ingress.get('clientCertificateMode', '')).lower() in ('accept', 'require')
+    print('Preserved the bank ingress as it is')
     print('Private desk secret bindings: ' + str(len(bound)) + ' of ' + str(len(DESK_SECRETS)))
-    return application, ['BANK_DESK_MTLS_INGRESS=' + DESK_INGRESS, *bound]
+    return application, ['BANK_DESK_MTLS_INGRESS=' + (DESK_INGRESS if ready else ''), *bound]
 
 
 def main():
@@ -773,7 +743,7 @@ def main():
            'AVIS_OFFLINE_SIGNING_KEY=secretref:avispay-offline-key', f'PORT={port}', f'RELEASE_SHA={sha}']
     env += existing_crypto_settings(containers[0].get('env', []), known_secrets)
     env += existing_stripe_settings(containers[0].get('env', []), known_secrets)
-    # The ingress may change here, before the release; what the release must then preserve is the application after it.
+    # The ingress stays as it is; what the release must preserve is the application once Azure has finished any change on it.
     before, desk = private_desk_settings(before, known_secrets)
     env += desk
     public_fqdn = before['properties']['configuration']['ingress'].get('fqdn')

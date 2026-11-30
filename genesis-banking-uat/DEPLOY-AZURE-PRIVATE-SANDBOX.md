@@ -2,7 +2,7 @@
 
 This deploys **only** the existing non-posting XML syntax-check gateway as a separate **internal-ingress** Azure Container App. It does not deploy Apache Fineract/Mifos, connect PostgreSQL, create accounts, or activate payments. Do not deploy a financial ledger or confidential data via this procedure.
 
-The public `banking.avis.exchange` tile launcher remains unchanged. The Azure Container Apps environment's public network setting does **not** make an internal-ingress app public. Nevertheless, verify access boundaries before using test data.
+This procedure changes no custom domain of the bank. The Azure Container Apps environment's public network setting does **not** make an internal-ingress app public. Nevertheless, verify access boundaries before using test data.
 
 ## Preconditions
 

@@ -119,6 +119,8 @@ class FakeAzure:
         self.vaults = {}
         # True: an az that keeps a value given as @file as it is, instead of reading the file.
         self.literal = False
+        # The environments' certificates by their path; drift: Azure changing more of an app than the domain taken off.
+        self.certificates, self.drift = {}, False
 
     @staticmethod
     def error(code):
@@ -138,6 +140,14 @@ class FakeAzure:
         if args[:3] == ('containerapp', 'env', 'create'):
             self.environments[move.NEW_ENV] = environment(move.NEW_ENV, network=True)
             return None
+        if args[:3] == ('containerapp', 'env', 'delete'):
+            name = args[args.index('-n') + 1]
+            if any(item['properties']['environmentId'].rsplit('/', 1)[-1] == name for item in list(self.apps.values()) + list(self.jobs.values())):
+                raise self.error('ManagedEnvironmentHasApps')
+            del self.environments[name]
+            for key in [key for key in self.certificates if key.startswith(ENVS + name + '/')]:
+                del self.certificates[key]
+            return None
         if args[:2] == ('containerapp', 'delete') or args[:3] == ('containerapp', 'job', 'delete'):
             name = args[args.index('-n') + 1]
             store = self.jobs if 'job' in args else self.apps
@@ -150,6 +160,12 @@ class FakeAzure:
             ingress['customDomains'] = (ingress.get('customDomains') or []) + [{'name': args[args.index('--hostname') + 1], 'bindingType': 'Disabled'}]
             return None
         if args[:3] == ('containerapp', 'hostname', 'bind'):
+            return None
+        if args[:3] == ('containerapp', 'hostname', 'delete'):
+            ingress = self.apps[args[args.index('-n') + 1]]['properties']['configuration']['ingress']
+            ingress['customDomains'] = [item for item in ingress.get('customDomains') or [] if item['name'] != args[args.index('--hostname') + 1]]
+            if self.drift:
+                ingress['clientCertificateMode'] = 'accept'
             return None
         if args[:3] == ('containerapp', 'identity', 'assign'):
             self.apps[args[args.index('-n') + 1]]['identity'] = own('bank-principal-new')
@@ -221,6 +237,13 @@ class FakeAzure:
             return copy.deepcopy(self.environments[tail])
         if method == 'get' and path.endswith('/daprComponents'):
             return {'value': []}
+        if method == 'get' and path.endswith(('/certificates', '/managedCertificates')):
+            return {'value': [copy.deepcopy(item) for key, item in self.certificates.items() if key.startswith(path + '/')]}
+        if method == 'delete' and ('/certificates/' in path or '/managedCertificates/' in path):
+            if path not in self.certificates:
+                raise self.error('ResourceNotFound')
+            del self.certificates[path]
+            return None
         if method == 'get' and path.endswith('/providers/Microsoft.App/jobs'):
             return {'value': copy.deepcopy(list(self.jobs.values()))}
         if method == 'get' and path.endswith('/providers/Microsoft.App/containerApps'):
@@ -279,14 +302,16 @@ class Ready:
         return False
 
     def read(self, size=-1):
+        if self.url.endswith('/healthz'):
+            return json.dumps({'status': 'ok', 'release': 'b' * 40}).encode()
         return json.dumps({'status': 'ready', 'release': 'a' * 40}).encode()
 
 
 class MoveTests(unittest.TestCase):
-    def run_move(self, mode, azure, expect_exit=False, hostname=''):
+    def run_move(self, mode, azure, expect_exit=False, hostname='', opener=Ready):
         output, summary = io.StringIO(), Path(self.tmp) / 'summary.md'
         with patch.object(move, 'az', azure), patch.object(move.time, 'sleep', lambda seconds: None), \
-                patch.object(move.urllib.request, 'urlopen', Ready), patch.dict(os.environ, {'GITHUB_STEP_SUMMARY': str(summary)}), \
+                patch.object(move.urllib.request, 'urlopen', opener), patch.dict(os.environ, {'GITHUB_STEP_SUMMARY': str(summary)}), \
                 contextlib.redirect_stdout(output):
             if expect_exit:
                 with self.assertRaises(SystemExit):
@@ -615,6 +640,146 @@ class MoveTests(unittest.TestCase):
         before = len(azure.calls)
         self.assertIn('takes Azure roles, not access policies: nothing changed.', self.run_move('vault', azure, expect_exit=True))
         self.assertFalse([call for call in azure.calls[before:] if call[:2] in (('keyvault', 'set-policy'), ('containerapp', 'update'))])
+
+    # The bank owner, of the old environment's address: "we should remove that totally as it is obsolete", "Remove
+    # banking.avis.exchange that has nothing in", and "be carefully for not damaging new systems when something is still connected".
+    def after_the_move(self):
+        """The test server as it is now: moved, bank.avispay.online bound with its certificate, banking.avis.exchange added
+        but never bound, a certificate of it in each environment, and an obsolete app left in the old environment."""
+        azure = FakeAzure()
+        self.run_move('apply', azure)
+        ingress = azure.apps[move.BANK]['properties']['configuration']['ingress']
+        ingress['customDomains'] = [{'name': 'bank.avispay.online', 'bindingType': 'SniEnabled', 'certificateId': ENVS + move.NEW_ENV + '/managedCertificates/bank'},
+                                    {'name': 'banking.avis.exchange', 'bindingType': 'Disabled'}]
+        ingress['clientCertificateMode'] = 'ignore'
+        for env, name, subject in ((move.NEW_ENV, 'bank', 'bank.avispay.online'), (move.NEW_ENV, 'banking', 'banking.avis.exchange'),
+                                   (move.OLD_ENV, 'old-banking', 'banking.avis.exchange')):
+            path = ENVS + env + '/managedCertificates/' + name
+            azure.certificates[path] = {'id': path, 'name': name, 'properties': {'subjectName': subject}}
+        azure.apps['genesis-old-tools'] = app('genesis-old-tools', True, ['registry-password'], 80)
+        azure.secrets['genesis-old-tools'] = [{'name': 'registry-password', 'value': SECRET_VALUES[3]}]
+        return azure
+
+    def test_survey_old_reads_what_is_left_of_the_old_environment_and_changes_nothing(self):
+        azure = self.after_the_move()
+        writes, before = len(azure.writes()), len(azure.calls)
+        text = self.run_move('survey-old', azure)
+        self.assertEqual(azure.writes()[writes:], [])
+        self.assertFalse([call for call in azure.calls[before:] if call[0] == 'rest' and call[2] == 'post'], 'survey-old reads no secret value')
+        old = move.OLD_ENV + '-example.italynorth.azurecontainerapps.io'
+        for line in ('Old environment genesis-banking-uat-env: addresses *.' + old + ', incoming address 203.0.113.9.',
+                     'Left in it: app genesis-old-tools at genesis-old-tools.' + old + '.',
+                     'Certificate of the old environment: old-banking (banking.avis.exchange).',
+                     'banking.avis.exchange on app genesis-banking-uat: binding Disabled, no certificate.',
+                     'Certificate of banking.avis.exchange in genesis-banking-uat-net: banking.',
+                     'Stays as it is: the bank app genesis-banking-uat with bank.avispay.online, its ports and its client-certificate setting (ignore).',
+                     'Secret values are looked at only by remove-old, before it changes anything, and never shown.',
+                     'Nothing was changed.'):
+            self.assertIn(line, text)
+        self.assertNotIn('STOP', text)
+
+    def test_remove_old_stops_before_any_change_while_anything_new_still_reaches_the_old_environment(self):
+        old = move.OLD_ENV + '-example.italynorth.azurecontainerapps.io'
+        def setting(azure):
+            container = azure.apps['genesis-mifos-uat']['properties']['template']['containers'][0]
+            container['env'] = container['env'] + [{'name': 'OLD_TOOLS_URL', 'value': 'https://genesis-old-tools.' + old}]
+        def secret(azure):
+            azure.secrets[move.BANK].append({'name': 'old-tools-link', 'value': 'https://example:' + SECRET_VALUES[4] + '@genesis-old-tools.' + old})
+        def certificate(azure):
+            domain = azure.apps[move.BANK]['properties']['configuration']['ingress']['customDomains'][0]
+            domain['certificateId'] = ENVS + move.OLD_ENV + '/managedCertificates/old-banking'
+        # survey-old shows what it sees without reading a secret value; remove-old reads the secrets too, and shows none.
+        cases = {'app genesis-mifos-uat: its setting OLD_TOOLS_URL names the old environment.': (setting, True),
+                 'app genesis-banking-uat: its secret old-tools-link names the old environment.': (secret, False),
+                 'app genesis-banking-uat: its domain bank.avispay.online holds a certificate of the old environment.': (certificate, True)}
+        for link, (change, seen) in cases.items():
+            with self.subTest(link=link[:50]):
+                azure = self.after_the_move()
+                change(azure)
+                writes = len(azure.writes())
+                self.assertEqual('STOP: still connected - ' + link in self.run_move('survey-old', azure), seen)
+                text = self.run_move('remove-old', azure, expect_exit=True)
+                self.assertIn('STOP: still connected - ' + link, text)
+                self.assertIn('FAILED: Stopped before any change: something of the new system still reaches the old environment.', text)
+                self.assertEqual(azure.writes()[writes:], [])
+                self.assertIn(move.OLD_ENV, azure.environments)
+
+    def test_remove_old_changes_nothing_while_the_bank_does_not_answer(self):
+        class Down(Ready):
+            def read(self, size=-1):
+                return json.dumps({'status': 'starting'}).encode()
+        azure = self.after_the_move()
+        writes = len(azure.writes())
+        with patch.object(move, 'WAIT', 0):
+            text = self.run_move('remove-old', azure, expect_exit=True, opener=Down)
+        self.assertIn('FAILED: bank.avispay.online did not answer.', text)
+        self.assertEqual(azure.writes()[writes:], [])
+
+    def test_remove_old_takes_banking_avis_exchange_off_the_bank_then_deletes_what_is_left_and_the_old_environment(self):
+        azure = self.after_the_move()
+        bank = copy.deepcopy(azure.apps[move.BANK])
+        writes = len(azure.writes())
+        text = self.run_move('remove-old', azure)
+        done = [call if call[0] != 'rest' else ('rest', call[2], call[4].split('https://management.azure.com', 1)[-1].split('?')[0])
+                for call in azure.writes()[writes:]]
+        self.assertEqual(done, [('containerapp', 'hostname', 'delete', '-g', move.RG, '-n', move.BANK, '--hostname', 'banking.avis.exchange', '--yes'),
+                                ('rest', 'delete', ENVS + move.NEW_ENV + '/managedCertificates/banking'),
+                                ('containerapp', 'delete', '-g', move.RG, '-n', 'genesis-old-tools', '--yes'),
+                                ('containerapp', 'env', 'delete', '-g', move.RG, '-n', move.OLD_ENV, '--yes')])
+        # The bank keeps all else: bank.avispay.online with its certificate, its ports and its client-certificate setting.
+        ingress = bank['properties']['configuration']['ingress']
+        ingress['customDomains'] = ingress['customDomains'][:1]
+        self.assertEqual(azure.apps[move.BANK], bank)
+        self.assertEqual(sorted(azure.certificates), [ENVS + move.NEW_ENV + '/managedCertificates/bank'])
+        self.assertNotIn(move.OLD_ENV, azure.environments)
+        self.assertEqual(sorted(azure.apps), ['genesis-banking-uat', 'genesis-fineract-uat', 'genesis-iso-sandbox-uat', 'genesis-mifos-uat'])
+        self.assertEqual(sorted(azure.jobs), ['genesis-fineract-migrate'])
+        for line in ('Removed: banking.avis.exchange from app genesis-banking-uat; all else of it is as it was.',
+                     'Deleted: the certificate banking of banking.avis.exchange.',
+                     'Deleted: app genesis-old-tools of the old environment.',
+                     'Deleted: the old environment genesis-banking-uat-env and its addresses *.' + move.OLD_ENV + '-example.italynorth.azurecontainerapps.io.',
+                     "ChatGPT's part: the DNS records of banking.avis.exchange (the bank owner: \"ChatGPT does the DNS\")."):
+            self.assertIn(line, text)
+        # The bank answers before, between and after (each line is in the output and in the run's summary).
+        self.assertEqual(text.count('bank.avispay.online answers (release ' + 'b' * 40 + ').'), 3 * 2)
+        # Run again: nothing is left to do, and nothing changes.
+        writes = len(azure.writes())
+        text = self.run_move('remove-old', azure)
+        self.assertEqual(azure.writes()[writes:], [])
+        self.assertIn('The old environment genesis-banking-uat-env is gone already.', text)
+        self.assertIn('banking.avis.exchange is bound nowhere.', text)
+
+    def test_a_bank_changed_in_more_than_banking_avis_exchange_stops_the_removal_there(self):
+        azure = self.after_the_move()
+        azure.drift = True
+        writes = len(azure.writes())
+        text = self.run_move('remove-old', azure, expect_exit=True)
+        self.assertIn('FAILED: genesis-banking-uat changed in more than banking.avis.exchange: nothing more is removed.', text)
+        self.assertEqual([call[:3] for call in azure.writes()[writes:]], [('containerapp', 'hostname', 'delete')])
+        self.assertIn(move.OLD_ENV, azure.environments)
+        self.assertIn('genesis-old-tools', azure.apps)
+
+    def test_a_bank_that_stops_answering_after_banking_avis_exchange_is_taken_off_stops_the_removal_there(self):
+        answers = iter([{'status': 'ok', 'release': 'b' * 40}])
+        class Once(Ready):
+            def read(self, size=-1):
+                return json.dumps(next(answers, {'status': 'starting'})).encode()
+        azure = self.after_the_move()
+        writes = len(azure.writes())
+        with patch.object(move, 'WAIT', 0):
+            text = self.run_move('remove-old', azure, expect_exit=True, opener=Once)
+        self.assertIn('FAILED: bank.avispay.online did not answer.', text)
+        self.assertEqual([call[:3] for call in azure.writes()[writes:]], [('containerapp', 'hostname', 'delete')])
+        self.assertIn(move.OLD_ENV, azure.environments)
+
+    def test_a_certificate_of_banking_avis_exchange_another_domain_holds_is_kept(self):
+        azure = self.after_the_move()
+        azure.apps['genesis-mifos-uat']['properties']['configuration']['ingress']['customDomains'] = [
+            {'name': 'mifos.example.test', 'bindingType': 'SniEnabled', 'certificateId': ENVS + move.NEW_ENV + '/managedCertificates/banking'}]
+        text = self.run_move('remove-old', azure)
+        self.assertIn('Kept: the certificate banking, which a domain still holds.', text)
+        self.assertIn(ENVS + move.NEW_ENV + '/managedCertificates/banking', azure.certificates)
+        self.assertNotIn(move.OLD_ENV, azure.environments)
 
     def test_an_azure_error_shows_its_codes_never_the_command_or_the_answer(self):
         error = move.AzureError(('containerapp', 'secret', 'set', '-g', 'rg', '--secrets', 'name=example-stripe-key-value'),
