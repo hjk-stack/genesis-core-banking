@@ -13,6 +13,8 @@ name: GENESIS banking test server network (port 8443)
 #           identity of its own, the right to keep secrets there (get, list, set) and the vault's address.
 #   survey-old - reads what is left of the old environment (*.orangemushroom-...), what of the new system still reaches
 #           it and where banking.avis.exchange is bound; changes nothing.
+#   repoint-old - the bank owner: "Fix Mifos first, then remove the old one". Points each setting of an app that
+#           still names the old environment's addresses to the same app in the new environment, nothing else.
 #   remove-old - the bank owner: "we should remove that totally as it is obsolete", "Remove banking.avis.exchange that
 #           has nothing in", "be carefully for not damaging new systems when something is still connected". Takes
 #           banking.avis.exchange off the bank, then deletes what is left of the old environment and the environment;
@@ -23,9 +25,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'plan = read and report only; apply = make the network and move the test server; bind = bind a custom domain to the moved bank app; listener = make the certificate of port 8443, once; vault = make the Key Vault of the peer banks'' logins, once; survey-old = read what is left of the old environment; remove-old = remove banking.avis.exchange and the old environment'
+        description: 'plan = read and report only; apply = make the network and move the test server; bind = bind a custom domain to the moved bank app; listener = make the certificate of port 8443, once; vault = make the Key Vault of the peer banks'' logins, once; survey-old = read what is left of the old environment; repoint-old = point what still names the old environment to the new one; remove-old = remove banking.avis.exchange and the old environment'
         type: choice
-        options: [plan, apply, bind, listener, vault, survey-old, remove-old]
+        options: [plan, apply, bind, listener, vault, survey-old, repoint-old, remove-old]
         default: plan
       hostname:
         description: 'bind only: the custom domain whose DNS points to the moved bank app'

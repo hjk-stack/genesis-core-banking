@@ -23,6 +23,8 @@ DNS").
          none, the right to keep secrets there (get, list, set) and the vault's address as AVIS_PEER_VAULT.
   survey-old  reads what is left of the old environment and whatever of the new system still reaches it, and where
          banking.avis.exchange is bound; changes nothing.
+  repoint-old  points each setting of an app that still names the old environment's addresses to the same app in the
+         new environment (the Mifos X web app's link to Fineract and its own address), nothing else.
   remove-old  takes banking.avis.exchange off the bank, then deletes what is left of the old environment and the
          environment itself - and stops before any change while anything of the new system still reaches it.
 
@@ -80,6 +82,8 @@ PULL_ROLES = frozenset({'7f951dda-4ed3-4680-a7ca-43fe172d538d', '8311e382-0749-4
 # blind: the plan names it and apply stops.
 APPS = ('genesis-iso-sandbox-uat', 'genesis-fineract-uat', 'genesis-mifos-uat', BANK)
 JOBS = ('genesis-fineract-migrate',)
+# The Mifos X web app proxies Fineract (deploy-uat.sh): Fineract answering UP through it shows the web app works.
+MIFOS, MIFOS_HEALTH = 'genesis-mifos-uat', '/fineract-provider/actuator/health'
 ARM = 'https://management.azure.com'
 DATABASE_API, ROLES_API, REGISTRY_API, IDENTITY_API = '2022-12-01', '2022-04-01', '2023-07-01', '2023-01-31'
 # What Azure reports about a resource but never takes back.
@@ -884,10 +888,93 @@ class Move:
         if state['retired'] or state['spare']:
             self.say("ChatGPT's part: the DNS records of " + RETIRED_HOST + ' (the bank owner: "ChatGPT does the DNS").')
 
+    def repoint_old(self):
+        """The bank owner: "Fix Mifos first, then remove the old one". Each plain setting of an app outside the old
+        environment that names its addresses names the same app in the new environment, nothing else of the app changes.
+        Nothing changes at all while a setting would name an app the new environment does not have, names the old
+        incoming address, or belongs to a job or an init container."""
+        new, old = self.environment(NEW_ENV), self.environment(OLD_ENV)
+        if not new:
+            raise Refused('The new environment ' + NEW_ENV + ' was not found.')
+        if not old:
+            self.say('The old environment ' + OLD_ENV + ' is gone already: nothing names it.')
+            return
+        old_domain, new_domain = str(properties_of(old).get('defaultDomain')).lower(), str(properties_of(new).get('defaultDomain')).lower()
+        old_ip = str(properties_of(old).get('staticIp') or '').lower()
+        resources = [('job', item) for item in listing(self.group + '/providers/Microsoft.App/jobs', self.api['jobs'])] \
+            + [('app', item) for item in listing(self.group + '/providers/Microsoft.App/containerApps', self.api['containerApps'])]
+        there = {item['name'] for kind, item in resources if kind == 'app' and environment_of(item) == new['id'].lower()}
+        changes, problems = {}, []
+        for kind, item in resources:
+            if environment_of(item) == old['id'].lower():
+                continue
+            template = properties_of(item).get('template') or {}
+            for part, containers in (('container', template.get('containers') or []), ('init container', template.get('initContainers') or [])):
+                for container in containers:
+                    for setting in container.get('env') or []:
+                        value = str(setting.get('value') or '')
+                        if old_domain not in value.lower() and not (old_ip and old_ip in value.lower()):
+                            continue
+                        where = kind + ' ' + item['name'] + ': its setting ' + str(setting.get('name'))
+                        if kind != 'app' or part != 'container':
+                            problems.append(where + ' is in ' + ('a job' if kind != 'app' else 'an init container') + ', which is not changed here.')
+                            continue
+                        if old_ip and old_ip in value.lower():
+                            problems.append(where + ' names the old incoming address, which the new environment has no counterpart of.')
+                            continue
+                        pointed = re.sub(re.escape(old_domain), new_domain, value, flags=re.IGNORECASE)
+                        absent = sorted({name for name in re.findall(r'(?<![a-z0-9.-])([a-z0-9][a-z0-9-]*)(?:\.internal)?\.' + re.escape(new_domain), pointed.lower())
+                                         if name not in there})
+                        if absent:
+                            problems.append(where + ' would name ' + ', '.join(absent) + ', which the new environment does not have.')
+                            continue
+                        changes.setdefault((item['name'], str(container.get('name'))), []).append((str(setting.get('name')), pointed))
+        for problem in problems:
+            self.say('STOP: ' + problem)
+        if problems:
+            raise Refused('Stopped before any change.')
+        if not changes:
+            self.say('Nothing of the new system names the old environment.')
+            return
+        for (name, container), settings in sorted(changes.items()):
+            path, version = self.path('app', name), self.version('app')
+            before = arm('get', path, version)
+            az('containerapp', 'update', '-g', RG, '-n', name, '--container-name', container, '--set-env-vars', *[key + '=' + value for key, value in settings])
+            after = self.settled(path, version, self.running('app'))
+            held = {item.get('name'): item.get('value') for part in (properties_of(after).get('template') or {}).get('containers') or []
+                    if part.get('name') == container for item in part.get('env') or []}
+            if any(held.get(key) != value for key, value in settings) or shape(after) != shape(before):
+                raise RuntimeError(name + ' did not take its settings as given: nothing more is changed.')
+            for key, _ in settings:
+                self.say('Pointed: ' + name + "'s setting " + key + ' to the new environment.')
+            if name == MIFOS:
+                self.mifos_answers(after)
+        self.say(LISTENER_HOST + ' answers (release ' + self.answers() + ').')
+
+    def mifos_answers(self, app):
+        """Fineract answers UP through the Mifos X web app, as deploy-uat.sh checks it; a web app that lets only its
+        allowed addresses in is said to be so, its new revision running."""
+        url, end = 'https://' + str(ingress_of(app).get('fqdn')) + MIFOS_HEALTH, time.monotonic() + WAIT
+        while True:
+            try:
+                with urllib.request.urlopen(url, timeout=15) as answer:
+                    if json.loads(answer.read(4096) or b'{}').get('status') == 'UP':
+                        self.say('Mifos reaches Fineract in the new environment (UP).')
+                        return
+            except urllib.error.HTTPError as error:
+                if error.code == 403:
+                    self.say('Mifos lets only its allowed addresses in: its new revision runs; Fineract was not asked through it from here.')
+                    return
+            except (urllib.error.URLError, OSError, ValueError):
+                pass
+            if time.monotonic() > end:
+                raise RuntimeError('Fineract did not answer UP through Mifos.')
+            time.sleep(10)
+
 
 def main(mode, hostname=''):
-    if mode not in ('plan', 'apply', 'bind', 'listener', 'vault', 'survey-old', 'remove-old'):
-        raise SystemExit('mode must be plan, apply, bind, listener, vault, survey-old or remove-old')
+    if mode not in ('plan', 'apply', 'bind', 'listener', 'vault', 'survey-old', 'repoint-old', 'remove-old'):
+        raise SystemExit('mode must be plan, apply, bind, listener, vault, survey-old, repoint-old or remove-old')
     move = Move(mode)
     try:
         if mode == 'bind':
@@ -900,6 +987,8 @@ def main(mode, hostname=''):
             move.report_old(move.leftovers())
             move.say('Secret values are looked at only by remove-old, before it changes anything, and never shown.')
             move.say('Nothing was changed.')
+        elif mode == 'repoint-old':
+            move.repoint_old()
         elif mode == 'remove-old':
             move.remove_old()
         else:
