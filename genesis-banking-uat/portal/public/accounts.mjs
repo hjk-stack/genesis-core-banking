@@ -18,6 +18,45 @@ function groups(rows,isBackoffice){
 }
 export function accountSummaryTable(rows,title='Account summary'){return `<section class="panel account-summary"><div class="panel-header"><h2>${esc(title)}</h2><span>${rows.length} accounts</span></div>${groups(rows,false)}</section>`;}
 export function backofficeAccountTable(rows){return `<section class="panel account-summary"><div class="panel-header"><h2>Backoffice accounts</h2><span>${rows.length} accounts</span></div>${groups(rows,true)}${rows.length?'':'<p class="panel-empty">No accounts of this type yet.</p>'}</section>`;}
+// The bank owner: "the account section must be edited into tiles forming". Each back-office group (Common, Suspense, NOSTRO)
+// and each account holder is one tile, as on the Treasury page; a tap opens its accounts in a window of their own
+// (createAccountGroups), with every tool they had on the page.
+const plural=(n,one)=>n+' '+one+(n===1?'':'s');
+const assets=rows=>[...new Set(rows.map(r=>r.currency_code))].join(' · ');
+const tile=(attrs,label,kicker,title,value,meta)=>`<article class="treasury-tile"><button type="button" class="treasury-tile-open" ${attrs} aria-label="${esc(label)}"><span class="treasury-tile-kicker">${esc(kicker)}</span><strong>${esc(title)}</strong><span class="treasury-tile-value">${esc(value)}</span><span class="treasury-tile-meta">${esc(meta)}</span></button></article>`;
+const tileGroup=(id,title,count,tiles,empty)=>`<section class="treasury-group" data-account-tiles="${id}"><div class="treasury-group-head"><h2>${esc(title)}</h2><span>${esc(count)}</span></div>${tiles.length?`<div class="treasury-tiles">${tiles.join('')}</div>`:`<p class="panel-empty">${esc(empty)}</p>`}</section>`;
+export const accountGroupTitle=key=>key==='NOSTRO'?'NOSTRO':name(key);
+export function accountTiles({holders=[],backoffice=[],nostro=[],type='',after=''}){
+ const office=[['COMMON',backoffice.filter(a=>a.account_type==='COMMON')],['SUSPENSE',backoffice.filter(a=>a.account_type==='SUSPENSE')],['NOSTRO',nostro]]
+  .filter(([key])=>!type||type===key).map(([key,rows])=>tile(`data-account-group="${key}"`,'Open '+accountGroupTitle(key),'Backoffice',accountGroupTitle(key),plural(rows.length,'account'),assets(rows)));
+ const byHolder=new Map();for(const a of holders){const id=String(a.user_id);if(!byHolder.has(id))byHolder.set(id,[]);byHolder.get(id).push(a);}
+ const people=[...byHolder].filter(([,rows])=>!type||rows[0].account_type===type).map(([id,rows])=>tile(`data-account-holder="${esc(id)}"`,'Open accounts of '+rows[0].full_name,
+  (rows[0].account_role==='INSTITUTION'?'Institution':name(rows[0].account_type))+' · User '+id,rows[0].full_name,plural(rows.length,'account'),assets(rows)));
+ return (['','COMMON','SUSPENSE'].includes(type)?tileGroup('backoffice','Backoffice accounts',plural(office.length,'group'),office,'No accounts of this type yet.'):'')+
+  after+(['','PERSONAL','BUSINESS'].includes(type)?tileGroup('holders','Account holders',plural(people.length,'holder'),people,'No account holders yet.'):'');
+}
+// A window moved by its heading, kept on the screen.
+export function draggable(dialog){
+ const handle=dialog.querySelector('.account-window-handle');handle.onpointerdown=e=>{
+  if(e.button!==0||e.target.closest('button'))return;const r=dialog.getBoundingClientRect(),x=e.clientX,y=e.clientY;handle.setPointerCapture(e.pointerId);
+  handle.onpointermove=m=>{if(!handle.hasPointerCapture(m.pointerId))return;dialog.style.margin='0';dialog.style.left=Math.max(0,Math.min(innerWidth-r.width,r.left+m.clientX-x))+'px';dialog.style.top=Math.max(0,Math.min(innerHeight-50,r.top+m.clientY-y))+'px';};
+  handle.onpointerup=m=>{handle.releasePointerCapture(m.pointerId);handle.onpointermove=null;};
+ };
+}
+// A tile's window: content(key) gives its title, subtitle and accounts as the page shows them, bind(root) their tools. A
+// refresh (the page read again, after an action) paints the open window anew from what was read.
+export function createAccountGroups({content,bind}){
+ const dialog=document.createElement('dialog');dialog.className='account-group-dialog';document.body.append(dialog);
+ let current=null;
+ const close=()=>{current=null;dialog.close();dialog.replaceChildren();dialog.removeAttribute('style');};
+ dialog.oncancel=e=>{e.preventDefault();close();};
+ function paint(){
+  const view=content(current);if(!view){close();return;}
+  dialog.innerHTML=`<div class="dialog-heading account-window-handle"><div><h2>${esc(view.title)}</h2><p>${esc(view.subtitle)}</p></div><button class="close" type="button" aria-label="${esc('Close '+view.title)}">×</button></div><div class="account-group-content">${view.html}</div>`;
+  dialog.querySelector('.close').onclick=close;draggable(dialog);bind(dialog.querySelector('.account-group-content'));
+ }
+ return {open(key){current=String(key);paint();if(current&&!dialog.open)dialog.showModal();},refresh(){if(current&&dialog.open)paint();},close};
+}
 const entryRows=(accountId,rows)=>rows.map(e=>`<tr data-movement="${esc(e.entry_id)}" data-account="${esc(accountId)}" tabindex="0"><td>${esc(date(e.created_at))}</td><td>${esc(e.reference_id||'—')}</td><td>${e.direction==='CREDIT'?esc(number(e.amount)):''}</td><td>${e.direction==='DEBIT'?esc(number(e.amount)):''}</td><td>${esc(number(e.running_balance))}</td><td><button type="button">View movement</button></td></tr>`).join('');
 const movementTable=(accountId,entries)=>`<div class="table-wrap"><table class="account-movements"><thead><tr><th>Date and time</th><th>Reference</th><th>Credit</th><th>Debit</th><th>Balance</th><th></th></tr></thead><tbody>${entryRows(accountId,entries)}</tbody></table></div>`;
 const fields=values=>`<dl class="account-detail-fields">${values.filter(([,v])=>v!==null&&v!==undefined&&v!=='').map(([label,v])=>`<dt>${esc(label)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`;
@@ -28,14 +67,7 @@ export function createAccountStatements({api,assignNumber,canAssign=()=>false}){
  const close=()=>{generation++;dialog.close();dialog.replaceChildren();dialog.removeAttribute('style');};
  dialog.oncancel=e=>{e.preventDefault();close();};
  function heading(title,subtitle){return `<div class="dialog-heading account-window-handle"><div><h2>${esc(title)}</h2><p>${esc(subtitle)}</p></div><button class="close" type="button" aria-label="Close account statement">×</button></div>`;}
- function show(){
-  dialog.querySelector('.close').onclick=close;if(!dialog.open)dialog.showModal();
-  const handle=dialog.querySelector('.account-window-handle');handle.onpointerdown=e=>{
-   if(e.button!==0||e.target.closest('button'))return;const r=dialog.getBoundingClientRect(),x=e.clientX,y=e.clientY;handle.setPointerCapture(e.pointerId);
-   handle.onpointermove=m=>{if(!handle.hasPointerCapture(m.pointerId))return;dialog.style.margin='0';dialog.style.left=Math.max(0,Math.min(innerWidth-r.width,r.left+m.clientX-x))+'px';dialog.style.top=Math.max(0,Math.min(innerHeight-50,r.top+m.clientY-y))+'px';};
-   handle.onpointerup=m=>{handle.releasePointerCapture(m.pointerId);handle.onpointermove=null;};
-  };
- }
+ function show(){dialog.querySelector('.close').onclick=close;if(!dialog.open)dialog.showModal();draggable(dialog);}
  function bindMovements(container){container.querySelectorAll('[data-movement]').forEach(row=>{
   const open=()=>movement(row.dataset.account,row.dataset.movement).catch(e=>showError(container,e));row.onclick=()=>void open();row.onkeydown=e=>{if(e.target===row&&e.key==='Enter'){e.preventDefault();void open();}};
  });}

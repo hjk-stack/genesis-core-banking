@@ -14,8 +14,8 @@ export const handoffPath='/api/services/workstations/handoff';
 export const cookiePair=value=>value.split(';')[0];
 
 // Real core routes and migrations, with synthetic identity-provider and frontend
-// authorities. All HTTP stays on loopback and every service request is injected.
-export async function startWorkstationAdmissionFixture(){
+// authorities. All HTTP stays on loopback and every service request is injected; a test answers other avis.land services itself.
+export async function startWorkstationAdmissionFixture({services={}}={}){
  let db,pool;
  if(process.env.TEST_DATABASE_URL){
   const url=new URL(process.env.TEST_DATABASE_URL);assert.equal(url.pathname,'/avispay_ci');
@@ -32,6 +32,7 @@ export async function startWorkstationAdmissionFixture(){
  const fetcher=async(url,options={})=>{
   serviceRequests.push({url:String(url),method:options.method||'GET'});
   if(String(url)==='https://avis.land/press/api/index-service/jwks')return Response.json({keys:[jwk]});
+  if(Object.hasOwn(services,String(url)))return services[String(url)](options);
   assert.equal(String(url),WORKSTATION_FRONT_STATUS,'no unexpected external service may be contacted');
   assert.equal(options.method,'POST');assert.equal(options.redirect,'error');
   if(statusMode==='unavailable')throw new Error('isolated service unavailable');

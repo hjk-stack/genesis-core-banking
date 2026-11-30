@@ -29,6 +29,10 @@ export function securityMetadata(input){
  const quantityDecimals=Number(input.quantityDecimals??0);if(!Number.isInteger(quantityDecimals)||quantityDecimals<0||quantityDecimals>18)fault('INVALID_FIELD','quantityDecimals');
  return {name,shortName,currency,denomination,quoteBasis:input.quoteBasis,quantityDecimals,isin,cusip,kind};
 }
+// The Quality of a securities account (Open account → Currency "Securities"): its security type and converter asset class. Bonds
+// and CDs are priced in % of their denomination.
+export const SECURITY_QUALITIES=Object.freeze({STOCK:{kind:'share',assetClass:'corporate-stock'},BONDS:{kind:'bond',assetClass:'bond'},
+ FUTURES:{kind:'other',assetClass:'future'},CDS:{kind:'cd',assetClass:'cds'},COMMODITY:{kind:'other',assetClass:'commodity'},OTHERS:{kind:'other',assetClass:''}});
 // The registered AVIS Greens assets are also portfolio-selectable, not duplicate treasury stock.
 // Contract IDs identify the canonical Ethereum instruments; do not book the 10bn supply to clients.
 export const AVIS_GREEN_PORTFOLIO_TOKENS=Object.freeze([
@@ -139,6 +143,39 @@ export class SecuritiesPortfolio extends AccountManagement {
    }
    return {imported,unresolved:rows.unresolved?.length||0,source:process.env.GREEN_BOND_DATABANK_CATALOGUE_URL&&process.env.GREEN_BOND_DATABANK_CATALOGUE_TOKEN?'GREEN_BOND_DATABANK':'PUBLIC_EXCHANGE'};
   });
+ }
+ // The bank owner: Open account → Currency "Securities" opens "Quality selector (Stock,Bonds, Futures, CDs, Commodity others)
+ // short description, ID, ISIN/Cusip, counted units, issuing pice, denomination, market price total, price". The holding is saved
+ // by the Treasury register's own rules (ratifyPortfolioRegister) into the registered holder's Securities portfolio, with the
+ // total worked out by the bank; a security already registered under the ISIN or CUSIP is the one held.
+ async openAccount(actor,input,key){return input?.securities===undefined?super.openAccount(actor,input,key):this.openSecurities(actor,input,key);}
+ async openSecurities(actor,input,key){
+  actualAdmin(actor);
+  const s=input.securities,quality=SECURITY_QUALITIES[s?.quality];
+  if(!s||typeof s!=='object'||Array.isArray(s))fault('INVALID_FIELD','currency');
+  if(!quality)fault('INVALID_FIELD','quality');
+  if(!['PERSONAL','BUSINESS'].includes(input.accountType)||!/^[1-9][0-9]{0,13}$/.test(String(input.userId??'')))fault('INVALID_FIELD','holderUserId');
+  const code=typeof s.isinCusip==='string'?s.isinCusip.trim().toUpperCase():'';
+  if(code&&!/^(?:[A-Z0-9]{12}|[A-Z0-9*@#]{9})$/.test(code))fault('INVALID_FIELD','isinCusip');
+  const isin=code.length===12?code:null,cusip=code.length===9?code:null,identifier=text(s.identifier,'identifier',80);
+  const fields={name:'description',shortName:'identifier',sourceReference:'identifier',isin:'isinCusip',cusip:'isinCusip',currency:'priceCurrency',securityId:'isinCusip'};
+  try{
+   // One request opens once: the register saves the holding inside this request's own transaction.
+   return await this.operation(actor,'OPEN_SECURITIES_ACCOUNT',input,key,async(db,k)=>{
+    const holder=(await db.query(`SELECT user_id FROM avis_core_v2.holder_identities
+     WHERE user_id=$1::bigint AND record_user_id=user_id AND account_type=$2`,[String(input.userId),input.accountType])).rows[0];
+    if(!holder)fault('ACCOUNT_HOLDER_NOT_FOUND','holderUserId',404);
+    const known=isin?(await db.query('SELECT security_id FROM avis_core_v2.portfolio_securities WHERE isin=$1',[isin])).rows:
+     cusip?(await db.query('SELECT security_id FROM avis_core_v2.portfolio_securities WHERE cusip=$1 LIMIT 2',[cusip])).rows:[];
+    const saved=await ratifyPortfolioRegister({operation:(_actor,_name,_input,_key,work)=>work(db,k)},actor,{action:'save',userId:String(holder.user_id),
+     ...(known.length===1?{securityId:known[0].security_id}:{}),kind:quality.kind,assetClass:quality.assetClass,quoteBasis:['bond','cd'].includes(quality.kind)?'PERCENT':'UNIT',
+     name:s.description,shortName:identifier,currency:s.currency,denomination:s.denomination,isin,cusip,quantity:s.quantity,issuingPrice:s.issuingPrice,
+     marketPrice:s.marketPrice,sourceReference:identifier,reference:'Open account · Securities · '+identifier},k);
+    // The holder's Portfolio Account, numbered by the register when its first security holding is saved.
+    const portfolio=(await db.query('SELECT identifier FROM avis_core_v2.portfolio_abiq_accounts WHERE user_id=$1',[holder.user_id])).rows[0]?.identifier;
+    return {...saved,userId:String(holder.user_id),total:saved.portfolioValue,...(portfolio?{accounts:[{currency:'Securities',abiqIban:portfolio}]}:{})};
+   });
+  }catch(e){if(Object.hasOwn(fields,e.field))e.field=fields[e.field];throw e;}
  }
  async addSecurity(actor,input,key){
   actualAdmin(actor);const s=securityMetadata(input);
