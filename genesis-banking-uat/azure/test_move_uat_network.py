@@ -304,6 +304,8 @@ class Ready:
     def read(self, size=-1):
         if self.url.endswith('/healthz'):
             return json.dumps({'status': 'ok', 'release': 'b' * 40}).encode()
+        if self.url.endswith(move.MIFOS_HEALTH):
+            return json.dumps({'status': 'UP'}).encode()
         return json.dumps({'status': 'ready', 'release': 'a' * 40}).encode()
 
 
@@ -780,6 +782,82 @@ class MoveTests(unittest.TestCase):
         self.assertIn('Kept: the certificate banking, which a domain still holds.', text)
         self.assertIn(ENVS + move.NEW_ENV + '/managedCertificates/banking', azure.certificates)
         self.assertNotIn(move.OLD_ENV, azure.environments)
+
+    # The bank owner: "Fix Mifos first, then remove the old one".
+    def mifos_on_the_old_addresses(self, azure):
+        """Mifos as the move left it: its link to Fineract and its own address on the old environment (deploy-uat.sh)."""
+        old = move.OLD_ENV + '-example.italynorth.azurecontainerapps.io'
+        azure.apps[move.MIFOS]['properties']['template']['containers'][0]['env'] = [
+            {'name': 'FINERACT_UPSTREAM', 'value': 'http://genesis-fineract-uat.internal.' + old},
+            {'name': 'FINERACT_API_URLS', 'value': 'https://genesis-mifos-uat.' + old},
+            {'name': 'FINERACT_API_URL', 'value': 'https://genesis-mifos-uat.' + old}, {'name': 'TZ', 'value': 'UTC'}]
+        return azure
+
+    def test_repoint_old_points_mifos_to_the_new_environment_and_then_the_old_one_can_go(self):
+        azure = self.mifos_on_the_old_addresses(self.after_the_move())
+        new = move.NEW_ENV + '-example.italynorth.azurecontainerapps.io'
+        # Each line is in the output and in the run's summary.
+        self.assertEqual(self.run_move('survey-old', azure).count('STOP: still connected - app genesis-mifos-uat: its setting FINERACT_'), 3 * 2)
+        mifos, others = copy.deepcopy(azure.apps[move.MIFOS]), {name: copy.deepcopy(item) for name, item in azure.apps.items() if name != move.MIFOS}
+        writes = len(azure.writes())
+        text = self.run_move('repoint-old', azure)
+        pointed = [('FINERACT_UPSTREAM', 'http://genesis-fineract-uat.internal.' + new), ('FINERACT_API_URLS', 'https://genesis-mifos-uat.' + new),
+                   ('FINERACT_API_URL', 'https://genesis-mifos-uat.' + new)]
+        self.assertEqual(azure.writes()[writes:], [('containerapp', 'update', '-g', move.RG, '-n', move.MIFOS, '--container-name', move.MIFOS,
+                                                    '--set-env-vars', *[key + '=' + value for key, value in pointed])])
+        # Only those three settings changed, and no other app.
+        mifos['properties']['template']['containers'][0]['env'] = [{'name': 'TZ', 'value': 'UTC'}] + [{'name': key, 'value': value} for key, value in pointed]
+        self.assertEqual(azure.apps[move.MIFOS], mifos)
+        self.assertEqual({name: item for name, item in azure.apps.items() if name != move.MIFOS}, others)
+        for key, _ in pointed:
+            self.assertIn("Pointed: genesis-mifos-uat's setting " + key + ' to the new environment.', text)
+        self.assertIn('Mifos reaches Fineract in the new environment (UP).', text)
+        self.assertIn('bank.avispay.online answers (release ' + 'b' * 40 + ').', text)
+        # Nothing names the old environment any more: a second run changes nothing, and the old one can go.
+        writes = len(azure.writes())
+        self.assertIn('Nothing of the new system names the old environment.', self.run_move('repoint-old', azure))
+        self.assertEqual(azure.writes()[writes:], [])
+        self.assertNotIn('STOP', self.run_move('survey-old', azure))
+        self.run_move('remove-old', azure)
+        self.assertNotIn(move.OLD_ENV, azure.environments)
+        self.assertEqual(azure.apps[move.MIFOS], mifos)
+
+    def test_repoint_old_changes_nothing_while_a_setting_can_not_be_pointed(self):
+        old = move.OLD_ENV + '-example.italynorth.azurecontainerapps.io'
+        def mifos(name, value):
+            return lambda azure: azure.apps[move.MIFOS]['properties']['template']['containers'][0]['env'].append({'name': name, 'value': value})
+        def job(azure):
+            azure.jobs['genesis-fineract-migrate']['properties']['template']['containers'][0]['env'] = [
+                {'name': 'FINERACT_URL', 'value': 'http://genesis-fineract-uat.internal.' + old}]
+        cases = {'app genesis-mifos-uat: its setting OLD_TOOLS_URL would name genesis-old-tools, which the new environment does not have.':
+                 mifos('OLD_TOOLS_URL', 'https://genesis-old-tools.' + old),
+                 'app genesis-mifos-uat: its setting OLD_ADDRESS names the old incoming address, which the new environment has no counterpart of.':
+                 mifos('OLD_ADDRESS', 'http://203.0.113.9/'),
+                 'job genesis-fineract-migrate: its setting FINERACT_URL is in a job, which is not changed here.': job}
+        for problem, change in cases.items():
+            with self.subTest(problem=problem[:50]):
+                azure = self.mifos_on_the_old_addresses(self.after_the_move())
+                change(azure)
+                writes = len(azure.writes())
+                text = self.run_move('repoint-old', azure, expect_exit=True)
+                self.assertIn('STOP: ' + problem, text)
+                self.assertIn('FAILED: Stopped before any change.', text)
+                self.assertEqual(azure.writes()[writes:], [])
+
+    def test_a_mifos_that_lets_only_its_allowed_addresses_in_is_said_to_be_so_and_one_not_up_stops(self):
+        class Allowed(Ready):
+            def __init__(self, url, timeout=None):
+                if url.endswith(move.MIFOS_HEALTH):
+                    raise move.urllib.error.HTTPError(url, 403, 'Forbidden', {}, None)
+                super().__init__(url, timeout)
+        text = self.run_move('repoint-old', self.mifos_on_the_old_addresses(self.after_the_move()), opener=Allowed)
+        self.assertIn('Mifos lets only its allowed addresses in: its new revision runs; Fineract was not asked through it from here.', text)
+        class Down(Ready):
+            def read(self, size=-1):
+                return json.dumps({'status': 'DOWN'} if self.url.endswith(move.MIFOS_HEALTH) else {'status': 'ok', 'release': 'b' * 40}).encode()
+        with patch.object(move, 'WAIT', 0):
+            text = self.run_move('repoint-old', self.mifos_on_the_old_addresses(self.after_the_move()), expect_exit=True, opener=Down)
+        self.assertIn('FAILED: Fineract did not answer UP through Mifos.', text)
 
     def test_an_azure_error_shows_its_codes_never_the_command_or_the_answer(self):
         error = move.AzureError(('containerapp', 'secret', 'set', '-g', 'rg', '--secrets', 'name=example-stripe-key-value'),
