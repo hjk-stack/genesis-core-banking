@@ -140,13 +140,14 @@ test('former ledger URL opens portfolio without customer accounts or journal tra
 });
 for(const width of [1440,390])test('backoffice account selector and statements work at '+width+'px',async()=>{
  const page=await browser.newPage({viewport:{width,height:950}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
- try{await page.goto(base+'/admin#accounts');await page.getByLabel('Account type',{exact:true}).selectOption('COMMON');await page.getByText(common.display_name,{exact:true}).waitFor();assert.equal(await page.locator('[data-account-row="'+personal.account_id+'"]').count(),0);assert.equal(await page.getByText(suspense.display_name,{exact:true}).count(),0);
-  assert.equal(await page.getByRole('columnheader',{name:'ABIQ IBAN',exact:true}).count(),1);await assertRowIban(page.locator('[data-account-row="'+common.account_id+'"]'),common);assert.doesNotMatch(await page.locator('#view').innerText(),/COMMON-FIXTURE|SUSPENSE-FIXTURE/);
+ try{await page.goto(base+'/admin#accounts');await page.getByLabel('Account type',{exact:true}).selectOption('COMMON');await page.getByRole('button',{name:'Open Common Account',exact:true}).waitFor();assert.equal(await page.locator('[data-account-holder]').count(),0);assert.equal(await page.getByRole('button',{name:'Open Suspense Account',exact:true}).count(),0);
+  const group=page.locator('.account-group-dialog');await page.getByRole('button',{name:'Open Common Account',exact:true}).click();await group.getByText(common.display_name,{exact:true}).waitFor();assert.equal(await group.locator('[data-account-row="'+personal.account_id+'"]').count(),0);assert.equal(await group.getByText(suspense.display_name,{exact:true}).count(),0);
+  assert.equal(await group.getByRole('columnheader',{name:'ABIQ IBAN',exact:true}).count(),1);await assertRowIban(group.locator('[data-account-row="'+common.account_id+'"]'),common);assert.doesNotMatch(await group.innerText(),/COMMON-FIXTURE|SUSPENSE-FIXTURE/);const window=await group.boundingBox();assert.ok(window.x>=0&&window.x+window.width<=width);
   await page.getByRole('button',{name:'View statement',exact:true}).click();await page.getByRole('heading',{name:'Common Account statement',exact:true}).waitFor();await assertDetailIban(page.locator('.account-statement-dialog'),common);await page.getByText('Selected account entry',{exact:true}).waitFor();await page.getByRole('button',{name:'Load older entries',exact:true}).click();await page.getByText('Earlier statement entry',{exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Load older entries',exact:true}).isVisible(),false);
-  const bounds=await page.locator('.account-statement-dialog').boundingBox();assert.ok(bounds.x>=0&&bounds.x+bounds.width<=width);await page.getByRole('button',{name:'Close account statement'}).click();assert.equal(await page.locator('.account-statement-dialog').evaluate(e=>e.childElementCount),0);
-  await page.getByLabel('Account type',{exact:true}).selectOption('SUSPENSE');await page.getByText(suspense.display_name,{exact:true}).waitFor();await assertRowIban(page.locator('[data-account-row="'+suspense.account_id+'"]'),suspense);assert.doesNotMatch(await page.locator('#view').innerText(),/COMMON-FIXTURE|SUSPENSE-FIXTURE/);
+  const bounds=await page.locator('.account-statement-dialog').boundingBox();assert.ok(bounds.x>=0&&bounds.x+bounds.width<=width);await page.getByRole('button',{name:'Close account statement'}).click();assert.equal(await page.locator('.account-statement-dialog').evaluate(e=>e.childElementCount),0);await group.getByRole('button',{name:'Close Common Account'}).click();assert.equal(await group.evaluate(e=>e.childElementCount),0);
+  await page.getByLabel('Account type',{exact:true}).selectOption('SUSPENSE');await page.getByRole('button',{name:'Open Suspense Account',exact:true}).click();await group.getByText(suspense.display_name,{exact:true}).waitFor();await assertRowIban(group.locator('[data-account-row="'+suspense.account_id+'"]'),suspense);assert.doesNotMatch(await group.innerText(),/COMMON-FIXTURE|SUSPENSE-FIXTURE/);await page.keyboard.press('Escape');assert.equal(await group.evaluate(e=>e.childElementCount),0);
   await page.getByRole('button',{name:'Open account',exact:true}).click();const form=page.locator('#action-form');assert.equal(await form.getByLabel('Account type',{exact:true}).inputValue(),'SUSPENSE');await form.getByLabel('Account name / holder').fill('New suspense fixture');await form.getByLabel('Currency',{exact:true}).selectOption('EUR');await form.getByRole('button',{name:'Open account',exact:true}).click();await page.getByText('Saved successfully.',{exact:true}).waitFor();assert.equal(calls.at(-1).path,'/api/accounts/open');assert.equal(calls.at(-1).body.accountType,'SUSPENSE');
-  await page.getByRole('button',{name:'View statement',exact:true}).click();await page.getByRole('heading',{name:'Suspense Account statement',exact:true}).waitFor();await assertDetailIban(page.locator('.account-statement-dialog'),suspense);await page.keyboard.press('Escape');await page.locator('#signout').click();await page.locator('#signin').waitFor({state:'visible'});assert.equal(await page.locator('.account-statement-dialog').evaluate(e=>e.childElementCount),0);assert.deepEqual(errors,[]);
+  await page.getByRole('button',{name:'Open Suspense Account',exact:true}).click();await group.getByRole('button',{name:'View statement',exact:true}).click();await page.getByRole('heading',{name:'Suspense Account statement',exact:true}).waitFor();await assertDetailIban(page.locator('.account-statement-dialog'),suspense);await page.keyboard.press('Escape');assert.equal(await group.evaluate(e=>e.open),true);await page.keyboard.press('Escape');await page.locator('#signout').click();await page.locator('#signin').waitFor({state:'visible'});assert.equal(await page.locator('.account-statement-dialog').evaluate(e=>e.childElementCount),0);assert.equal(await group.evaluate(e=>e.childElementCount),0);assert.deepEqual(errors,[]);
  }finally{await page.close();}
 });
 test('customer account summary excludes backoffice controls and has its own portfolio',async()=>{
@@ -157,10 +158,11 @@ test('customer account summary excludes backoffice controls and has its own port
 for(const width of [1440,390])test('collapsible accounts show credit/debit/reference and floating account/movement details at '+width+'px',async()=>{
  const page=await browser.newPage({viewport:{width,height:950}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  try{
-  await page.goto(base+'/admin#accounts');await page.getByRole('heading',{name:'Account summary',exact:true}).waitFor();
-  assert.equal(await page.getByRole('columnheader',{name:'ABIQ code',exact:true}).count(),0);
-  for(const label of ['ABIQ IBAN','Credit','Debit','Reference'])assert.ok(await page.getByRole('columnheader',{name:label,exact:true}).count()>0);
-  const row=page.locator('[data-account-row="'+business.account_id+'"]'),group=page.locator('.account-group').filter({has:row});
+  await page.goto(base+'/admin#accounts');await page.getByRole('heading',{name:'Account holders',exact:true}).waitFor();assert.equal(await page.locator('[data-account-row]').count(),0);
+  await page.getByRole('button',{name:'Open accounts of '+business.full_name,exact:true}).click();const holder=page.locator('.account-group-dialog');await holder.getByRole('heading',{name:business.full_name,exact:true}).waitFor();assert.equal(await holder.locator('[data-account-row="'+personal.account_id+'"]').count(),0);
+  assert.equal(await holder.getByRole('columnheader',{name:'ABIQ code',exact:true}).count(),0);
+  for(const label of ['ABIQ IBAN','Credit','Debit','Reference'])assert.ok(await holder.getByRole('columnheader',{name:label,exact:true}).count()>0);
+  const row=holder.locator('[data-account-row="'+business.account_id+'"]'),group=holder.locator('.account-group').filter({has:page.locator('[data-account-row="'+business.account_id+'"]')});
   await group.locator('summary').click();assert.equal(await group.getAttribute('open'),null);await group.locator('summary').click();
   await assertRowIban(row,business);
   for(const account of [custody,margin]){
@@ -170,10 +172,10 @@ for(const width of [1440,390])test('collapsible accounts show credit/debit/refer
   }
   await row.getByRole('button',{name:'View details',exact:true}).click();await page.getByRole('heading',{name:'Account details',exact:true}).waitFor();
   const dialog=page.locator('.account-statement-dialog'),bounds=await dialog.boundingBox();assert.ok(bounds.x>=0&&bounds.x+bounds.width<=width);await assertDetailIban(dialog,business);
-  await dialog.getByRole('button',{name:'View movement',exact:true}).click();await page.getByRole('heading',{name:'Movement details',exact:true}).waitFor();await page.getByText('fixture-journal',{exact:true}).waitFor();assert.equal(await page.locator('dialog[open]').count(),1);await assertDetailIban(dialog,business);
+  await dialog.getByRole('button',{name:'View movement',exact:true}).click();await page.getByRole('heading',{name:'Movement details',exact:true}).waitFor();await page.getByText('fixture-journal',{exact:true}).waitFor();assert.equal(await page.locator('dialog.account-statement-dialog[open]').count(),1);assert.equal(await page.locator('dialog[open]').count(),2);await assertDetailIban(dialog,business);
   await page.getByRole('button',{name:'Back to account',exact:true}).click();await page.getByRole('heading',{name:'Account details',exact:true}).waitFor();await page.getByRole('button',{name:'Close account statement'}).click();
   await row.getByRole('button',{name:'Show movements for '+business.account_reference,exact:true}).click();
-  const movements=page.locator('[data-movements-for="'+business.account_id+'"]');await movements.locator('.account-movements').waitFor();await movements.getByRole('button',{name:'View movement',exact:true}).click();await page.getByRole('heading',{name:'Movement details',exact:true}).waitFor();await page.keyboard.press('Escape');assert.equal(await page.locator('dialog[open]').count(),0);
+  const movements=page.locator('[data-movements-for="'+business.account_id+'"]');await movements.locator('.account-movements').waitFor();await movements.getByRole('button',{name:'View movement',exact:true}).click();await page.getByRole('heading',{name:'Movement details',exact:true}).waitFor();await page.keyboard.press('Escape');assert.equal(await page.locator('dialog.account-statement-dialog[open]').count(),0);assert.equal(await holder.evaluate(e=>e.open),true);
   await row.getByRole('button',{name:'Show movements for '+business.account_reference,exact:true}).click();assert.equal(await movements.isVisible(),false);assert.deepEqual(errors,[]);
  }finally{await page.close();}
 });
@@ -245,7 +247,8 @@ test('NOSTRO creation uses one floating desk with intermediary details below the
  page.on('pageerror',e=>errors.push(e.message));
  try{
   await page.goto(base+'/admin#accounts');
-  const main=page.locator('[data-nostro-register]');
+  await page.getByRole('button',{name:'Open NOSTRO',exact:true}).click();
+  const main=page.locator('.account-group-dialog [data-nostro-register]');
   await main.waitFor();
   assert.equal(await page.getByRole('button',{name:'Register intermediary bank',exact:true}).count(),0);
   assert.equal(await page.locator('[data-intermediary-register]').count(),0);
@@ -253,6 +256,7 @@ test('NOSTRO creation uses one floating desk with intermediary details below the
   assert.match(await main.innerText(),/Global Transit Bank/);
   assert.match(await main.innerText(),/INTERMEDIARY-REF/);
   assert.equal(await main.locator('[data-nostro-row="'+nostroCash.cash_account_id+'"] [data-nostro-intermediary="'+intermediary.intermediary_id+'"]').count(),1);
+  await page.getByRole('button',{name:'Close NOSTRO',exact:true}).click();
   await page.getByRole('button',{name:'Register NOSTRO',exact:true}).click();
   const dialog=page.locator('#form-dialog');
   await dialog.waitFor({state:'visible'});
@@ -293,7 +297,8 @@ test('editing a registered NOSTRO manages its existing intermediary in the same 
  page.on('pageerror',e=>errors.push(e.message));
  try{
   await page.goto(base+'/admin#accounts');
-  const main=page.locator('[data-nostro-register]');
+  await page.getByRole('button',{name:'Open NOSTRO',exact:true}).click();
+  const main=page.locator('.account-group-dialog [data-nostro-register]');
   await main.waitFor();
   await main.getByRole('button',{name:'Edit NOSTRO & intermediary'}).click();
   const dialog=page.locator('#form-dialog');

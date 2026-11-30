@@ -49,7 +49,7 @@ before(async()=>{
 after(async()=>{await browser?.close();if(server)await new Promise(resolve=>server.close(resolve));});
 
 async function popupFits(popup,width){
- const size=await popup.evaluate(el=>{const box=el.getBoundingClientRect();return {x:box.x,y:box.y,right:box.right,bottom:box.bottom,clientWidth:el.clientWidth,scrollWidth:el.scrollWidth,count:document.querySelectorAll('dialog[open]').length,documentWidth:document.documentElement.scrollWidth};});
+ const size=await popup.evaluate(el=>{const box=el.getBoundingClientRect();return {x:box.x,y:box.y,right:box.right,bottom:box.bottom,clientWidth:el.clientWidth,scrollWidth:el.scrollWidth,count:document.querySelectorAll('dialog[open]:not(.account-group-dialog)').length,documentWidth:document.documentElement.scrollWidth};});
  assert.equal(size.count,1);assert.ok(size.x>=0&&size.right<=width+1);assert.ok(size.y>=0&&size.bottom<=1001);assert.ok(size.scrollWidth<=size.clientWidth+1,'popup has no horizontal clipping');assert.ok(size.documentWidth<=width+1,'page fits viewport');
 }
 async function save(page,state){
@@ -64,7 +64,7 @@ for(const width of [390,834,1440])test('NOSTRO register, optional intermediary a
  page.on('pageerror',error=>errors.push(error.message));
  await context.route('**/*',route=>{if(new URL(route.request().url()).origin===base)return route.continue();external.push(route.request().url());return route.abort();});
  try{
-  await page.goto(base+'/?case='+width+'#accounts');const state=cases.get(String(width)),table=page.locator('[data-nostro-register]');await table.waitFor();
+  await page.goto(base+'/?case='+width+'#accounts');const state=cases.get(String(width)),nostro=page.getByRole('button',{name:'Open NOSTRO',exact:true}),table=page.locator('.account-group-dialog [data-nostro-register]');await nostro.click();await table.waitFor();
   assert.deepEqual(await table.locator('th').allTextContents(),['Bank / account details','External settlement account','Currency','Manage']);
   assert.equal(await table.locator('[data-nostro-intermediary]').count(),1);assert.doesNotMatch(await table.textContent(),/999999999|888888888|PRIVATE_CONNECTOR_VALUE|PRIVATE_GATEWAY_VALUE|TBA|N\/A/);
   for(const action of ['edit','mirror','gateway','bank','statements'])assert.equal(await table.locator('[data-nostro-'+action+']').count(),1);
@@ -99,14 +99,14 @@ for(const width of [390,834,1440])test('NOSTRO register, optional intermediary a
   await form.locator('[name=intermediaryBankAddress]').fill('3 Optional Transit Road');assert.equal(await form.locator('[name=intermediaryBankName]').inputValue(),'');
   await page.locator('#form-dialog').evaluate(el=>el.scrollTop=el.scrollHeight);await page.screenshot({path:'test-results/nostro-clearing-intermediary-'+width+'.png',fullPage:false});
   const partial=await save(page,state);assert.equal(partial.intermediary.bankAddress,'3 Optional Transit Road');assert.equal(partial.intermediary.bankName,'');assert.equal(partial.intermediary.intermediaryId,undefined);
-  await page.locator('[data-form=cashaccount]').click();
+  await page.getByRole('button',{name:'Close NOSTRO',exact:true}).click();await page.locator('[data-form=cashaccount]').click();
   for(const field of await form.locator('.incoming-intermediary-fields input').all()){assert.equal(await field.inputValue(),'');assert.equal(await field.getAttribute('required'),null);}
   for(const [name,value] of Object.entries({institutionName:'New Fixture Bank',bic:'TESTGB2LXXX',accountNumber:'NEW-EXTERNAL-ACCOUNT',bankAddress:'4 Bank Road',accountName:'New settlement holder',reference:'NEW-BANK-REF'}))await form.locator('[name='+name+']').fill(value);
   await form.locator('[name=institutionType]').selectOption('CORRESPONDENT_BANK');await form.locator('[name=currency]').selectOption('EUR');
   assert.equal(Object.hasOwn(await save(page,state),'intermediary'),false,'new NOSTRO registration accepts no intermediary');
-  await page.locator('[data-nostro-statements]').click();await page.locator('[data-nostro-statement]').waitFor();await page.evaluate(()=>location.hash='#payments');await page.locator('[data-nostro-statement-dialog]').waitFor({state:'detached'});
-  await page.evaluate(()=>location.hash='#accounts');await page.locator('[data-nostro-statements]').click();await page.locator('[data-nostro-statement]').waitFor();
-  await page.evaluate(()=>document.querySelector('#signout').click());await page.locator('#signin').waitFor({state:'visible'});assert.equal(await page.locator('[data-nostro-statement-dialog]').count(),0);
+  await nostro.click();await page.locator('[data-nostro-statements]').click();await page.locator('[data-nostro-statement]').waitFor();await page.evaluate(()=>location.hash='#payments');await page.locator('[data-nostro-statement-dialog]').waitFor({state:'detached'});assert.equal(await page.locator('.account-group-dialog').evaluate(el=>el.open),false);
+  await page.evaluate(()=>location.hash='#accounts');await nostro.click();await page.locator('[data-nostro-statements]').click();await page.locator('[data-nostro-statement]').waitFor();
+  await page.evaluate(()=>document.querySelector('#signout').click());await page.locator('#signin').waitFor({state:'visible'});assert.equal(await page.locator('[data-nostro-statement-dialog]').count(),0);assert.equal(await page.locator('.account-group-dialog').evaluate(el=>el.open||el.childElementCount>0),false);
   assert.deepEqual(state.unexpected,[]);assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
  }finally{await context.close();}
 });

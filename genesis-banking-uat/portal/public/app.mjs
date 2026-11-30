@@ -5,7 +5,7 @@ import {createPortfolio,securitiesTable,securityTiles,coinTiles,deletedTiles,tre
 import {nostroRegisterTable,nostroMovementsTable,intermediaryFields,bindIntermediaryFields,combinedNostroInput,createNostroStatements} from './nostro-clearing.mjs';
 import {checkoutIpRegister,checkoutIpAdminControls,createCheckoutIpAdminControls,bindCheckoutIp,checkoutIpHandlerUrl,checkoutIpFingerprint,replaceCheckoutIpRegister,createCheckoutIpProof,expireCheckoutIpControls} from './checkout-ip.mjs';
 import {finTerminalControls,createFinTerminalSwitch,FIN_TERMINAL_CHANNEL,FIN_TERMINAL_PATH,FIN_TERMINAL_RETURN} from './fin-terminal-switch.mjs';
-import {accountTypes,accountSummaryTable,backofficeAccountTable,createAccountStatements} from './accounts.mjs';
+import {accountTypes,accountSummaryTable,backofficeAccountTable,createAccountStatements,accountTiles,accountGroupTitle,createAccountGroups} from './accounts.mjs';
 import {holderRegisterField,connectAccountHolderRegister,buildAccountOpeningRequest} from './open-account-register.mjs';
 import {createCardManager,cardAccountTable,cardProducts} from './cards.mjs';
 import {openCardMessage} from './card-message.mjs';
@@ -79,8 +79,8 @@ const sessionChannel=(()=>{try{const channel=new BroadcastChannel(FIN_TERMINAL_C
 let formGeneration=0,noticeTimer;
 function clearNotice(){clearTimeout(noticeTimer);$('#notice').textContent='';$('#notice').hidden=true;}
 function clearForm(){abiqGenerator.close();formGeneration++;activeForm=null;if($('#form-dialog').open)$('#form-dialog').close();$('#action-form').reset();$('#form-fields').replaceChildren();}
-function signedOut(){ipProof.close();ipAdminControls.close();finTerminal.close();document.querySelector('[data-basket-authorize]')?.remove();document.querySelector('[data-checkout-management]')?.remove();sessionEpoch++;loading++;clearNotice();$('#workspace-selector').replaceChildren();$('#workspace-error').textContent='';clearForm();paymentWizard.close();cardManager.close();accountStatements.close();nostroStatements.close();portfolioManager.close();cryptoManager.close();accountTypeFilter='';$('#workspace-selector').hidden=true;$('#workspace').hidden=true;$('#signin').hidden=false;$('#signout').hidden=true;$('#operator-name').textContent='';csrf='';for(const k of Object.keys(cache))delete cache[k];if($('#form-dialog').open)$('#form-dialog').close();}
-function signedIn(session){if(backToFinTerminal(session))return;ipProof.close();ipAdminControls.close();finTerminal.close();document.querySelector('[data-basket-authorize]')?.remove();document.querySelector('[data-checkout-management]')?.remove();sessionEpoch++;clearNotice();$('#workspace-selector').replaceChildren();$('#workspace-error').textContent='';clearForm();paymentWizard.close();cardManager.close();accountStatements.close();nostroStatements.close();portfolioManager.close();cryptoManager.close();accountTypeFilter='';for(const k of Object.keys(cache))delete cache[k];identity={...session,admin:session.admin!==false};csrf=session.csrf;document.querySelectorAll('nav a').forEach(a=>a.hidden=!identity.admin&&!['#accounts','#portfolio','#payments','#cards','#wallets'].includes(a.hash));void refreshWorkspaces();void refreshPickupAlerts();$('#workspace').hidden=false;$('#signin').hidden=true;$('#signout').hidden=false;$('#operator-name').textContent=session.username;void resumeExchange();void showStripeReturn();if(new URLSearchParams(location.search).get('crypto_basket')==='1'){const purpose=new URLSearchParams(location.search).get('purpose');history.replaceState(null,'','#wallets');void openCryptoBasket(api,null,null,purpose).catch(pageError);}else if(identity.admin&&new URLSearchParams(location.search).get('checkout_management')==='1'){history.replaceState(null,'','#pos');void openCheckoutManagement(api);}else void resumeBasketAuthorization(api,document.body);}
+function signedOut(){ipProof.close();ipAdminControls.close();finTerminal.close();document.querySelector('[data-basket-authorize]')?.remove();document.querySelector('[data-checkout-management]')?.remove();sessionEpoch++;loading++;clearNotice();$('#workspace-selector').replaceChildren();$('#workspace-error').textContent='';clearForm();paymentWizard.close();cardManager.close();accountStatements.close();accountGroups.close();nostroStatements.close();portfolioManager.close();cryptoManager.close();accountTypeFilter='';$('#workspace-selector').hidden=true;$('#workspace').hidden=true;$('#signin').hidden=false;$('#signout').hidden=true;$('#operator-name').textContent='';csrf='';for(const k of Object.keys(cache))delete cache[k];if($('#form-dialog').open)$('#form-dialog').close();}
+function signedIn(session){if(backToFinTerminal(session))return;ipProof.close();ipAdminControls.close();finTerminal.close();document.querySelector('[data-basket-authorize]')?.remove();document.querySelector('[data-checkout-management]')?.remove();sessionEpoch++;clearNotice();$('#workspace-selector').replaceChildren();$('#workspace-error').textContent='';clearForm();paymentWizard.close();cardManager.close();accountStatements.close();accountGroups.close();nostroStatements.close();portfolioManager.close();cryptoManager.close();accountTypeFilter='';for(const k of Object.keys(cache))delete cache[k];identity={...session,admin:session.admin!==false};csrf=session.csrf;document.querySelectorAll('nav a').forEach(a=>a.hidden=!identity.admin&&!['#accounts','#portfolio','#payments','#cards','#wallets'].includes(a.hash));void refreshWorkspaces();void refreshPickupAlerts();$('#workspace').hidden=false;$('#signin').hidden=true;$('#signout').hidden=false;$('#operator-name').textContent=session.username;void resumeExchange();void showStripeReturn();if(new URLSearchParams(location.search).get('crypto_basket')==='1'){const purpose=new URLSearchParams(location.search).get('purpose');history.replaceState(null,'','#wallets');void openCryptoBasket(api,null,null,purpose).catch(pageError);}else if(identity.admin&&new URLSearchParams(location.search).get('checkout_management')==='1'){history.replaceState(null,'','#pos');void openCheckoutManagement(api);}else void resumeBasketAuthorization(api,document.body);}
 async function showStripeReturn(){
  const params=new URLSearchParams(location.search),kind=params.get('stripe_pos');if(!['return','cancel'].includes(kind))return;
  const sessionId=params.get('session_id');
@@ -341,11 +341,15 @@ if(key==='payments'&&identity.admin){ipAdminControls.bind($('#view'));finTermina
 const results=await Promise.allSettled(page.views.map(([v])=>getRows(v)));if(serial!==loading)return;let html='';
 if(key==='accounts'&&identity.admin&&!accountTypeFilter&&results.slice(0,2).every(r=>r.status==='fulfilled'))html=`<div class="metrics"><div class="metric"><p>Account holders</p><strong>${new Set(results[0].value.map(a=>String(a.user_id))).size}</strong></div><div class="metric"><p>ABIQ currency accounts</p><strong>${results[0].value.length}</strong></div><div class="metric"><p>Backoffice accounts</p><strong>${results[1].value.length}</strong></div></div>`;
 if(key==='pos')html+=`<div class="rail-grid"><div class="rail"><p class="eyebrow">AVIS PROPRIETARY</p><h2>Own-network processing</h2><p>Authorization · capture · reversal · merchant settlement</p></div><div class="rail"><p class="eyebrow">GLOBAL CARD SCHEMES</p><h2>Scheme gateway bridge</h2><p>Separate issuing, acquiring and clearing routes</p></div><div class="rail"><p class="eyebrow">POS & INDUSTRIAL</p><h2>Terminal network</h2><p>Merchant ownership and terminal registration</p></div></div>`;
+// The bank owner: "the account section must be edited into tiles forming" (accounts.mjs): the administrator's accounts, each
+// holder and each back-office group a tile; a view not read shows its error as before.
+const tiled=key==='accounts'&&identity.admin,read=view=>{const r=results[page.views.findIndex(([v])=>v===view)];return r?.status==='fulfilled'?r.value:[];};
 html+=results.map((r,i)=>{
  const view=page.views[i][0],type=key==='accounts'&&identity.admin?accountTypeFilter:'';
  if(type&&['nostroclearing','nostromovements'].includes(view))return '';
   if(type&&(['COMMON','SUSPENSE'].includes(type)?view!=='backofficeaccounts':view==='backofficeaccounts'))return '';
  if(r.status!=='fulfilled')return `<section class="panel"><div class="panel-header"><h2>${esc(page.views[i][1])}</h2></div><p class="panel-error">${esc(r.reason.message)}</p></section>`;
+ if(tiled)return '';
  const rows=type?r.value.filter(x=>x.account_type===type):r.value;
  if(view==='accountsummaries')return accountSummaryTable(rows,page.views[i][1]);
  if(view==='backofficeaccounts')return backofficeAccountTable(rows);
@@ -363,9 +367,13 @@ html+=results.map((r,i)=>{
  if(view==='securityorders')return securityOrdersTable(rows);
  if(view==='exchangebook')return securityBookTable(rows);
  return table(view,page.views[i][1],rows)+(view==='portfolio'&&!rows.length?'<p class="panel-empty">No investment holdings recorded yet.</p>':'');
-}).join('');$('#panels').innerHTML=html;$('#panels').setAttribute('aria-busy','false');accountStatements.bind($('#panels'));nostroStatements.bind($('#panels'));portfolioManager.bind($('#panels'));
+}).join('')+(tiled?accountTiles({holders:read('accountsummaries'),backoffice:read('backofficeaccounts'),nostro:read('nostroclearing'),type:accountTypeFilter}):'');$('#panels').innerHTML=html;$('#panels').setAttribute('aria-busy','false');accountStatements.bind($('#panels'));nostroStatements.bind($('#panels'));portfolioManager.bind($('#panels'));
+ $('#panels').querySelectorAll('[data-account-group],[data-account-holder]').forEach(b=>b.onclick=()=>accountGroups.open(b.dataset.accountGroup??b.dataset.accountHolder));accountGroups.refresh();
  if(key==='payments'&&identity.admin)bindIpControls();if(key==='pos')bindTerminalControls();
- document.querySelectorAll('[data-nostro-edit]').forEach(button=>button.onclick=async()=>{
+ bindNostroActions(document);document.querySelectorAll('[data-draft-pdf]').forEach(b=>b.onclick=()=>ipProof.openDraft(b.dataset.draftPdf,b.dataset.number));document.querySelectorAll('[data-request]').forEach(b=>b.onclick=()=>paymentWizard.view(b.dataset.request).catch(e=>pageError(e,b)));document.querySelectorAll('[data-card-row]').forEach(row=>{const show=()=>cardManager.open(row.querySelector('select').value).catch(e=>pageError(e,row));row.onclick=e=>{if(e.target.closest('select'))return;void show();};row.onkeydown=e=>{if(e.target===row&&e.key==='Enter'){e.preventDefault();void show();}};});}
+// The NOSTRO register's tools, wherever it shows: the NOSTRO tile's window (accounts.mjs).
+function bindNostroActions(root){
+ root.querySelectorAll('[data-nostro-edit]').forEach(button=>button.onclick=async()=>{
    const cashId=button.dataset.nostroEdit;
    if(!await openForm('editcashaccount'))return;
    const form=$('#action-form'),fields=form.elements;
@@ -377,16 +385,17 @@ html+=results.map((r,i)=>{
    if(fields.namedItem('abiqIban'))fields.namedItem('abiqIban').placeholder=record.abiq_iban||'Issued ABIQ IBAN';
    bindIntermediaryFields(form,Array.isArray(record.intermediaries)?record.intermediaries:[]);
   });
-  document.querySelectorAll('[data-nostro-mirror],[data-nostro-gateway],[data-nostro-bank]').forEach(button=>button.onclick=async()=>{
+ root.querySelectorAll('[data-nostro-mirror],[data-nostro-gateway],[data-nostro-bank]').forEach(button=>button.onclick=async()=>{
   const action=button.hasAttribute('data-nostro-mirror')?'nostromirror':button.hasAttribute('data-nostro-gateway')?'nostrogateway':'bankprofile';
   const cashId=button.dataset.nostroMirror||button.dataset.nostroGateway||button.dataset.nostroBank;
   if(await openForm(action)){
    const field=$('#action-form').elements.cashAccountId;
    if(field)field.value=cashId;
   }
- });document.querySelectorAll('[data-draft-pdf]').forEach(b=>b.onclick=()=>ipProof.openDraft(b.dataset.draftPdf,b.dataset.number));document.querySelectorAll('[data-request]').forEach(b=>b.onclick=()=>paymentWizard.view(b.dataset.request).catch(e=>pageError(e,b)));document.querySelectorAll('[data-card-row]').forEach(row=>{const show=()=>cardManager.open(row.querySelector('select').value).catch(e=>pageError(e,row));row.onclick=e=>{if(e.target.closest('select'))return;void show();};row.onkeydown=e=>{if(e.target===row&&e.key==='Enter'){e.preventDefault();void show();}};});}
+ });
+}
 window.addEventListener('hashchange',()=>{
- ipProof.close();clearNotice();clearForm();paymentWizard.close();accountStatements.close();nostroStatements.close();cardManager.close();portfolioManager.close();
+ ipProof.close();clearNotice();clearForm();paymentWizard.close();accountStatements.close();accountGroups.close();nostroStatements.close();cardManager.close();portfolioManager.close();
 
  try{const intent=readExchangeIntent(location.hash);if(intent){exchangeIntent=intent;if(csrf)void resumeExchange();else $('#login-form h2').textContent=intent.side?'Sign in to '+intent.side.toLowerCase()+' '+intent.symbol:'Sign in to your portfolio';return;}}catch(e){pageError(e);return;}
  void render();
@@ -546,5 +555,12 @@ const cardManager=createCardManager({api,refresh:render,notice});
 const abiqGenerator=createAbiqGenerator({api});
 const accountStatements=createAccountStatements({api,assignNumber:abiqGenerator.assign,canAssign:()=>identity.admin||identity.canSwitchWorkspace});
 const nostroStatements=createNostroStatements({api});
+// A tile's window on Accounts & ABIQ: its accounts as the page showed them, with their statements and NOSTRO tools.
+const accountGroups=createAccountGroups({bind:root=>{accountStatements.bind(root);nostroStatements.bind(root);bindNostroActions(root);},content:key=>{
+ if(key==='NOSTRO')return {title:'NOSTRO',subtitle:'Clearing · Settlement network',html:nostroRegisterTable(cache.nostroclearing||[])+nostroMovementsTable(cache.nostromovements||[])};
+ if(key==='COMMON'||key==='SUSPENSE')return {title:accountGroupTitle(key),subtitle:'Backoffice accounts',html:backofficeAccountTable((cache.backofficeaccounts||[]).filter(a=>a.account_type===key))};
+ const rows=(cache.accountsummaries||[]).filter(a=>String(a.user_id)===key);
+ return rows.length?{title:rows[0].full_name,subtitle:(rows[0].account_role==='INSTITUTION'?'Institution':accountGroupTitle(rows[0].account_type))+' · User '+key,html:accountSummaryTable(rows,'Accounts')}:null;
+}});
 const portfolioManager=createPortfolio({api,getRows,unifiedRegister:unifiedTreasuryPage,data:view=>cache[view]||[],refresh:render,notice,actionError:pageError,isAdmin:()=>identity.admin});
 api('session').then(signedIn).catch(()=>signedOut());
