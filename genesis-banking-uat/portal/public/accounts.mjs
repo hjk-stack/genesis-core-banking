@@ -26,17 +26,17 @@ const assets=rows=>[...new Set(rows.map(r=>r.currency_code))].join(' · ');
 const tile=(attrs,label,kicker,title,value,meta)=>`<article class="treasury-tile"><button type="button" class="treasury-tile-open" ${attrs} aria-label="${esc(label)}"><span class="treasury-tile-kicker">${esc(kicker)}</span><strong>${esc(title)}</strong><span class="treasury-tile-value">${esc(value)}</span><span class="treasury-tile-meta">${esc(meta)}</span></button></article>`;
 const tileGroup=(id,title,count,tiles,empty)=>`<section class="treasury-group" data-account-tiles="${id}"><div class="treasury-group-head"><h2>${esc(title)}</h2><span>${esc(count)}</span></div>${tiles.length?`<div class="treasury-tiles">${tiles.join('')}</div>`:`<p class="panel-empty">${esc(empty)}</p>`}</section>`;
 export const accountGroupTitle=key=>key==='NOSTRO'?'NOSTRO':name(key);
-export function accountTiles({holders=[],backoffice=[],nostro=[],type=''}){
+export function accountTiles({holders=[],backoffice=[],nostro=[],type='',after=''}){
  const office=[['COMMON',backoffice.filter(a=>a.account_type==='COMMON')],['SUSPENSE',backoffice.filter(a=>a.account_type==='SUSPENSE')],['NOSTRO',nostro]]
   .filter(([key])=>!type||type===key).map(([key,rows])=>tile(`data-account-group="${key}"`,'Open '+accountGroupTitle(key),'Backoffice',accountGroupTitle(key),plural(rows.length,'account'),assets(rows)));
  const byHolder=new Map();for(const a of holders){const id=String(a.user_id);if(!byHolder.has(id))byHolder.set(id,[]);byHolder.get(id).push(a);}
  const people=[...byHolder].filter(([,rows])=>!type||rows[0].account_type===type).map(([id,rows])=>tile(`data-account-holder="${esc(id)}"`,'Open accounts of '+rows[0].full_name,
   (rows[0].account_role==='INSTITUTION'?'Institution':name(rows[0].account_type))+' · User '+id,rows[0].full_name,plural(rows.length,'account'),assets(rows)));
  return (['','COMMON','SUSPENSE'].includes(type)?tileGroup('backoffice','Backoffice accounts',plural(office.length,'group'),office,'No accounts of this type yet.'):'')+
-  (['','PERSONAL','BUSINESS'].includes(type)?tileGroup('holders','Account holders',plural(people.length,'holder'),people,'No account holders yet.'):'');
+  after+(['','PERSONAL','BUSINESS'].includes(type)?tileGroup('holders','Account holders',plural(people.length,'holder'),people,'No account holders yet.'):'');
 }
 // A window moved by its heading, kept on the screen.
-function draggable(dialog){
+export function draggable(dialog){
  const handle=dialog.querySelector('.account-window-handle');handle.onpointerdown=e=>{
   if(e.button!==0||e.target.closest('button'))return;const r=dialog.getBoundingClientRect(),x=e.clientX,y=e.clientY;handle.setPointerCapture(e.pointerId);
   handle.onpointermove=m=>{if(!handle.hasPointerCapture(m.pointerId))return;dialog.style.margin='0';dialog.style.left=Math.max(0,Math.min(innerWidth-r.width,r.left+m.clientX-x))+'px';dialog.style.top=Math.max(0,Math.min(innerHeight-50,r.top+m.clientY-y))+'px';};

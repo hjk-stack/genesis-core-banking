@@ -303,3 +303,24 @@ input[inputmode=decimal]:user-invalid,input[aria-invalid=true]{border-color:#a80
 /* Open account → Currency "Securities": the holding's fields, two columns where there is room. */
 .open-securities:not([hidden]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}.open-securities output{font-size:16px;font-weight:700}
 @media(max-width:620px){.open-securities:not([hidden]){grid-template-columns:1fr}}
+/* The Frontend users window (frontend-users.mjs): the old Quantum Banking users in one scroller, each with its restriction, its
+   "Accepted without documents" and its limits; a document opens in its own window. */
+.frontend-users-dialog,.frontend-document-dialog{width:min(1120px,calc(100vw - 32px));max-height:calc(100dvh - 32px);min-width:min(340px,calc(100vw - 16px));padding:0;border:1px solid var(--line);border-radius:18px;overflow:auto}
+.frontend-users-dialog::backdrop,.frontend-document-dialog::backdrop{background:#18202e66;backdrop-filter:blur(4px)}.frontend-users-dialog .dialog-heading p{margin-bottom:0}
+.frontend-users-content{padding:16px 24px 24px;display:grid;gap:12px;min-width:0}
+.fu-tools{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap}.fu-search{flex:1 1 160px;margin:0}.fu-tools [data-fu-count]{font-size:13px;color:var(--muted);padding-bottom:12px}
+.fu-tools [data-fu-refresh]{min-width:44px;min-height:44px;font-size:18px}.fu-error:empty{display:none}
+.fu-list{display:grid;gap:12px;min-width:0}
+.fu-row{border:1px solid var(--line);border-radius:14px;padding:14px 16px;background:white;display:grid;gap:8px;min-width:0}
+.fu-row[data-restriction=REVIEW]{border-style:dashed;border-color:var(--red)}.fu-row[data-restriction=BLOCKED_MONEY],.fu-row[data-restriction=BLOCKED_FULL]{border-color:var(--red);box-shadow:inset 4px 0 0 var(--red)}
+.fu-head{display:flex;justify-content:space-between;gap:12px;align-items:baseline;min-width:0}.fu-head strong{font-size:16px;overflow-wrap:anywhere}
+.fu-status{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--red);white-space:nowrap}
+.fu-meta{margin:0;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.fu-facts{display:grid;grid-template-columns:150px minmax(0,1fr);gap:6px 16px;margin:0;font-size:13px}.fu-facts dt{color:var(--muted)}.fu-facts dd{margin:0;overflow-wrap:anywhere;display:grid;gap:2px}
+.fu-controls{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}.fu-controls label{margin:0;display:flex;flex-direction:row;align-items:center;gap:8px;font-size:13px;font-weight:600}
+.fu-controls select{max-width:100%}.fu-check input{width:18px;height:18px;margin:0}
+.fu-limits:not([hidden]){display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) auto;gap:0 12px;align-items:end}.fu-limits label{margin:0}
+.fu-documents:not([hidden]){display:flex;flex-wrap:wrap;gap:8px}
+.frontend-document-dialog iframe{display:block;width:100%;height:min(75dvh,900px);border:0}
+@media(max-width:650px){.frontend-users-dialog,.frontend-document-dialog{width:calc(100vw - 16px)}.frontend-users-content{padding:12px}
+ .fu-facts{grid-template-columns:minmax(0,1fr)}.fu-facts dt{margin-top:4px}.fu-limits:not([hidden]){grid-template-columns:minmax(0,1fr)}}

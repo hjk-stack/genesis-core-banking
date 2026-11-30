@@ -32,6 +32,8 @@ before(async()=>{
     state.unexpected.push(url.pathname);res.statusCode=400;return json({message:'Unexpected fixture write'});
    }
    if(url.pathname==='/api/session')return json(session);
+   // Off the bank's own desk the Frontend users are refused, and their tile stays away.
+   if(url.pathname==='/api/frontend-users/status'){res.statusCode=403;return json({code:'FORBIDDEN'});}
    if(url.pathname.startsWith('/api/views/'))return json({rows:({nostroclearing:[register],nostromovements:[{created_at:'2026-11-23T08:00:00Z',institution_name:account.institutionName,currency_code:'EUR',direction:'DEBIT',amount:'3',running_balance:'3',external_reference:'INTERNAL-LEDGER-ONLY',source:'MANUAL',event_type:'MIRROR'}]})[url.pathname.split('/').at(-1)]||[]});
    if(url.pathname==='/api/nostro/'+cash+'/statements')return json({account,statements:[statement],nextCursor:null});
    if(url.pathname==='/api/nostro/'+cash+'/statements/'+statementId)return json({account,statement,entries});

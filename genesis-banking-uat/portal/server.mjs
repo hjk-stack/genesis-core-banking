@@ -32,6 +32,7 @@ import {portfolioWallet,createPortfolioWallet,portfolioWalletBalances,positionSo
 import {createRollingConverterAdminClient,BANK_CONVERTER_PREFIX,legacyConversionAction} from './src/rolling-converter-admin-client.mjs';
 import {CustomerAccess} from './src/customer-access.mjs';
 import {CryptoWithdrawals} from './src/crypto-withdrawals.mjs';
+import {FrontendUsers} from './src/frontend-users.mjs';
 import {processAvis8583} from './src/pos-switch.mjs';
 import {StoreWallet} from './src/checkout-store-wallet.mjs';
 import {CryptoBasket,BASKET_MESSAGES} from './src/crypto-basket.mjs';
@@ -96,6 +97,7 @@ const messages={...BASKET_MESSAGES,...ROBOT_MESSAGES,...CRYPTO_MESSAGES,...INDEX
  CRYPTO_APPROVAL_REQUIRED:'This coin is not approved on this blockchain.',
  CRYPTO_GAS:'The network fee could not be read. Please try again.',
  CRYPTO_WITHDRAW_SIGN_IN:'Sign in to the bank through AVIS to withdraw.',
+ FRONTEND_USERS_SIGN_IN:'Sign in to the bank through AVIS again to read the users.',FRONTEND_USERS_UNAVAILABLE:'avis.land could not be reached. Try again.',FRONTEND_USERS_UNREADABLE:'avis.land answered in a form the bank cannot read.',
  CRYPTO_WITHDRAW_CODE:'The code was not accepted. Send a new code if it has expired.',
  CRYPTO_WITHDRAW_WAIT:'A code was just sent. Try again in a moment.',
  CRYPTO_WITHDRAW_UNAVAILABLE:'The code could not be checked. Please try again.',
@@ -223,6 +225,8 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
  const workstationAdmission=new WorkstationAdmission(pool,{fetcher:workstationFetcher});
  const activityAuth=new AdminActivityAuthenticator(pool,{fetcher:workstationFetcher});
  const withdrawals=new CryptoWithdrawals(pool,{fetcher:workstationFetcher});
+ // The Frontend users tile (src/frontend-users.mjs): the mapped copy of the old Quantum Banking users, read from avis.land.
+ const frontendUsers=new FrontendUsers(pool,{core,fetcher:workstationFetcher});
  const nostroStatements=new NostroStatements(pool),finAccess=new FinAccess(pool),finTerminal=new FinTerminal(pool,{pricing:transferOptions.finPricing}),finPeers=new FinPeers(pool,{...transferOptions.transport,terminal:finTerminal,access:finAccess});
  const finListener=new FinListener(pool,finPeers,transferOptions.finListener).watch();
  // The peer servers' logins registered in the FinTerminal, read from Azure Key Vault (src/peer-vault.mjs): their issuers then reach
@@ -435,7 +439,7 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
    }
    // The standard AVIS favicon, the same files as avis.land's (the bank owner: "The page Bank.AVISpay.online must have the standard
    // Favicon").
-   if(req.method==='GET'&&['/','/card-message','/fin-terminal','/favicon.ico','/favicon-32.png','/favicon-180.png','/fin-terminal.mjs','/fin-terminal.css','/fin-terminal-switch.mjs','/fin-message.mjs','/fin-composer.mjs','/fin-peer.mjs','/fin-settlement.mjs','/fin-converter.mjs','/fin-access.mjs','/fin-wire.mjs','/fin-node.mjs','/fin-node-art.mjs','/app.mjs','/open-account-register.mjs','/payment-wizard.mjs','/card-message.mjs','/cards.mjs','/accounts.mjs','/abiq-number.mjs','/abiq-generator.mjs','/account-cleanup.mjs','/portfolio-register.mjs','/portfolio.mjs','/european-number.mjs','/nostro-clearing.mjs','/checkout-ip.mjs','/nostro-clearing.mjs','/exchange-intent.mjs','/crypto-workspace.mjs','/rolling-converter-admin.mjs','/security-optic.mjs','/crypto-basket.mjs','/treasury-source.mjs','/wallet-trading-scroller.mjs','/wallet-trading-scroller.css','/trading-panel.mjs','/approved-robot.mjs','/approved-robot.css','/trading-testing.mjs','/trading-live.mjs','/index-advice.mjs','/crypto.css','/styles.css','/crypto-icons/ag.png','/crypto-icons/agi.png','/crypto-icons/avispay.webp','/crypto-icons/robot-approved.jpg'].includes(path)){
+   if(req.method==='GET'&&['/','/card-message','/fin-terminal','/favicon.ico','/favicon-32.png','/favicon-180.png','/fin-terminal.mjs','/fin-terminal.css','/fin-terminal-switch.mjs','/fin-message.mjs','/fin-composer.mjs','/fin-peer.mjs','/fin-settlement.mjs','/fin-converter.mjs','/fin-access.mjs','/fin-wire.mjs','/fin-node.mjs','/fin-node-art.mjs','/app.mjs','/open-account-register.mjs','/frontend-users.mjs','/payment-wizard.mjs','/card-message.mjs','/cards.mjs','/accounts.mjs','/abiq-number.mjs','/abiq-generator.mjs','/account-cleanup.mjs','/portfolio-register.mjs','/portfolio.mjs','/european-number.mjs','/nostro-clearing.mjs','/checkout-ip.mjs','/nostro-clearing.mjs','/exchange-intent.mjs','/crypto-workspace.mjs','/rolling-converter-admin.mjs','/security-optic.mjs','/crypto-basket.mjs','/treasury-source.mjs','/wallet-trading-scroller.mjs','/wallet-trading-scroller.css','/trading-panel.mjs','/approved-robot.mjs','/approved-robot.css','/trading-testing.mjs','/trading-live.mjs','/index-advice.mjs','/crypto.css','/styles.css','/crypto-icons/ag.png','/crypto-icons/agi.png','/crypto-icons/avispay.webp','/crypto-icons/robot-approved.jpg'].includes(path)){
     const page=['/','/card-message','/fin-terminal'].includes(path),file=path==='/'?'index.html':page?'public'+path+'.html':'public'+path;
     const body=await readFile(new URL(file,import.meta.url));
     // Always present the deployed UAT revision's current application source after an update.
@@ -604,6 +608,18 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
    if(req.method==='GET'&&path.startsWith('/api/crypto/basket/orders/'))return send(res,200,await basket.orderForBuyer(actor,path.split('/').at(-1)));
    if(req.method==='GET'&&path==='/api/stripe/webpos/connection')return send(res,200,await stripePos.connection(actor));
    if(req.method==='GET'&&path==='/api/stripe/webpos/status')return send(res,200,await stripePos.status(actor,url.searchParams.get('sessionId')));
+   // The Frontend users tile: the bank's mapped copy of the old Quantum Banking users and their identity documents, for its
+   // administrators at the bank's own desk only.
+   if(path.startsWith('/api/frontend-users')&&!privateDesk)fault('FORBIDDEN',null,403);
+   if(req.method==='GET'&&path==='/api/frontend-users')return send(res,200,await frontendUsers.list(actor,{q:url.searchParams.get('q')??'',after:url.searchParams.get('after')??''}));
+   if(req.method==='GET'&&path==='/api/frontend-users/status')return send(res,200,await frontendUsers.status(actor));
+   if(req.method==='GET'&&path==='/api/frontend-users/user')return send(res,200,await frontendUsers.details(actor,url.searchParams.get('key')));
+   if(req.method==='GET'&&path==='/api/frontend-users/document'){
+    const file=await frontendUsers.document(actor,url.searchParams.get('key'),url.searchParams.get('kind'),url.searchParams.get('position'));
+    res.writeHead(200,{'content-type':file.contentType,'content-length':file.bytes.length,'content-disposition':'inline; filename*=UTF-8\'\''+encodeURIComponent(file.name),
+     'cache-control':'private, no-store','content-security-policy':"default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",'x-content-type-options':'nosniff'});
+    return res.end(file.bytes);
+   }
    if(req.method==='GET'&&path.startsWith('/api/views/')){
     if(path==='/api/views/terminals')await posControl.expirePending();
     if(path==='/api/views/checkoutip')return send(res,200,{rows:await ipControl.list(actor)});
@@ -638,6 +654,8 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
     {tokenWalletId:url.searchParams.get('tokenWalletId'),currency:url.searchParams.get('currency'),amount:url.searchParams.get('amount')}));
    if(req.method!=='POST')return send(res,405,{code:'METHOD_NOT_ALLOWED'});
    if(digest(req.headers['x-csrf-token']||'')!==session.csrf_hash)fault('CSRF',null,403);
+   if(path==='/api/frontend-users/refresh')return send(res,200,await frontendUsers.refresh(actor,deviceAdmission?.grant?.statusCapability));
+   if(path==='/api/frontend-users/controls')return send(res,200,await frontendUsers.setControls(actor,body,req.headers['idempotency-key']));
    if(path==='/api/crypto/institutional-solana-wallet')return send(res,200,await institutionalReceiver(core,actor,true,req.headers['idempotency-key']));
    if((path==='/api/portfolio/register'||path==='/api/portfolio/register/restore')&&!privateDesk)fault('FORBIDDEN',null,403);
    // A securities account (Open account → Currency "Securities") is saved into the Treasury register, from the bank's own desk as the register is.
