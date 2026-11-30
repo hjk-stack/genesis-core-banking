@@ -55,7 +55,7 @@ for(const width of [1440,834,390])test('accepted wallet coins occupy first robot
   const strip=page.locator('.ar-board>[data-trading-allowances]');
   assert.equal(await strip.count(),1,'the coin allowances must be inside the first terminal row');
   assert.equal(await page.locator('[data-ar-markets]').isVisible(),false,'reference prices must not replace accepted coins');
-  assert.match(await strip.textContent(),/2,000 AG/);assert.match(await strip.textContent(),/1,000 AGi/);
+  assert.match(await strip.textContent(),/2\.000 AG/);assert.match(await strip.textContent(),/1\.000 AGi/);
   const ag=strip.getByRole('switch',{name:'Activate AG on ETHEREUM for robot',exact:true});
   const agi=strip.getByRole('switch',{name:'Activate AGi on ETHEREUM for robot',exact:true});
   await ag.click();await page.waitForFunction(()=>document.querySelectorAll('[data-trading-allowances] [aria-checked=true]').length===1);
@@ -69,7 +69,7 @@ for(const width of [1440,834,390])test('accepted wallet coins occupy first robot
   assert.ok(dimensions.scroll>dimensions.client,'multiple coins must scroll within the trading row');
   await strip.getByRole('button',{name:'Next authorised coins'}).click();
   await page.waitForFunction(()=>document.querySelector('[data-trading-allowance-coins]').scrollLeft>0);
-  assert.match(await strip.textContent(),/0\.123456789012345678 TEST0/);
+  assert.match(await strip.textContent(),/0,123456789012345678 TEST0/);
   assert.equal(await page.locator('.ar-ticker').count(),1,'public market ticker remains in the footer');
   await mkdir('test-results',{recursive:true});await page.screenshot({path:'test-results/crypto-trading-tests-multicoin-'+width+'.png',fullPage:true});
   assert.deepEqual(errors,[]);

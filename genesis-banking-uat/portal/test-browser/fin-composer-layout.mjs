@@ -9,6 +9,7 @@ import {AccountManagement} from '../src/account-management.mjs';
 import {suspenseAccount} from '../src/crypto-suspense.mjs';
 import {createBankServer} from '../server.mjs';
 import {exampleForm,finTerminalOwner} from '../test/helpers/fin-example.mjs';
+import {european} from '../public/european-number.mjs';
 
 // Requested by the bank owner with the FinTerminal ISO 20022 specification, screen 1 "FIN - ISO 20022 Composer", in the
 // dark blue and orange they approved; checked on a phone (also in the two-thirds window the Payments switch opens there),
@@ -49,7 +50,7 @@ for(const width of [260,390,820,1440])test('the composer on '+(width<500?'a phon
   const field=name=>page.locator('[data-fin-field="'+name+'"]'),xml=page.locator('[data-fin-xml]'),verdict=page.locator('[data-fin-xsd]'),state=page.locator('[data-fin-draft-state]');
   await page.locator('[data-fin-composer]').waitFor();await page.waitForFunction(()=>document.querySelector('[data-fin-xml]').value.includes('<UETR>'));
   // The form writes the XML. A credit transfer has no mandate: its fields are a Debit's only (test-browser/fin-wire-layout.mjs).
-  for(const [name,value] of Object.entries(exampleForm()))if(!['uetr','businessMessageId','createdAt','settlementAccount','mandateId','mandateSignatureDate'].includes(name))await (SELECTS.has(name)?field(name).selectOption(value):field(name).fill(value));
+  for(const [name,value] of Object.entries(exampleForm()))if(!['uetr','businessMessageId','createdAt','settlementAccount','mandateId','mandateSignatureDate'].includes(name))await (SELECTS.has(name)?field(name).selectOption(value):field(name).fill(name==='amount'?european(value):value));
   assert.deepEqual(await page.locator('[data-fin-mandate]').isVisible(),false);
   assert.match(await xml.inputValue(),/<Nm>Example Creditor SARL<\/Nm>/);assert.match(await xml.inputValue(),/<IntrBkSttlmAmt Ccy="EUR">1250000\.00<\/IntrBkSttlmAmt>/);
   // The accounts: the Common account is the debtor's, the NOSTRO account settles the transfer - never writing the Receiver BIC (the
@@ -62,7 +63,7 @@ for(const width of [260,390,820,1440])test('the composer on '+(width<500?'a phon
    [common.abiqIban,'SMPLFRPPXXX','INDA','NOSTRO-EXAMPLE-1']);
   // The XML writes the form.
   await xml.fill((await xml.inputValue()).replace('>1250000.00<','>990.50<'));
-  await page.waitForFunction(()=>document.querySelector('[data-fin-field="amount"]').value==='990.50');
+  await page.waitForFunction(()=>document.querySelector('[data-fin-field="amount"]').value==='990,50');
   await page.getByRole('button',{name:'Validate XML'}).click();await page.waitForFunction(()=>document.querySelector('[data-fin-xsd]').textContent==='XSD: PASSED');
   const look=await page.evaluate(()=>{
    const css=element=>getComputedStyle(document.querySelector(element));
@@ -89,7 +90,7 @@ for(const width of [260,390,820,1440])test('the composer on '+(width<500?'a phon
   assert.notEqual(await field('uetr').inputValue(),uetr);
   await page.locator('[data-fin-drafts]').selectOption(draftId);
   await page.waitForFunction(()=>document.querySelector('[data-fin-xsd]').textContent==='XSD: PASSED');
-  assert.equal(await field('uetr').inputValue(),uetr);assert.equal(await field('amount').inputValue(),'990.50');assert.equal(await state.textContent(),'Draft saved · revision 1');
+  assert.equal(await field('uetr').inputValue(),uetr);assert.equal(await field('amount').inputValue(),'990,50');assert.equal(await state.textContent(),'Draft saved · revision 1');
   assert.deepEqual([await choice('bookingAccountId').inputValue(),await choice('nostroAccountId').inputValue()],[common.id,nostro.id]);
   // A new message given the saved message's UETR is refused, the UETR marked.
   await page.getByRole('button',{name:'New',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[data-fin-draft-state]').textContent==='New message');
@@ -112,7 +113,7 @@ for(const width of [260,390,820,1440])test('the FIAT Converter on '+(width<500?'
   assert.equal((await context.request.post(base+'/api/login',{headers:{origin:base},data:{username:admin.username,password:'fixture'}})).status(),200);
   await page.goto(base+'/fin-terminal');await page.locator('[data-fin-composer]').waitFor();
   await page.waitForFunction(()=>document.querySelector('[data-fin-choice="tokenWalletId"]').options.length>1);
-  await page.locator('[data-fin-direction]').selectOption('INCOMING');await page.locator('[data-fin-field="amount"]').fill('1000.00');
+  await page.locator('[data-fin-direction]').selectOption('INCOMING');await page.locator('[data-fin-field="amount"]').fill('1.000,00');
   const inside=async()=>page.evaluate(()=>{
    const parts=['[data-fin-choice="bookingAccountId"]','[data-fin-convert-switch]','[data-fin-choice="tokenWalletId"]','[data-fin-rate]','[data-fin-fee]'];
    return {sideways:document.documentElement.scrollWidth>innerWidth,parts:parts.flatMap(part=>{const node=document.querySelector(part);if(!node.offsetParent)return [];
@@ -122,7 +123,7 @@ for(const width of [260,390,820,1440])test('the FIAT Converter on '+(width<500?'
   const fee=page.locator('[data-fin-fee]'),money=page.locator('[data-fin-fee-money]'),converter=page.locator('[data-fin-convert-switch]');
   await fee.scrollIntoViewIfNeeded();
   assert.deepEqual([await converter.textContent(),await converter.getAttribute('aria-pressed'),await money.textContent()],['FIAT Converter','false','EUR']);
-  await fee.selectOption('100');assert.deepEqual([await fee.inputValue(),await money.textContent()],['100','10.00 EUR']);
+  await fee.selectOption('100');assert.deepEqual([await fee.inputValue(),await money.textContent()],['100','10,00 EUR']);
   let seen=await inside();
   assert.deepEqual(seen.parts.map(part=>part.part),['[data-fin-choice="bookingAccountId"]','[data-fin-convert-switch]','[data-fin-fee]']);
   for(const part of seen.parts)assert.ok(part.left>=0&&part.right<=width+0.5&&part.height>=28,JSON.stringify(part)+' '+width);
@@ -132,7 +133,7 @@ for(const width of [260,390,820,1440])test('the FIAT Converter on '+(width<500?'
   await converter.click();assert.equal(await converter.getAttribute('aria-pressed'),'true');
   await page.locator('[data-fin-choice="tokenWalletId"]').selectOption(wallet);
   await page.waitForFunction(()=>!document.querySelector('[data-fin-rate]').hidden);
-  assert.equal(await page.locator('[data-fin-rate]').textContent(),'1 EUR = 1 EURC · MiCA 1:1 · 1,000.00 EUR → 999.5000 EURC');
+  assert.equal(await page.locator('[data-fin-rate]').textContent(),'1 EUR = 1 EURC · MiCA 1:1 · 1.000,00 EUR → 999,5000 EURC');
   const look=await page.evaluate(()=>({pressed:getComputedStyle(document.querySelector('[data-fin-convert-switch]')).backgroundColor,rate:getComputedStyle(document.querySelector('[data-fin-rate]')).color}));
   assert.deepEqual(look,{pressed:'rgb(245, 159, 11)',rate:'rgb(52, 211, 153)'});
   seen=await inside();
@@ -140,7 +141,7 @@ for(const width of [260,390,820,1440])test('the FIAT Converter on '+(width<500?'
   assert.deepEqual(seen.parts.map(part=>part.part),['[data-fin-choice="bookingAccountId"]','[data-fin-convert-switch]','[data-fin-choice="tokenWalletId"]','[data-fin-rate]','[data-fin-fee]']);
   for(const part of seen.parts)assert.ok(part.left>=0&&part.right<=width+0.5,JSON.stringify(part)+' '+width);
   assert.ok(seen.parts[3].top>=Math.max(seen.parts[0].bottom,seen.parts[2].bottom),'the rate under the accounts, '+width);assert.equal(seen.sideways,false);
-  assert.ok(seen.parts[4].top>=seen.parts[3].bottom,'the fee under the rate, '+width);assert.deepEqual([await fee.inputValue(),await money.textContent()],['100','10.00 EUR']);
+  assert.ok(seen.parts[4].top>=seen.parts[3].bottom,'the fee under the rate, '+width);assert.deepEqual([await fee.inputValue(),await money.textContent()],['100','10,00 EUR']);
   await page.locator('[data-fin-fee]').scrollIntoViewIfNeeded();await page.screenshot({path:'test-results/fin-converter-on-'+width+'.png'});
   assert.deepEqual(errors,[]);
  }finally{await context.close();}

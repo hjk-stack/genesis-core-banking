@@ -1,7 +1,8 @@
 import {encryptCardMessage,downloadMessage} from './card-message.mjs';
 export const cardProducts=[['VIRTUAL','Virtual'],['STANDARD_BUSINESS','Standard - Business'],['GOLD_STANDARD','Gold Card Standard'],['BLACK_VIP','Black VIP Card'],['GOLD_METAL','Gold Card Metal'],['GOLD_DIAMOND','Gold Diamond']];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const number=s=>{const[w,f='']=String(s).split('.');return w.replace(/\B(?=(\d{3})+(?!\d))/g,',')+'.'+f.replace(/0+$/,'').padEnd(2,'0');};
+// "Only European form must be accepted in all the banking": 1.234.567,89.
+const number=s=>{const[w,f='']=String(s).split('.');return w.replace(/\B(?=(\d{3})+(?!\d))/g,'.')+','+f.replace(/0+$/,'').padEnd(2,'0');};
 const date=s=>s?new Date(s).toLocaleString():'—';
 export function cardAccountTable(rows){
  return `<section class="panel"><div class="panel-header"><h2>Card accounts</h2><span>${rows.length} accounts</span></div><div class="table-wrap"><table><thead><tr><th>Account holder</th><th>Card number</th><th>Currency</th><th>Balance</th><th></th></tr></thead><tbody>${rows.map(r=>`<tr data-card-row="${esc(r.account_id)}" tabindex="0"><td>${esc(r.full_name)}</td><td><select aria-label="Cards for ${esc(r.full_name)} ${esc(r.currency_code)}" data-account-card="${esc(r.account_id)}">${r.cards.map(c=>`<option value="${esc(c.card_id)}">${esc(c.card_number)} · ${esc(cardProducts.find(p=>p[0]===c.card_product)?.[1]||c.card_type)} · ${esc(c.status)}</option>`).join('')}</select></td><td>${esc(r.currency_code)}</td><td>${esc(number(r.available_balance))}</td><td><button type="button" data-card-account="${esc(r.account_id)}">View account</button></td></tr>`).join('')}</tbody></table></div></section>`;

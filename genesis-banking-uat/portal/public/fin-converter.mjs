@@ -2,6 +2,7 @@
 // and "IVMS101 Verification": each of AVISPay PLC's accounts with the wallet its incoming credits are converted into while ROBOTIC
 // STP is active - or the NOSTRO, as a cash wire - the live rates, and the transfers converted with their hash and travel-rule data.
 import {balance} from './fin-settlement.mjs';
+import {european} from './european-number.mjs';
 const LABELS={EURC:'EURC (1:1 MiCA Euro Stablecoin)',USDC:'USDC (USD Coin)',BTC:'BTC (Bitcoin)',ETH:'ETH (Ethereum)',SOL:'SOL (Solana)'};
 const LOOK=15000;
 
@@ -33,7 +34,7 @@ export function createFinConverter({root=document,request,view=root.defaultView|
   if(!saving&&!routes.contains(root.activeElement))paintRoutes(data);
   rates.replaceChildren(...(data.rates||[]).map(rate=>make('li','1 '+rate.currency+' = '+(rate.rate?balance(rate.rate,8)+' '+rate.asset+' · '+rate.source:rate.asset+' · no live rate')+' · '+rate.network)));
   done.replaceChildren(...(data.conversions||[]).map(item=>make('li',[item.at.slice(0,19).replace('T',' ')+' UTC',
-   balance(item.amount)+' '+item.currency+' → '+item.quantity+' '+item.asset+' ('+item.network+')','TX:'+item.txHash.slice(0,14)+'...',item.mode,
+   balance(item.amount)+' '+item.currency+' → '+european(item.quantity)+' '+item.asset+' ('+item.network+')','TX:'+item.txHash.slice(0,14)+'...',item.mode,
    (item.ivms101.verified?'IVMS101 ✓ ':'IVMS101 ✗ ')+item.ivms101.originator+' → '+item.ivms101.beneficiary].join(' · '))));
  }
  function say(text){if(problem){problem.textContent=text||'';problem.hidden=!text;}}

@@ -70,6 +70,6 @@ test('CoinAPI benchmark details lazy-loads index observations only on operator r
  details.open=true;await details.ontoggle();
  assert.equal(ui.calls.filter(c=>c.path==='crypto/trading/index-benchmarks').length,1);
  assert.match(details.textContent,/IDX_REFRATE_PRIMKT_BTC_USD/);
- assert.match(details.textContent,/93500.125/);
+ assert.match(details.textContent,/93\.500,125/);
  assert.equal(ui.calls.some(c=>c.input&&/toggle|order/.test(c.path)),false,'benchmark observation never submits a trade');
 });

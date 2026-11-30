@@ -80,6 +80,6 @@ for(const action of ['buysecurity','sellsecurity'])test(action+' offers only act
  await manager.open(action);const form=doc.querySelector('#portfolio-dialog form');form.elements.securityId.value=security.security_id;form.elements.securityId.onchange();
  assert.deepEqual([...form.elements.source.options].map(option=>option.value).filter(Boolean),[funding.account_id]);
  assert.equal(form.elements.source.value,funding.account_id);assert.match(form.elements.source.selectedOptions[0].textContent,new RegExp(funding.abiq_iban));
- assert.equal(doc.querySelector('[data-balance]').textContent,'Available balance: 1,000.00 EUR');assert.equal(requests.length,0);
+ assert.equal(doc.querySelector('[data-balance]').textContent,'Available balance: 1.000,00 EUR');assert.equal(requests.length,0);
  manager.close();assert.equal(doc.querySelector('#portfolio-dialog').childElementCount,0);
 });

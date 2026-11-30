@@ -1,6 +1,9 @@
 const checkout='https://avis.land/avispay/checkout?source=crypto&own=1';
 const esc=v=>String(v??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
-const percentage=v=>String(Number(v||0)/100);
+import {european,plainNumber,FIGURE_FIELD,MONEY_FIELD} from './european-number.mjs';
+// "Only European form must be accepted in all the banking": percentages and amounts are shown and typed 1.234,56.
+const percentage=v=>european(String(Number(v||0)/100));
+const figure=v=>european(String(v??'').replace(/(\.\d*?[1-9])0+$|\.0+$/,'$1'));
 function asBps(value){if(!/^\d{1,3}(\.\d{1,2})?$/.test(value))throw Error('Enter a percentage with up to two decimal places.');const [a,b='']=value.split('.');return Number(a)*100+Number(b.padEnd(2,'0'));}
 export async function openCryptoBasket(api,asset,network,purpose){
  const {token}=await api('crypto/basket/start',{}),url=new URL(checkout);
@@ -10,13 +13,13 @@ export async function openCryptoBasket(api,asset,network,purpose){
 }
 export const basketPolicyFields=`<form class="basket-policy" data-basket-policy hidden>
  <label>Purchase fee %<select name="markup" required></select></label>
- <label>Trading participation %<input name="participation" type="number" min="0" max="100" step="0.01" required></label>
+ <label>Trading participation %<input name="participation" ${FIGURE_FIELD} required></label>
  <button type="submit">Save percentages</button><output aria-live="polite"></output></form>`;
 // The purchase fee in percent, chosen on a scroller from 0% to 10% in steps of 0.05% (the bank owner: "the fees are a % scroller
 // selection", "Fees we nominate manually in %"); it applies to every coin, AG and AGi included (src/crypto-basket.mjs). A fee kept
 // outside those steps stays offered as it is.
 const feeSteps=bps=>[...new Set([...Array.from({length:201},(_,step)=>step*5),bps])].sort((a,b)=>a-b);
-const feeOptions=bps=>feeSteps(bps).map(step=>'<option value="'+step+'">'+(step/100).toFixed(2)+' %</option>').join('');
+const feeOptions=bps=>feeSteps(bps).map(step=>'<option value="'+step+'">'+(step/100).toFixed(2).replace('.',',')+' %</option>').join('');
 export async function mountBasketPolicy(host,api,registerOffer){
  const form=host.querySelector('[data-basket-policy]');if(!form)return;
  const pane=document.createElement('details');pane.className='basket-treasury';
@@ -28,22 +31,24 @@ export async function mountBasketPolicy(host,api,registerOffer){
   try{const {rows}=await api('views/cryptobasketpolicy');const data=rows?.[0];if(!data||!form.isConnected)return;
    form.hidden=false;form.elements.markup.innerHTML=feeOptions(Number(data.markup_bps));form.elements.markup.value=String(data.markup_bps);form.elements.participation.value=percentage(data.participation_bps);
    content.innerHTML=`<p><a href="https://portfolio.metamask.io/buy" target="_blank" rel="noopener noreferrer">Buy for treasury in MetaMask</a> <button type="button" data-native-offer>Set treasury offer</button></p>
-    ${data.requests.length?'<h3>Treasury orders</h3><ul>'+data.requests.map(r=>'<li>'+esc(r.quantity.replace(/\.?0+$/,''))+' '+esc(r.asset)+' · '+esc(r.network)+' · '+(r.status==='REVIEW'?'Payment review':'Quote requested')+' · '+esc(r.order_id)+'</li>').join('')+'</ul>':''}
-    <form data-lot><h3>Record MetaMask acquisition cost</h3><label>Confirmed treasury deposit<select name="journalId" required><option value="">Select receipt</option>${data.receipts.map(d=>'<option value="'+esc(d.journal_id)+'">'+esc(d.currency_code)+' · '+esc(d.amount)+' · '+esc(d.tx_hash)+'</option>').join('')}</select></label>
-    <label>Provider order reference<input name="providerReference" maxlength="140" required></label><label>Cost currency${currency}</label><label>Total paid including gas<input name="cost" min="0.01" step="0.01" type="number" required></label><label>Gas included in total<input name="gasCost" type="number" min="0" step="0.01" required></label><button>Register purchase</button></form>
+    ${data.requests.length?'<h3>Treasury orders</h3><ul>'+data.requests.map(r=>'<li>'+esc(european(r.quantity.replace(/(\.\d*?[1-9])0+$|\.0+$/,'$1')))+' '+esc(r.asset)+' · '+esc(r.network)+' · '+(r.status==='REVIEW'?'Payment review':'Quote requested')+' · '+esc(r.order_id)+'</li>').join('')+'</ul>':''}
+    <form data-lot><h3>Record MetaMask acquisition cost</h3><label>Confirmed treasury deposit<select name="journalId" required><option value="">Select receipt</option>${data.receipts.map(d=>'<option value="'+esc(d.journal_id)+'">'+esc(d.currency_code)+' · '+esc(figure(d.amount))+' · '+esc(d.tx_hash)+'</option>').join('')}</select></label>
+    <label>Provider order reference<input name="providerReference" maxlength="140" required></label><label>Cost currency${currency}</label><label>Total paid including gas<input name="cost" ${MONEY_FIELD} required></label><label>Gas included in total<input name="gasCost" ${MONEY_FIELD} required></label><button>Register purchase</button></form>
     <details><summary>Card acquiring terms</summary><p>${data.cardCurrencies.length?'Enabled currencies · '+data.cardCurrencies.map(esc).join(', '):'Enter the Stripe approval reference and contracted fee for crypto sales.'}</p>
-    <form data-card><label>Settlement currency${currency}</label><label>Stripe crypto acquiring approval reference<input name="approvalReference" maxlength="150" required></label><label>Stripe publishable key for the embedded form<input name="publishableKey" placeholder="pk_live_…" autocomplete="off"></label><label>Processing cost ceiling %<input name="fee" type="number" min="0" max="99.99" step="0.01" required></label><label>Fixed cost in settlement currency<input name="fixed" type="number" min="0" max="1000" step="0.01" required></label><button>Save card terms</button></form></details>`;
+    <form data-card><label>Settlement currency${currency}</label><label>Stripe crypto acquiring approval reference<input name="approvalReference" maxlength="150" required></label><label>Stripe publishable key for the embedded form<input name="publishableKey" placeholder="pk_live_…" autocomplete="off"></label><label>Processing cost ceiling %<input name="fee" ${FIGURE_FIELD} required></label><label>Fixed cost in settlement currency<input name="fixed" ${MONEY_FIELD} required></label><button>Save card terms</button></form></details>`;
    content.querySelector('[data-native-offer]').onclick=registerOffer;
    for(const [selector,path] of [['[data-lot]','lot'],['[data-card]','card-terms']]){
-    const f=content.querySelector(selector);f.onsubmit=async e=>{e.preventDefault();const button=f.querySelector('button');button.disabled=true;try{
-     const body=Object.fromEntries(new FormData(f));if(path==='card-terms'){body.feeBps=asBps(body.fee);const [a,b='']=body.fixed.split('.');body.fixedMinor=Number(a)*100+Number(b.padEnd(2,'0'));}
+    // "Only European form must be accepted in all the banking": a figure not written 1.234,56, or money with more than two decimals,
+    // is refused at its field and nothing is sent.
+    const f=content.querySelector(selector);f.onsubmit=async e=>{e.preventDefault();if(!f.reportValidity())return;const button=f.querySelector('button');button.disabled=true;try{
+     const body=Object.fromEntries(new FormData(f));for(const x of f.querySelectorAll('[data-figure]'))if(x.name in body)body[x.name]=plainNumber(body[x.name])??body[x.name];if(path==='card-terms'){body.feeBps=asBps(body.fee);const [a,b='']=body.fixed.split('.');body.fixedMinor=Number(a)*100+Number(b.padEnd(2,'0'));}
      await api('crypto/basket/'+path,body);msg.textContent=path==='lot'?'Treasury purchase recorded.':'Card terms saved.';await refresh();
     }catch(err){msg.textContent=err.message;}finally{button.disabled=false;}};
    }
   }catch(err){if(form.isConnected)msg.textContent=err.message;}
  };
  form.onsubmit=async e=>{e.preventDefault();const button=form.querySelector('button');button.disabled=true;
-  try{await api('crypto/basket/policy',{markupBps:Number(form.elements.markup.value),participationBps:asBps(form.elements.participation.value)});form.querySelector('output').textContent='Saved';}
+  try{await api('crypto/basket/policy',{markupBps:Number(form.elements.markup.value),participationBps:asBps(plainNumber(form.elements.participation.value)??'')});form.querySelector('output').textContent='Saved';}
   catch(err){form.querySelector('output').textContent=err.message;}finally{button.disabled=false;}};
  await refresh();
 }
@@ -53,8 +58,8 @@ export async function resumeBasketAuthorization(api,container){
  const panel=document.createElement('dialog');panel.dataset.basketAuthorize='';container.append(panel);
  panel.addEventListener('close',()=>panel.remove(),{once:true});
  try{const order=await api('crypto/basket/'+(store?'store/':'orders/')+id);if(!panel.isConnected)return;
-  panel.innerHTML='<h2>Authorize AVISPay payment</h2><p>'+(store?esc(order.title):esc(order.quantity.replace(/\.?0+$/,''))+' '+esc(order.asset)+' · '+esc(order.network))+'</p><p><strong>'+esc(order.fiat)+' '+esc(order.total)+'</strong></p><p>Order '+esc(order.id)+'</p><div class="crypto-inline-actions"><button data-pay></button><button data-cancel>Back to basket</button></div><p role="status"></p>';
-  const pay=panel.querySelector('[data-pay]');pay.textContent=order.pay?'Pay '+order.pay.quantity.replace(/\.?0+$/,'')+' '+order.pay.asset+' · '+order.pay.network:'Pay '+order.fiat+' '+order.total;pay.hidden=order.status!=='QUOTED';
+  panel.innerHTML='<h2>Authorize AVISPay payment</h2><p>'+(store?esc(order.title):esc(figure(order.quantity))+' '+esc(order.asset)+' · '+esc(order.network))+'</p><p><strong>'+esc(order.fiat)+' '+esc(figure(order.total))+'</strong></p><p>Order '+esc(order.id)+'</p><div class="crypto-inline-actions"><button data-pay></button><button data-cancel>Back to basket</button></div><p role="status"></p>';
+  const pay=panel.querySelector('[data-pay]');pay.textContent=order.pay?'Pay '+figure(order.pay.quantity)+' '+order.pay.asset+' · '+order.pay.network:'Pay '+order.fiat+' '+figure(order.total);pay.hidden=order.status!=='QUOTED';
   const back=()=>location.assign((store?'https://avis.land/avispay/checkout?source=wallet-payment&own=1':checkout)+'&order='+encodeURIComponent(id));panel.querySelector('[data-cancel]').onclick=back;
   if(order.status==='PAID')panel.querySelector('[role=status]').textContent='Payment received.';
   pay.onclick=async()=>{pay.disabled=true;try{await api('crypto/basket/'+(store?'store-confirm':'confirm'),{id,total:order.total,quantity:order.pay?.quantity,walletId:order.pay?.walletId});back();}catch(err){panel.querySelector('[role=status]').textContent=err.message;pay.disabled=false;}};

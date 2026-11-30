@@ -88,9 +88,9 @@ function statementFixture(api){
 test('external statements render only bank headers and entries with exact money and external credit/debit direction',async()=>{
  const h=statementFixture(path=>path.endsWith('/'+statementId)?{account,statement:header,entries}:{account,statements:[header],nextCursor:null});try{
   await h.manager.open(cash);const d=h.dom.window.document;assert.equal(h.dialog().open,true);
-  assert.match(h.dialog().textContent,/125\.000000000000000001/);assert.match(h.dialog().textContent,/Imported/);
+  assert.match(h.dialog().textContent,/125,000000000000000001/);assert.match(h.dialog().textContent,/Imported/);
   d.querySelector('[data-nostro-statement]').click();await flush();
-  assert.equal(d.querySelectorAll('dialog').length,1);assert.match(h.dialog().textContent,/BANK-CREDIT-01/);assert.match(h.dialog().textContent,/Incoming \(credit\)/);assert.match(h.dialog().textContent,/Outgoing \(debit\)/);assert.match(h.dialog().textContent,/110\.250000000000000001/);
+  assert.equal(d.querySelectorAll('dialog').length,1);assert.match(h.dialog().textContent,/BANK-CREDIT-01/);assert.match(h.dialog().textContent,/Incoming \(credit\)/);assert.match(h.dialog().textContent,/Outgoing \(debit\)/);assert.match(h.dialog().textContent,/110,250000000000000001/);
   assert.doesNotMatch(h.dialog().textContent,/Running balance|Balance after|Booked balance|LEDGER-REF/);
   assert.deepEqual(h.calls,['nostro/'+cash+'/statements','nostro/'+cash+'/statements/'+statementId]);
   d.querySelector('[data-nostro-back]').click();await flush();assert.ok(d.querySelector('[data-nostro-statement]'));

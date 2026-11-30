@@ -1,6 +1,9 @@
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const date=value=>value&&Number.isFinite(Date.parse(value))?new Date(value).toLocaleString():'—';
+import {european} from './european-number.mjs';
 const value=text=>esc(text??'—');
+// "Only European form must be accepted in all the banking": amounts and percentages 1.234.567,89.
+const figure=text=>text===null||text===undefined||text===''?'—':esc(european(String(text)));
 const ipStateDescription=state=>state==='REQUESTED'?'Waiting for bank approval':state==='ACTIVE'?'Approved':'Closed';
 export const ipState=row=>row.status==='REQUESTED'&&Date.parse(row.expiresAt)<=Date.now()?'CLOSED':row.status;
 export const checkoutIpFingerprint=rows=>JSON.stringify(rows);
@@ -174,17 +177,17 @@ export function checkoutIpRegister(rows=[],accounts=[],nostros=[]){
    '<small>Approved '+esc(date(r.approvedAt))+'</small><small class="form-error" data-ip-error role="alert"></small></td>'+
    '<td>'+value(processing.bankName||r.senderBankName)+'<small>IP '+esc(r.senderIp)+'</small><small>'+esc(r.authorizedPerson)+'</small></td>'+
    '<td class="account-number">'+value(r.senderAccount)+'<small>'+esc(r.senderAccountName)+'</small></td>'+
-   '<td data-ip-payment>'+value(processing.bankServerSentAmount)+'<small>Amount Server Sent</small><small>Requested '+esc(r.amount)+'</small><small>'+esc(r.source)+'</small></td>'+
+   '<td data-ip-payment>'+figure(processing.bankServerSentAmount)+'<small>Amount Server Sent</small><small>Requested '+figure(r.amount)+'</small><small>'+esc(r.source)+'</small></td>'+
    '<td>'+esc(r.currency)+'</td>'+
    '<td><label class="ip-row-label">NOSTRO bank<select data-ip-nostro data-saved-bank="'+esc(r.nostroCashAccountId||'')+'" '+(processing.operationCompleted||processing.handlerStatus==='SETTLED'?'disabled':'')+'>'+
    '<option value="">No NOSTRO specified</option>'+bankOptions+'</select></label>'+
    '<label class="ip-row-label">Incoming intermediary<select data-ip-intermediary '+(state==='ACTIVE'?'disabled':'')+'>'+
    '<option value="">No intermediary</option>'+intermediateOptions+'</select></label><small data-ip-nostro-iban>IBAN '+value(selectedBank?.iban_or_account_no||(processing.operationCompleted?processing.nostroIban:null))+'</small></td>'+
-   '<td>'+value(processing.amountCleared)+'<small>IBAN '+value(processing.receivingAbiqIban||eligible.find(a=>a.account_id===r.receivingAccountId)?.abiq_iban)+'</small>'+
+   '<td>'+figure(processing.amountCleared)+'<small>IBAN '+value(processing.receivingAbiqIban||eligible.find(a=>a.account_id===r.receivingAccountId)?.abiq_iban)+'</small>'+
    '<label class="ip-row-label">ABIQ Common / Suspense<select data-ip-account '+(state==='ACTIVE'?'disabled':'')+'>'+
    '<option value="">Select receiving account</option>'+recipientOptions+'</select></label></td>'+
    '<td>'+value(processing.beneficiaryName)+'</td><td class="account-number">'+value(processing.beneficiaryAccount)+'</td>'+
-   '<td>'+value(processing.franchiseAllocatedPercent)+(processing.franchiseAllocatedPercent!=null?' %':'')+'<small>Allocated amount %</small></td>'+
+   '<td>'+figure(processing.franchiseAllocatedPercent)+(processing.franchiseAllocatedPercent!=null?' %':'')+'<small>Allocated amount %</small></td>'+
    '<td class="ip-operation-cell">'+(processing.operationCompleted?'Completed':'—')+(processing.manualReport100Digits?
    '<label class="ip-row-label">Manual report · 100 digits<textarea data-ip-completion-report readonly rows="4">'+esc(processing.manualReport100Digits)+'</textarea></label>':'')+
    (processing.transactionReference?'<small>Reference '+esc(processing.transactionReference)+'</small>':'')+'</td>'+

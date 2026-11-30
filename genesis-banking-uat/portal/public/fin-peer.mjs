@@ -4,6 +4,8 @@
 // answer is shown as its answer; a peer that does not answer is not connected. Step 5: the listening port opened for a chosen time
 // (src/fin-listener.mjs) to each peer's whitelisted IP addresses, a peer's own messages and the bank's answers in the stream; while
 // the port is open, nothing is sent out.
+import {european} from './european-number.mjs';
+
 const EVENTS={INIT:'INIT_SESSION',HBT:'HEARTBEAT',END:'END_SESSION'};
 const SENT={SENDING:'SENDING',DELIVERED:'SENT',FAILED:'NOT DELIVERED',UNCERTAIN:'NO RESULT'};
 const LINKS={READY:'READY',NOT_CONNECTED:'NOT CONNECTED',REFUSED:'REFUSED',CLOSED:'CLOSED',NO_SESSION:'NO SESSION'};
@@ -40,8 +42,11 @@ const LOOK=5;
 const clock=iso=>{const date=new Date(iso);return Number.isNaN(date.getTime())?'':date.toISOString().slice(0,19).replace('T',' ')+' UTC';};
 const failure=code=>{const http=/^BANK_HTTP_(\d{3})$/.exec(code||'');return http?'the peer server answered HTTP '+http[1]:ERRORS[code]?ERRORS[code]+' ('+code+')':code||'';};
 const duration=seconds=>[Math.floor(seconds/3600),Math.floor(seconds%3600/60),Math.floor(seconds%60)].map(part=>String(part).padStart(2,'0')).join(':');
+// "Only European form must be accepted in all the banking": an amount in the stream's words, kept as the bank wrote it ("500.00 EUR"),
+// is shown 500,00 EUR.
+const shown=text=>String(text).replace(/(^|[\s+])(\d+(?:\.\d+)?)(?= [A-Z]{3}\b)/g,(_,before,figure)=>before+european(figure));
 export function streamLine(message){
- const when='['+clock(message.at)+']',text=message.text?['·',message.text]:[],seq='(Seq #'+String(message.sequence).padStart(6,'0')+')';
+ const when='['+clock(message.at)+']',text=message.text?['·',shown(message.text)]:[],seq='(Seq #'+String(message.sequence).padStart(6,'0')+')';
  // What the bank sent: its own message, or its answer to a peer's message - the same event, a refusal with its reason, or a
  // transfer's status (pacs.002: ACSC, or RJCT with its reason code).
  // A credit transfer the bank sent (Screen B's Cash Wire) as the specification's terminal writes it: "IP pacs.008 SENT"; a Debit

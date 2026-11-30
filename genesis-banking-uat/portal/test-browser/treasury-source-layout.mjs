@@ -142,7 +142,7 @@ for(const width of [1440,834,390])test('recorded Treasury source registers throu
   assert.equal(await dialog().locator('[name=securityId] option').count(),1);
   assert.equal(await dialog().locator('[name=issuingPrice]').inputValue(),'');
   assert.equal(await dialog().locator('[name=marketPrice]').inputValue(),'');
-  assert.match(await dialog().locator('[data-treasury-source]').textContent(),/100000000/);
+  assert.match(await dialog().locator('[data-treasury-source]').textContent(),/100\.000\.000/);
   await dialog().getByRole('button',{name:'Close',exact:true}).click();
   assert.equal(await page.locator('dialog[open]').count(),0);assert.deepEqual(state.writes,[]);
 
@@ -167,8 +167,8 @@ for(const width of [1440,834,390])test('recorded Treasury source registers throu
   await page.waitForFunction(security=>document.querySelector('dialog[open] [name=securityId]')?.value===security,SECURITY);
   assert.equal(state.writes.length,1);assert.equal(state.positions.length,0);
   assert.equal(await dialog().locator('[name=issuingPrice]').inputValue(),'');assert.equal(await dialog().locator('[name=marketPrice]').inputValue(),'');
-  await dialog().locator('[name=issuingPrice]').fill('1.25');
-  await dialog().locator('[name=marketPrice]').fill('2.75');
+  await dialog().locator('[name=issuingPrice]').fill('1,25');
+  await dialog().locator('[name=marketPrice]').fill('2,75');
   await dialog().evaluate(el=>{el.scrollTop=0;});
   await geometry(page,'priced source form '+width);
   await page.screenshot({path:'test-results/treasury-source-prices-'+width+'.png',fullPage:false});
@@ -187,12 +187,12 @@ for(const width of [1440,834,390])test('recorded Treasury source registers throu
   await page.waitForTimeout(150);assert.notEqual(await picture(),spinning);
   await setStage('booked');const settled=await picture();await page.waitForTimeout(120);assert.equal(await picture(),settled);
 
-  assert.equal(visible['Issued volume'],'100,000,000');assert.equal(visible['Value per share'],'2.75 CHF');
+  assert.equal(visible['Issued volume'],'100.000.000');assert.equal(visible['Value per share'],'2,75 CHF');
   assert.equal(visible['Custody reference'],source.source_reference);assert.equal(visible.ISIN,'US0378331005');
   await page.getByRole('button',{name:'Convert Portfolio security',exact:true}).click();
   await dialog().getByText(SOLANA_RECEIVER,{exact:true}).waitFor();
   assert.equal(await dialog().getByText(source.asset_name,{exact:true}).count(),1);
-  assert.equal(await dialog().locator('[data-source-quantity]').textContent(),'100,000,000');
+  assert.equal(await dialog().locator('[data-source-quantity]').textContent(),'100.000.000');
   const converter=new URL(await dialog().getByRole('link',{name:'Continue to Solana converter'}).getAttribute('href'));
   assert.equal(converter.origin,'https://bank.avispay.online');
   assert.equal(converter.searchParams.get('portfolioHolding'),positionKey(POSITION));

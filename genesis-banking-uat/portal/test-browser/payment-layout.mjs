@@ -18,7 +18,7 @@ before(async()=>{
     document.querySelector('#open').onclick=()=>wizard.open();
    </script>`);
   }
-  if(!['/styles.css','/payment-wizard.mjs','/card-message.mjs'].includes(req.url)){res.writeHead(404);return res.end();}
+  if(!['/european-number.mjs','/styles.css','/payment-wizard.mjs','/card-message.mjs'].includes(req.url)){res.writeHead(404);return res.end();}
   res.setHeader('content-type',req.url.endsWith('.css')?'text/css':'text/javascript');
   res.end(await readFile(new URL('../public'+req.url,import.meta.url)));
  });

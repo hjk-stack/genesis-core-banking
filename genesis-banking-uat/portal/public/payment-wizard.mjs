@@ -1,6 +1,8 @@
 import {encryptCardMessage,downloadMessage} from './card-message.mjs';
+import {plainNumber} from './european-number.mjs';
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const amount=s=>{const [whole,fraction='']=String(s).split('.');return whole.replace(/\B(?=(\d{3})+(?!\d))/g,',')+'.'+fraction.replace(/0+$/,'').padEnd(2,'0');};
+// "Only European form must be accepted in all the banking": 1.234.567,89.
+const amount=s=>{const [whole,fraction='']=String(s).split('.');return whole.replace(/\B(?=(\d{3})+(?!\d))/g,'.')+','+fraction.replace(/0+$/,'').padEnd(2,'0');};
 const names=['Payment','Receiving account','Receiver details','Reference','Review & transfer'];
 const field=(name,title,attrs='')=>`<label>${title}<input name="${name}" aria-label="${title}" ${attrs}><span class="field-error" data-error="${name}"></span></label>`;
 const resultLabel=r=>r.current_status==='COMPLETED'?'Transfer completed':r.current_status==='CANCELLED'?'Transfer request cancelled':r.delivery_mode==='BLOCKCHAIN'?(r.current_status==='FAILED'?'Blockchain transaction reverted':r.chain_status==='SIGNED'?'Blockchain transaction signed · awaiting broadcast':'Blockchain transaction submitted · awaiting confirmation'):r.current_status==='REJECTED'?'Bank rejected the transfer':r.delivery_mode==='MANUAL'?'Recorded in Administration · Transfer requests':r.delivery==='UNCERTAIN'?'Delivery requires reconciliation · see Administration':r.delivery==='QUEUED'?'Transfer queued for delivery':'Transfer submitted · awaiting bank settlement';
@@ -129,7 +131,7 @@ export function createPaymentWizard({api,accounts,refresh,notice,data=()=>[],set
  function reviewDisplay(r){
   const v=r.instruction;
   const addr=v.address||{};
-  q('[data-summary]').innerHTML=`<dl class="payment-summary"><dt>From</dt><dd>${escape(v.from)}${v.fromAddress?'<br>'+escape(v.fromAddress):''}</dd><dt>Amount</dt><dd>${escape(v.amount)} ${escape(v.currency)}</dd><dt>Receiver</dt><dd>${escape(v.receiverName)}<br>${escape(addr.street||'')}<br>${escape([addr.postalCode,addr.city,addr.country].filter(Boolean).join(' '))}</dd><dt>To</dt><dd>${escape(v.receiverAccount||v.destinationLabel)}<br>${escape(v.receiverBic||v.network||'')}</dd><dt>Reference</dt><dd>${escape(v.reference)}</dd><dt>Delivery</dt><dd>${r.mode==='BLOCKCHAIN'?'Blockchain transfer':r.mode==='INTERNAL'?'Internal AVISPay transfer':r.mode==='MANUAL'?'Administration · Transfer requests':'Bank connection'}</dd>${r.mode==='BLOCKCHAIN'&&v.networkFeeMaximum!=null?'<dt>Maximum network fee</dt><dd>'+escape(v.networkFeeMaximum)+' '+escape(v.networkFeeCurrency)+'</dd>':''}</dl>`;
+  q('[data-summary]').innerHTML=`<dl class="payment-summary"><dt>From</dt><dd>${escape(v.from)}${v.fromAddress?'<br>'+escape(v.fromAddress):''}</dd><dt>Amount</dt><dd>${escape(amount(plainNumber(v.amount)??v.amount))} ${escape(v.currency)}</dd><dt>Receiver</dt><dd>${escape(v.receiverName)}<br>${escape(addr.street||'')}<br>${escape([addr.postalCode,addr.city,addr.country].filter(Boolean).join(' '))}</dd><dt>To</dt><dd>${escape(v.receiverAccount||v.destinationLabel)}<br>${escape(v.receiverBic||v.network||'')}</dd><dt>Reference</dt><dd>${escape(v.reference)}</dd><dt>Delivery</dt><dd>${r.mode==='BLOCKCHAIN'?'Blockchain transfer':r.mode==='INTERNAL'?'Internal AVISPay transfer':r.mode==='MANUAL'?'Administration · Transfer requests':'Bank connection'}</dd>${r.mode==='BLOCKCHAIN'&&v.networkFeeMaximum!=null?'<dt>Maximum network fee</dt><dd>'+escape(amount(v.networkFeeMaximum))+' '+escape(v.networkFeeCurrency)+'</dd>':''}</dl>`;
   q('[data-message-label]').textContent=r.format==='AVIS_TRANSFER_V1'?'Transfer instruction':r.format==='FIN_MT103'?'FIN MT103 transfer message':'ISO 20022 transfer message';q('[data-message]').textContent=r.message;
  }
  async function next(e){
@@ -145,7 +147,7 @@ export function createPaymentWizard({api,accounts,refresh,notice,data=()=>[],set
    if(step===3){
     const v=values(),a=source();reviewKey ||= crypto.randomUUID();
     const prepared=await api('payments/review',{method:method(),sourceCardId:v.sourceCardId,
-     offlineDebit:secured(),...(secured()?{codeStart:new Date(v.codeStart).toISOString(),codeEnd:new Date(v.codeEnd).toISOString()}:{}),from:method()==='BANK'?v.from:undefined,currency:a.currency_code,amount:v.amount,
+     offlineDebit:secured(),...(secured()?{codeStart:new Date(v.codeStart).toISOString(),codeEnd:new Date(v.codeEnd).toISOString()}:{}),from:method()==='BANK'?v.from:undefined,currency:a.currency_code,amount:plainNumber(v.amount),
      receiverAccount:v.receiverAccount,receiverBic:v.receiverBic,receiverName:v.receiverName,
      address:{street:v.street,city:v.city,postalCode:v.postalCode,country:v.country},reference:v.reference},reviewKey);
     if(serial!==generation)return;review=prepared;transferKey=crypto.randomUUID();reviewDisplay(review);
@@ -170,7 +172,7 @@ export function createPaymentWizard({api,accounts,refresh,notice,data=()=>[],set
     <section class="payment-slide"><label>Transfer by<select name="method" aria-label="Transfer by"><option value="BANK">Bank account</option><option value="CARD">Card</option><option value="CODED_CARD">Make a force payment</option></select></label>
      <label data-method="BANK">${isAdmin()?'Account':'My currency account'}<select name="from" aria-label="Account" required></select><span class="field-error" data-error="from"></span></label>
      <div data-method="CARD CODED_CARD"><label>My cards<select name="sourceCardId" aria-label="My cards" required></select><span class="field-error" data-error="sourceCardId"></span></label></div>
-     <p class="account-balance" data-balance></p><div class="amount-field">${field('amount','Amount','required inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" maxlength="21"')}<span data-currency></span></div>
+     <p class="account-balance" data-balance></p><div class="amount-field">${field('amount','Amount','required inputmode="decimal" pattern="(?:[0-9]{1,3}(?:[.][0-9]{3})+|[0-9]+)(?:,[0-9]{1,2})?" maxlength="27" data-figure')}<span data-currency></span></div>
      <label class="offline-option" data-method="CODED_CARD"><input type="checkbox" name="offlineDebit">Card debit secured by code</label>
      <div data-code-window><div class="payment-grid">${field('codeStart','Code start time','type="datetime-local" required')}${field('codeEnd','Code end time','type="datetime-local" required')}</div><p class="field-help">Choose a validity period of up to 48 hours.</p></div>
     </section>
@@ -204,7 +206,7 @@ export function createPaymentWizard({api,accounts,refresh,notice,data=()=>[],set
   q('#payment-title').textContent='Transfer request';q('.step-caption').textContent=resultLabel(r);q('.payment-progress').hidden=true;
   if(r.delivery_mode==='BLOCKCHAIN'){
    const detail=(name,value)=>{if(value==null)return;const label=document.createElement('dt'),text=document.createElement('dd');label.textContent=name;text.textContent=String(value);q('.payment-summary').append(label,text);};
-   detail('Transaction hash',r.tx_hash);detail('Confirmations',r.confirmations);detail('Network fee',r.gas_fee==null?null:r.gas_fee+' '+(r.instruction.networkFeeCurrency||''));
+   detail('Transaction hash',r.tx_hash);detail('Confirmations',r.confirmations);detail('Network fee',r.gas_fee==null?null:amount(r.gas_fee)+' '+(r.instruction.networkFeeCurrency||''));
   }
   q('[data-back]').hidden=true;q('[data-next]').hidden=true;
   const download=document.createElement('button');download.type='button';download.textContent='Download message';q('.payment-footer').append(download);

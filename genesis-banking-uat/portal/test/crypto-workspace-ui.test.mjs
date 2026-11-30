@@ -46,10 +46,10 @@ test('wallet balances, security units and prices preserve every fractional digit
  const views={cryptowallets:[wallet,holding('AGi',{available_balance:'1000.100000000000000000',locked_balance:'0.000000000000000000'})],cryptosecurities:[security],cryptomarkets:[market('AG',1,1,{usd:'0.123456789012345678',eur:'1234567890123456.123456789012345678',chf:null})]};
  const original=structuredClone(views);
  await mount(views);
- assert.deepEqual([...document.querySelector('[data-wallet="AG"]').querySelectorAll('dd')].map(e=>e.textContent),['1,234,567,890,123,456,789,012,345,678.123456789012345677','0.000000000000000001']);
- assert.deepEqual([...document.querySelector('[data-wallet="AGi"]').querySelectorAll('dd')].map(e=>e.textContent),['1,000.1','0']);
+ assert.deepEqual([...document.querySelector('[data-wallet="AG"]').querySelectorAll('dd')].map(e=>e.textContent),['1.234.567.890.123.456.789.012.345.678,123456789012345677','0,000000000000000001']);
+ assert.deepEqual([...document.querySelector('[data-wallet="AGi"]').querySelectorAll('dd')].map(e=>e.textContent),['1.000,1','0']);
  assert.equal(document.querySelector('.security-volume'),null,'demo securities are omitted from the live workspace');
- assert.deepEqual([...marketCards()[0].querySelectorAll('dd')].map(e=>e.textContent),['0.123456789012345678','1,234,567,890,123,456.123456789012345678','—']);
+ assert.deepEqual([...marketCards()[0].querySelectorAll('dd')].map(e=>e.textContent),['0,123456789012345678','1.234.567.890.123.456,123456789012345678','—']);
  assert.deepEqual(views,original,'rendering must leave account and price data unchanged');
 });
 
@@ -64,7 +64,7 @@ test('unknown and nonfinite returns do not claim zero performance or displace me
  }
  const filter=document.querySelector('[data-market-filter]');filter.value='performance';filter.dispatchEvent(new dom.window.Event('change'));
  assert.deepEqual(marketCards().map(e=>e.querySelector('strong').textContent),['GAIN','FLAT','LOSS1','LOSS5']);
- assert.deepEqual(marketCards().map(e=>e.querySelector('.market-change').textContent),['+3.25%','0.00%','-1.00%','-5.00%']);
+ assert.deepEqual(marketCards().map(e=>e.querySelector('.market-change').textContent),['+3,25%','0,00%','-1,00%','-5,00%']);
  assert.deepEqual(marketCards().map(e=>e.querySelector('.market-arrow').textContent),['↑','→','↓','↓']);
 });
 
@@ -115,7 +115,7 @@ test('Wallet activity keeps balance reads separate from receipt booking and retr
  document.querySelector('dialog .close').click();
  assert.equal(document.querySelector('[data-wallet-activity]'),null);await document.querySelector('[data-receive]').onclick();await document.querySelector('[data-receive-details-open]').onclick();
  const balanceButton=document.querySelector('[data-chain-balance]');await balanceButton.onclick({currentTarget:balanceButton});
- assert.match(document.querySelector('[data-balance-result]').textContent,/Blockchain: 2\.125 ETH/);
+ assert.match(document.querySelector('[data-balance-result]').textContent,/Blockchain: 2,125 ETH/);
  assert.equal(calls.filter(c=>c.path==='crypto/deposits/reconcile').length,0);
  assert.equal(document.querySelector('[data-wallet] dd').textContent,'0');
  const form=document.querySelector('[data-deposit-form]'),submit=()=>form.onsubmit({preventDefault(){}});form.elements.txHash.value=txHash;
@@ -123,8 +123,8 @@ test('Wallet activity keeps balance reads separate from receipt booking and retr
  assert.equal(calls.filter(c=>c.path==='crypto/deposits/reconcile').length,1);
  release();await first;assert.match(form.querySelector('[data-deposit-result]').textContent,/14 \/ 12 · Awaiting blockchain finalization/);
  assert.equal(document.querySelector('[data-wallet] dd').textContent,'0');assert.equal(form.querySelector('button').disabled,false);
- await submit();assert.match(form.querySelector('[data-deposit-result]').textContent,/Received 2\.125 ETH/);
- assert.equal(document.querySelector('[data-wallet] dd').textContent,'2.125');
+ await submit();assert.match(form.querySelector('[data-deposit-result]').textContent,/Received 2,125 ETH/);
+ assert.equal(document.querySelector('[data-wallet] dd').textContent,'2,125');
  const reconciliation=calls.filter(c=>c.path==='crypto/deposits/reconcile');assert.equal(reconciliation.length,2);assert.equal(reconciliation[0].key,reconciliation[1].key);
 });
 
@@ -148,10 +148,10 @@ test('one currency tile selects exact per-chain balances and Send accounts witho
  assert.equal(document.querySelectorAll('[data-wallet-group]').length,1);
  assert.deepEqual(options(document.querySelector('[data-wallet-network]')),['ETHEREUM','SOLANA']);
  const oldSend=document.querySelector('[data-send]');oldSend.click();
- assert.deepEqual([...document.querySelectorAll('[data-wallet-group] dd')].map(el=>el.textContent),['123.456789012345677992','0.000000000000000009']);
+ assert.deepEqual([...document.querySelectorAll('[data-wallet-group] dd')].map(el=>el.textContent),['123,456789012345677992','0,000000000000000009']);
  await choose('[data-wallet-network]','SOLANA');
  assert.equal(document.querySelector('[data-wallet-group]').dataset.wallet,wallets[1].account_id);
- assert.deepEqual([...document.querySelectorAll('[data-wallet-group] dd')].map(el=>el.textContent),['980.654321','7']);
+ assert.deepEqual([...document.querySelectorAll('[data-wallet-group] dd')].map(el=>el.textContent),['980,654321','7']);
  assert.equal(document.querySelector('[data-receive]').dataset.receive,wallets[1].account_id);
  oldSend.onclick();assert.deepEqual(sent,[wallets[0]],'a detached Send handler must not send from the previously selected chain');
  document.querySelector('[data-send]').click();assert.deepEqual(sent,wallets);
@@ -195,7 +195,7 @@ test('legacy currency exposes missing approved chains and shares one activation 
  assert.deepEqual(calls[0].input,{userId:'1',assetId:'usd-coin'});
  activation.resolve();await Promise.all([solSelection,polygonSelection,receiving,duplicateReceive]);
  assert.equal(document.querySelectorAll('[data-wallet-group]').length,1);assert.equal(document.querySelector('[data-wallet-network]').value,'POLYGON');
- assert.equal(document.querySelector('[data-wallet-group]').dataset.wallet,polygon.account_id);assert.equal(document.querySelector('[data-wallet-group] dd').textContent,'3.000000000000000001');
+ assert.equal(document.querySelector('[data-wallet-group]').dataset.wallet,polygon.account_id);assert.equal(document.querySelector('[data-wallet-group] dd').textContent,'3,000000000000000001');
  assert.equal(document.querySelector('.crypto-receive code').textContent,'public-'+polygon.address_id);
  assert.deepEqual(calls.filter(c=>c.path==='crypto/wallet').map(c=>c.input),[{addressId:polygon.address_id}]);
  assert.equal(calls.filter(c=>c.path==='crypto/activate').length,1,'all selected missing networks must use one currency activation');
@@ -216,7 +216,7 @@ test('rapid QR changes clear previous details immediately and reject out-of-orde
  const solSelection=choose('[data-receive-network]','SOLANA');
  assert.equal(document.querySelector('.crypto-qr'),null);assert.equal(document.querySelector('.crypto-receive code'),null);
  assert.equal(document.querySelector('[data-copy]'),null);assert.equal(document.querySelector('[data-share]'),null);assert.equal(document.querySelector('[data-deposit-form]'),null);
- assert.equal(document.querySelector('[data-wallet-network]').value,'SOLANA');assert.equal(document.querySelector('[data-wallet-group] dd').textContent,'980.654321');
+ assert.equal(document.querySelector('[data-wallet-network]').value,'SOLANA');assert.equal(document.querySelector('[data-wallet-group] dd').textContent,'980,654321');
  assert.equal(document.querySelector('[data-send]').dataset.send,wallets[1].account_id);assert.equal(document.querySelector('[data-send]').disabled,true);
  oldSend();await oldCopy();await oldShare();assert.deepEqual(sent,[]);assert.deepEqual(copied,[]);assert.deepEqual(shared,[]);
  const repeatedReceive=document.querySelector('[data-receive]').onclick();await flush();assert.equal(walletReads.length,1);
@@ -274,9 +274,9 @@ test('a confirmed deposit refreshes holdings without replacing a subsequently se
  assert.equal(document.querySelector('[data-deposit-form]'),null);pending.resolve();await deposit;
  assert.deepEqual(calls.find(c=>c.path==='crypto/deposits/reconcile').input,{accountId:eth.account_id,addressId:eth.address_id,txHash});
  assert.equal(document.querySelector('[data-wallet-network]').value,'SOLANA');assert.equal(document.querySelector('[data-wallet-group]').dataset.wallet,sol.account_id);
- assert.equal(document.querySelector('[data-wallet-group] dd').textContent,'980.654321');assert.equal(document.querySelector('[data-receive-network]').value,'SOLANA');
+ assert.equal(document.querySelector('[data-wallet-group] dd').textContent,'980,654321');assert.equal(document.querySelector('[data-receive-network]').value,'SOLANA');
  assert.equal(document.querySelector('.crypto-receive code').textContent,'public-'+sol.address_id);assert.equal(document.querySelector('[data-deposit-result]'),null);
- document.querySelector('dialog .close').click();await choose('[data-wallet-network]','ETHEREUM');assert.equal(document.querySelector('[data-wallet-group] dd').textContent,'124.456789012345677992');
+ document.querySelector('dialog .close').click();await choose('[data-wallet-network]','ETHEREUM');assert.equal(document.querySelector('[data-wallet-group] dd').textContent,'124,456789012345677992');
 });
 
 test('first-time administrator approval refreshes authoritative verification and eligible networks without resetting Receive',async()=>{
@@ -339,7 +339,7 @@ test('the registered AVISPay PLC share converter is visible without asserting a 
  await mount({cryptosecurities:[share],treasurypositions:[{asset_code:'AVISPAY-PLC-SHARES',quantity:'100000000',source_reference:'AVISPAY-PLC-EXISTING-SHARES'}]},()=>{},()=>{},()=>({admin:true,customerUserId:null}));
  assert.equal(document.querySelector('.crypto-stock-register'),null,'the highlighted long Treasury strip is removed');
  assert.equal(document.querySelector('[data-security="'+share.card_id+'"] strong').textContent,'AVISPay PLC');
- assert.match(document.querySelector('[data-security="'+share.card_id+'"] dl').textContent,/Source holding100,000,000 units/);
+ assert.match(document.querySelector('[data-security="'+share.card_id+'"] dl').textContent,/Source holding100\.000\.000 units/);
  assert.ok(document.querySelector('[data-security-details]'));
  assert.ok(document.querySelector('[data-security-detail] .security-conversion'));
 });
@@ -394,20 +394,21 @@ test('the Withdraw window walks its four steps and sends only with the code AVIS
  assert.deepEqual([...box.querySelectorAll('[data-withdraw-step]')].map(li=>li.textContent),['1Payment data','2Beneficiary','3Amount','4Verification code']);
  assert.equal(step(),0);assert.equal(box.dataset.withdraw,wallets[0].account_id);
  assert.deepEqual(options(box.querySelector('[data-withdraw-network]')),[wallets[0].account_id,wallets[1].account_id]);
- assert.equal(box.querySelector('[data-withdraw-available]').textContent,'123.456789012345677992 USDC');
+ assert.equal(box.querySelector('[data-withdraw-available]').textContent,'123,456789012345677992 USDC');
  await choose(box.querySelector('[data-withdraw-network]'),wallets[1].account_id);
- assert.equal(box.querySelector('[data-withdraw-available]').textContent,'980.654321 USDC');assert.equal(box.querySelector('[data-withdraw-current]').textContent,'987.654321 USDC');
+ assert.equal(box.querySelector('[data-withdraw-available]').textContent,'980,654321 USDC');assert.equal(box.querySelector('[data-withdraw-current]').textContent,'987,654321 USDC');
  await choose(box.querySelector('[data-withdraw-network]'),wallets[0].account_id);
  await submit();assert.equal(step(),1);
  await submit();assert.equal(step(),1);assert.equal(error(),'Enter the beneficiary’s wallet address.');
  box.querySelector('[data-withdraw-address]').value='0x'+'2'.repeat(40);await submit();assert.equal(step(),2);
  assert.equal(box.querySelector('[data-withdraw-next]').textContent,'Send code');
  box.querySelector('[data-withdraw-amount]').value='0';await submit();assert.equal(error(),'Enter the amount to withdraw.');assert.equal(calls.length,0);
- refuse='The bank holds no key for this wallet’s address, so it cannot send from it.';box.querySelector('[data-withdraw-amount]').value='1.5';await submit();
+ for(const typed of ['1.5','1,000.5','1.000.5']){box.querySelector('[data-withdraw-amount]').value=typed;await submit();assert.equal(error(),'Enter the amount to withdraw.',typed+' is no European figure');assert.equal(box.querySelector('[data-withdraw-amount]').getAttribute('aria-invalid'),'true');assert.equal(calls.length,0);}
+ refuse='The bank holds no key for this wallet’s address, so it cannot send from it.';box.querySelector('[data-withdraw-amount]').value='1,5';await submit();
  assert.equal(step(),2);assert.equal(error(),refuse,'a refusal is said in the window, in words');
  refuse=null;await submit();
  assert.equal(step(),3);assert.deepEqual(calls.filter(c=>c.path==='crypto/withdraw/review').at(-1).input,{cryptoAccount:wallets[0].account_id,address:'0x'+'2'.repeat(40),amount:'1.5'});
- assert.equal(box.querySelector('[data-withdraw-summary]').textContent,'Amount1.5 USDCNetworkEthereumTo0x'+'2'.repeat(40)+'Feemax 0.000146 ETHTotal1.5 USDC + max 0.000146 ETH');
+ assert.equal(box.querySelector('[data-withdraw-summary]').textContent,'Amount1,5 USDCNetworkEthereumTo0x'+'2'.repeat(40)+'Feemax 0,000146 ETHTotal1,5 USDC + max 0,000146 ETH');
  assert.equal(box.querySelector('[data-withdraw-code-label]').textContent,'Email code');assert.equal(box.querySelector('[data-withdraw-status]').textContent,'A code was sent to your email.');
  assert.equal(box.querySelector('[data-withdraw-resend]').hidden,false);assert.equal(box.querySelector('[data-withdraw-next]').textContent,'Withdraw');
  await submit();assert.equal(error(),'Enter the six-digit code.');
@@ -477,14 +478,14 @@ test('Buy opens the Purchase window: four steps in the crypto section, the bank\
  assert.deepEqual(calls[0],{path:'crypto/basket/start',input:{window:true}});
  assert.ok(bridge.every(c=>c.authorization==='Bearer '+token&&c.url.startsWith('/api/basket-bridge/')),'the bank\'s own purchase, never the AVIS.Land page');
  const asset=box.querySelector('[data-purchase-asset]');assert.equal(asset.options[asset.selectedIndex].textContent,'USD Coin (USDC) · Ethereum','the wallet\'s coin and blockchain');
- assert.match(box.querySelector('[data-purchase-price]').textContent,/^0\.92 EUR \/ USDC · /,'the price, never its internal source');
+ assert.match(box.querySelector('[data-purchase-price]').textContent,/^0,92 EUR \/ USDC · /,'the price, never its internal source');
  await submit();assert.equal(steps(box),0);assert.equal(error(),'Enter the quantity to purchase.');
  box.querySelector('[data-purchase-quantity]').value='100';await submit();assert.equal(steps(box),1);
  assert.deepEqual([...box.querySelectorAll('input[name=purchase-method]')].filter(i=>!i.closest('label').hidden).map(i=>i.value),['ACCOUNT','CARD','CRYPTO','WIRE'],'only the ways the bank offers in EUR');
  await submit();assert.equal(steps(box),2);
  const quote=bridge.filter(c=>c.action==='quote').at(-1).body;
  assert.match(quote.requestKey,/^[0-9a-f-]{36}$/);assert.deepEqual({...quote,requestKey:'key'},{asset:'USDC',network:'ETHEREUM',quantity:'100',fiat:'EUR',method:'ACCOUNT',requestKey:'key'});
- assert.equal(box.querySelector('[data-purchase-summary]').textContent,'Purchase100 USDC · EthereumAsset amountEUR 92.00Fees (gas and commission)EUR 1.50TotalEUR 93.50');
+ assert.equal(box.querySelector('[data-purchase-summary]').textContent,'Purchase100 USDC · EthereumAsset amountEUR 92,00Fees (gas and commission)EUR 1,50TotalEUR 93,50');
  assert.equal(box.querySelector('[data-purchase-next]').textContent,'Pay');
  await submit();assert.equal(steps(box),3);assert.equal(box.querySelector('[data-purchase-next]').textContent,'Authorize AVISPay payment');
  await submit();
@@ -509,14 +510,14 @@ test('AG and AGi are purchased in the same window: Buy on the AG card presets AG
  const box=document.querySelector('dialog [data-purchase-window]'),submit=()=>box.onsubmit({preventDefault(){}}),asset=box.querySelector('[data-purchase-asset]'),price=()=>box.querySelector('[data-purchase-price]').textContent;
  assert.deepEqual([...asset.options].slice(-2).map(o=>o.textContent),['AVIS Green (AG) · Ethereum','AVIS Green Investment (AGi) · Ethereum']);
  assert.equal(asset.options[asset.selectedIndex].textContent,'AVIS Green (AG) · Ethereum','the AG card\'s own coin');
- assert.match(price(),/^1\.06383 EUR \/ AG · /,'the day\'s rate, shortened');assert.equal(price().includes('treasury'),false,'no internal source');
+ assert.match(price(),/^1,06383 EUR \/ AG · /,'the day\'s rate, shortened');assert.equal(price().includes('treasury'),false,'no internal source');
  asset.value=String(state.assets.findIndex(a=>a.asset==='AGi'));asset.onchange();await settle();
- assert.deepEqual(bridge.filter(c=>c.action==='price').at(-1).body,{asset:'AGi',network:'ETHEREUM',fiat:'EUR',method:'ACCOUNT'});assert.match(price(),/^1\.06383 EUR \/ AGi · /);
+ assert.deepEqual(bridge.filter(c=>c.action==='price').at(-1).body,{asset:'AGi',network:'ETHEREUM',fiat:'EUR',method:'ACCOUNT'});assert.match(price(),/^1,06383 EUR \/ AGi · /);
  asset.value=String(state.assets.findIndex(a=>a.asset==='AG'));asset.onchange();await settle();
  const fiat=box.querySelector('[data-purchase-fiat]');fiat.value='CHF';fiat.onchange();await settle();assert.match(price(),/^1 CHF \/ AG · /,'1 Swiss franc per coin');
  box.querySelector('[data-purchase-quantity]').value='250';await submit();await submit();
  assert.deepEqual({...bridge.filter(c=>c.action==='quote').at(-1).body,requestKey:'key'},{asset:'AG',network:'ETHEREUM',quantity:'250',fiat:'CHF',method:'ACCOUNT',requestKey:'key'});
- assert.equal(box.querySelector('[data-purchase-summary]').textContent,'Purchase250 AG · EthereumAsset amountCHF 250.00Fees (gas and commission)CHF 0.00TotalCHF 250.00');
+ assert.equal(box.querySelector('[data-purchase-summary]').textContent,'Purchase250 AG · EthereumAsset amountCHF 250,00Fees (gas and commission)CHF 0,00TotalCHF 250,00');
  await submit();await submit();
  assert.deepEqual(calls.filter(c=>c.path==='crypto/basket/confirm').map(c=>c.input),[{id,total:'250.00'}]);
  assert.equal(box.querySelector('[data-purchase-status]').textContent,'Payment received · 250 AG credited to your wallet.');
@@ -541,14 +542,14 @@ test('a wire purchase shows its transfer details; a crypto wallet pays exactly t
  await submit();await submit();assert.equal(box.querySelector('[data-purchase-next]').textContent,'Get transfer instructions');
  await submit();
  assert.deepEqual(bridge.filter(c=>c.action==='transfer').map(c=>c.body),[{id:wire}]);
- assert.equal(box.querySelector('[data-purchase-pay]').textContent,'BeneficiaryExample TreasuryIBANEXAMPLE-IBAN-0001BICEXAMPLEXXXReference'+wire.replaceAll('-','').toUpperCase()+'AmountEUR 9.50');
+ assert.equal(box.querySelector('[data-purchase-pay]').textContent,'BeneficiaryExample TreasuryIBANEXAMPLE-IBAN-0001BICEXAMPLEXXXReference'+wire.replaceAll('-','').toUpperCase()+'AmountEUR 9,50');
  assert.match(box.querySelector('[data-purchase-status]').textContent,/^Send the exact amount with this reference by /);assert.equal(box.querySelector('[data-purchase-next]').hidden,true);
  document.querySelector('dialog .close').click();
  ({box,submit}=await open('CRYPTO'));
  assert.equal(box.querySelector('[data-purchase-wallet-field]').hidden,false);
  assert.deepEqual(options(box.querySelector('[data-purchase-wallet]')),['eth-funding'],'not the wallet of the coin bought');
  await submit();assert.equal(bridge.filter(c=>c.action==='quote').at(-1).body.walletId,'eth-funding');
- assert.match(box.querySelector('[data-purchase-summary]').textContent,/From your wallet0\.004 ETH · EthereumTotalEUR 9\.50$/);
+ assert.match(box.querySelector('[data-purchase-summary]').textContent,/From your wallet0,004 ETH · EthereumTotalEUR 9,50$/);
  await submit();assert.equal(box.querySelector('[data-purchase-next]').textContent,'Authorize wallet payment');await submit();
  assert.deepEqual(calls.filter(c=>c.path==='crypto/basket/confirm').map(c=>c.input),[{id:swap,total:'9.50',quantity:'0.004000000000000000',walletId:'eth-funding'}]);
  assert.equal(box.querySelector('[data-purchase-status]').textContent,'Payment received · 10 USDC credited to your wallet.');
@@ -626,7 +627,7 @@ test('Suspense wallets: the bank\'s own below the converter, held by SUSPENSE, e
  // A card for each Suspense wallet: the coin's own, and one named by hand - held by SUSPENSE, no client's name.
  assert.deepEqual(cards().map(card=>[card.querySelector('strong').textContent,card.querySelector('.crypto-wallet-title div span').textContent,card.querySelector('.crypto-holder').textContent,
   card.querySelector('[data-suspense-network]').value,[...card.querySelectorAll('dd')].map(dd=>dd.textContent)]),
-  [['AG','AG · Suspense','SUSPENSE','ETHEREUM',['935.3','0']],['EURC','EURC · Suspense','SUSPENSE','SOLANA',['0','0']],['EURC','EURC · Suspense','SUSPENSE · Client Mandate 7','SOLANA',['0','0']]]);
+  [['AG','AG · Suspense','SUSPENSE','ETHEREUM',['935,3','0']],['EURC','EURC · Suspense','SUSPENSE','SOLANA',['0','0']],['EURC','EURC · Suspense','SUSPENSE · Client Mandate 7','SOLANA',['0','0']]]);
  // Never among the main scroller's wallets.
  assert.deepEqual([...document.querySelectorAll('[data-wallets] .crypto-wallet')].map(card=>card.dataset.wallet),['AG']);
  // The standard tools: robot allocation, Buy, Receive - at AVISPay PLC's own wallet for the coin, none without one - Remove and Send.
@@ -635,11 +636,11 @@ test('Suspense wallets: the bank\'s own below the converter, held by SUSPENSE, e
  assert.deepEqual(cards().map(card=>card.querySelector('.wallet-robot-frozen').textContent),['Trade allowance: 0 AG','Trade allowance: 0 EURC','Trade allowance: 0 EURC']);
  // Each booking with its client and amount: ⇥ into the client's wallet, ↩ back to the common - one carried over only into the wallet.
  const lines=card=>[...card.querySelectorAll('.crypto-suspense-bookings li')].map(li=>[...li.querySelectorAll('span')].map(span=>span.textContent).concat([...li.querySelectorAll('button')].map(b=>b.textContent)));
- assert.deepEqual(cards().map(lines),[[['Example Coin Holder','900 AG','⇥','↩'],['Example Debtor GmbH','35.3 AG','⇥','↩']],[],[['Example Coin Holder','12 EURC','⇥']]]);
+ assert.deepEqual(cards().map(lines),[[['Example Coin Holder','900 AG','⇥','↩'],['Example Debtor GmbH','35,3 AG','⇥','↩']],[],[['Example Coin Holder','12 EURC','⇥']]]);
  // Booked for an account holder, ⇥ moves it at once.
  cards()[0].querySelector('[data-booking-release="booking-1"]').click();await settle();
  assert.deepEqual(acted.map(([path,input])=>[path,input]),[['crypto/suspense/release',{bookingId:'booking-1'}]]);assert.match(acted[0][2],/^[0-9a-f-]{36}$/);
- assert.deepEqual(lines(cards()[0]),[['Example Debtor GmbH','35.3 AG','⇥','↩']]);
+ assert.deepEqual(lines(cards()[0]),[['Example Debtor GmbH','35,3 AG','⇥','↩']]);
  // Booked by the transfer's name alone, ⇥ asks for the account holder.
  cards()[0].querySelector('[data-booking-release="booking-2"]').click();await settle();
  const named=document.querySelector('dialog form');
@@ -710,22 +711,22 @@ test('◈ on a Suspense card allocates its coins to the trading robot, and ↗ s
   throw new Error('Unexpected '+path);
  },()=>({admin:true}));
  const card=()=>document.querySelector('[data-suspense-wallets] .crypto-wallet');
- assert.deepEqual([[...card().querySelectorAll('dd')].map(dd=>dd.textContent),card().querySelector('.wallet-robot-frozen').textContent],[['930.3','5'],'Trade allowance: 5 AG']);
+ assert.deepEqual([[...card().querySelectorAll('dd')].map(dd=>dd.textContent),card().querySelector('.wallet-robot-frozen').textContent],[['930,3','5'],'Trade allowance: 5 AG']);
  // Right-click on the card, as on the wallet scroller's, or ◈: the robot allocation of this Suspense wallet.
  card().dispatchEvent(new document.defaultView.MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
  assert.equal(document.querySelector('.wallet-trading-popup').getAttribute('aria-label'),'Allocate AG to algorithmic trading');
  card().querySelector('[data-delegate]').click();
  const popup=document.querySelector('.wallet-trading-popup'),amount=popup.querySelector('[data-allocate-quantity]');
- assert.deepEqual([document.querySelectorAll('.wallet-trading-popup').length,popup.querySelector('.wallet-trading-line small').textContent],[1,'Available: 930.3 AG']);
+ assert.deepEqual([document.querySelectorAll('.wallet-trading-popup').length,popup.querySelector('.wallet-trading-line small').textContent],[1,'Available: 930,3 AG']);
  amount.value='2';amount.dispatchEvent(new document.defaultView.Event('input'));
  const consent=popup.querySelector('[data-consent]');consent.checked=true;consent.onchange();
  await popup.querySelector('[data-confirm]').onclick();await flush();
  assert.deepEqual(calls.filter(c=>c.path==='crypto/trading/delegate-wallet').map(c=>c.input),[{accountId:'suspense-ag',amount:'2',consent:true}]);
  card().querySelector('[data-send]').click();
  const box=document.querySelector('dialog [data-withdraw]'),submit=()=>box.onsubmit({preventDefault(){}});
- assert.deepEqual([box.dataset.withdraw,options(box.querySelector('[data-withdraw-network]')),box.querySelector('[data-withdraw-available]').textContent],['suspense-ag',['suspense-ag'],'930.3 AG']);
+ assert.deepEqual([box.dataset.withdraw,options(box.querySelector('[data-withdraw-network]')),box.querySelector('[data-withdraw-available]').textContent],['suspense-ag',['suspense-ag'],'930,3 AG']);
  await submit();box.querySelector('[data-withdraw-address]').value='0x'+'2'.repeat(40);await submit();
- box.querySelector('[data-withdraw-amount]').value='1.5';await submit();
+ box.querySelector('[data-withdraw-amount]').value='1,5';await submit();
  assert.deepEqual(calls.filter(c=>c.path==='crypto/withdraw/review').map(c=>c.input),[{cryptoAccount:'suspense-ag',address:'0x'+'2'.repeat(40),amount:'1.5'}]);
 });
 
@@ -746,7 +747,24 @@ test('the purchase fee is chosen by the administrator on a % scroller, 0% to 10%
  const form=document.querySelector('[data-basket-policy]'),fee=form.elements.markup;
  // A fee kept off the steps stays offered as it is.
  assert.deepEqual([form.hidden,fee.tagName,fee.closest('label').firstChild.textContent,fee.options.length,fee.options[0].textContent,fee.options[1].textContent,fee.options[201].textContent,fee.value,fee.selectedOptions[0].textContent],
-  [false,'SELECT','Purchase fee %',202,'0.00 %','0.05 %','10.00 %','123','1.23 %']);
+  [false,'SELECT','Purchase fee %',202,'0,00 %','0,05 %','10,00 %','123','1,23 %']);
  fee.value='250';form.dispatchEvent(new dom.window.Event('submit',{cancelable:true}));await flush();
  assert.deepEqual(saved,[{markupBps:250,participationBps:2500}]);
+});
+
+// The bank owner: "Only European form must be accepted in all the banking": the card terms take 2,5 % and 1.000,30.
+test('the card terms are typed the European way: a point as the decimal sign or money with three decimals sends nothing',async()=>{
+ const saved=[];
+ await mount({cryptobasketpolicy:[{markup_bps:0,participation_bps:0,requests:[],receipts:[],cardCurrencies:[]}]},()=>{},async(path,input)=>{
+  if(path!=='crypto/basket/card-terms')throw new Error('Unexpected action '+path);saved.push(input);return input;
+ },()=>({admin:true}));
+ await flush();await flush();
+ const form=document.querySelector('[data-card]'),submit=async()=>{form.dispatchEvent(new dom.window.Event('submit',{cancelable:true}));await flush();};
+ form.elements.approvalReference.value='Example approval';form.elements.fee.value='2,5';
+ for(const typed of ['0.30','0,305','1,000.30']){
+  form.elements.fixed.value=typed;await submit();
+  assert.equal(form.elements.fixed.validity.patternMismatch,true,typed);assert.equal(saved.length,0,typed+' sends nothing');
+ }
+ form.elements.fixed.value='1.000,30';await submit();
+ assert.deepEqual(saved.map(({fiat,fee,fixed,feeBps,fixedMinor})=>({fiat,fee,fixed,feeBps,fixedMinor})),[{fiat:'EUR',fee:'2.5',fixed:'1000.30',feeBps:250,fixedMinor:100030}]);
 });

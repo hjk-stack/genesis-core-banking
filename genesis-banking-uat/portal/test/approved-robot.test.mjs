@@ -64,6 +64,6 @@ test('approved terminal moves existing trading controls without modifying wallet
 });
 test('layout is isolated to the trading terminal and preserves a usable horizontal tablet board',async()=>{
  const css=await readFile(new URL('../public/approved-robot.css',import.meta.url),'utf8');
- assert.equal(formatted('10000000000.123456789012345678'),'10,000,000,000.123456789012345678');assert.equal(formatted('0.000000000000000001'),'0.000000000000000001');
+ assert.equal(formatted('10000000000.123456789012345678'),'10.000.000.000,123456789012345678');assert.equal(formatted('0.000000000000000001'),'0,000000000000000001');
  assert.match(css,/min-width:1010px/);assert.match(css,/overflow-x:auto/);assert.match(css,/prefers-reduced-motion/);assert.doesNotMatch(css,/\.crypto-wallet\s*\{/);
 });

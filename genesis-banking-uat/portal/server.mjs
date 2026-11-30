@@ -134,7 +134,7 @@ const messages={...BASKET_MESSAGES,...ROBOT_MESSAGES,...CRYPTO_MESSAGES,...INDEX
  STATEMENT_TOTAL_MISMATCH:'The statement entries do not reconcile with its opening and closing balances.',
  STATEMENT_MATCH_FAILED:'Check the amount, currency, direction and bank reference of this statement entry.',
  MESSAGE_AUTHENTICATION:'Message authentication failed.',MESSAGE_REPLAY:'This message nonce has already been received.',
- INVALID_FIELD:'Check this field.',INVALID_AMOUNT:'Enter a positive amount using digits and a decimal point.',
+ INVALID_FIELD:'Check this field.',INVALID_AMOUNT:'Enter a positive amount, written 1.234,56.',
  INSUFFICIENT_FUNDS:'The selected account has insufficient available funds.',ACCOUNT_NOT_FOUND:'Select an existing account in this currency.',
  ABIQ_INVALID_IDENTIFIER:'Check the ABIQ account number.',ABIQ_CURRENCY_MISMATCH:'The account currency does not match.',
  BUSINESS_ACCOUNT_REQUIRED:'Select a business account for this shop.',SHOP_NOT_FOUND:'Select an active shop.',
