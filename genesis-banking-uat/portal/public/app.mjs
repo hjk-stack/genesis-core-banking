@@ -136,6 +136,8 @@ const displayAbiq=s=>typeof s==='string'&&/^TN\d{2}AVIP000\d{15}$/.test(s)?s.sli
 const label=s=>s.toLowerCase().replaceAll('_',' ').replace(/\b\w/g,c=>c.toUpperCase());
 const columns={accounts:[['user_id','User'],['full_name','Account holder'],['account_type','Type'],['abiq_iban','ABIQ-IBAN'],['currency_code','Currency'],['available_balance','Available'],['locked_balance','Reserved']],customers:[['user_id','User'],['customer_number','Customer number'],['full_name','Name'],['account_type','Account type'],['account_role','Role']],ledger:[['owner_class','Owner'],['account_holder','Account holder'],['account_reference','ABIQ / Ledger account'],['currency_code','Asset'],['wallet_scope','Scope'],['account_category','Category'],['available_balance','Available'],['locked_balance','Reserved']],transactions:[['created_at','Date & time'],['reference_id','Reference'],['event_type','Operation'],['direction','Entry'],['amount','Amount'],['currency_code','Currency'],['abiq_iban','ABIQ account']],shops:[['shop_name','Shop'],['merchant_id','Merchant ID'],['full_name','Business owner'],['commission_rate_bps','Commission (bps)'],['status','Status']],checkouts:[['marketplace_order_ref','Order'],['buyer_user_id','Buyer'],['payment_rail','Payment rail'],['total_amount_eur','EUR'],['status','Status'],['checkout_id','Checkout reference']],cards:[['user_id','Customer'],['last_four_digits','Card ending'],['card_type','Type'],['card_rail_mode','Card programme'],['status','Status']],terminals:[['terminal_id','Terminal'],['merchant_id','Merchant'],['terminal_type','Type'],['status','Status']],authorizations:[['created_at','Date & time'],['terminal_id','Terminal'],['network_reference','Network reference'],['amount','Amount'],['currency_code','Currency'],['status','Status'],['authorization_id','Authorization']],gateways:[['display_name','Gateway'],['gateway_category','Route'],['settlement_cycle','Settlement cycle']],stripepayments:[['created_at','Created'],['merchant_id','Merchant'],['terminal_id','Web POS'],['reference','Reference'],['amount','Amount'],['currency_code','Currency'],['status','Stripe status'],['payment_intent_id','Payment reference']],correspondents:[['institution_name','Bank name'],['bank_address','Bank address'],['account_name','Account name'],['aba','ABA'],['bank_reference','Reference'],['institution_type','Account class'],['bic_code','BIC'],['iban_or_account_no','Account'],['currency_code','Currency']],wallets:[['user_id','Customer'],['network','Blockchain'],['public_address','Receiving address'],['destination_tag','Destination tag']],connectors:[['display_name','Connector'],['connector_code','Code'],['is_enabled','Enabled'],['auto_provision','Automatic provisioning']],audit:[['created_at','Date & time'],['actor_id','Operator'],['operation','Action'],['resource_id','Reference']]};
 let posTerminalsExpanded=true,posTerminalActionBusy=false,posTerminalPolling=false,posTerminalActionEpoch=0;
+// The checkouts' POS switches are on the POS page and on Payments.
+const posTerminalPage=()=>location.hash==='#pos'||location.hash==='#payments';
 const terminalDeadline=row=>row.expires_at?Date.parse(row.expires_at):row.requested_at?Date.parse(row.requested_at)+3600000:NaN;
 const terminalState=row=>{
  if(row.terminal_type!=='WEB_POS')return '';
@@ -177,7 +179,7 @@ function bindTerminalControls(){
    const rows=await api('terminals/activation',{terminalId:button.dataset.terminalToggle,active:button.dataset.terminalActive==='true'});
    const index=(cache.terminals||[]).findIndex(t=>t.terminal_id===rows.terminalId);
    if(index>=0)cache.terminals[index]={...cache.terminals[index],activation_state:rows.state,requested_at:rows.requestedAt,approved_at:rows.approvedAt,expired_at:rows.expiredAt,expires_at:rows.expiresAt};
-   const current=document.querySelector('[data-pos-register]');if(!current||location.hash!=='#pos')return;
+   const current=document.querySelector('[data-pos-register]');if(!current||!posTerminalPage())return;
    posTerminalsExpanded=current.open;current.outerHTML=posTerminalsTable(cache.terminals||[]);bindTerminalControls();
   }catch(err){pageError(err,button)}finally{posTerminalActionBusy=false;if(button.isConnected)button.disabled=false}
  });
@@ -185,7 +187,7 @@ function bindTerminalControls(){
 setInterval(()=>{
  if(!csrf||!identity.admin)return;
  if(location.hash==='#payments')expireCheckoutIpControls();
- if(location.hash!=='#pos')return;
+ if(!posTerminalPage())return;
  let expiredCount=0;
  for(const switchButton of document.querySelectorAll('[data-pos-deadline]')){
   if(Number(switchButton.dataset.posDeadline)>Date.now())continue;
@@ -209,13 +211,13 @@ setInterval(()=>{
  }
 },1000);
 setInterval(async()=>{
- if(!csrf||!identity.admin||posTerminalActionBusy||posTerminalPolling||location.hash!=='#pos'||!document.querySelector('[data-pos-register]'))return;
+ if(!csrf||!identity.admin||posTerminalActionBusy||posTerminalPolling||!posTerminalPage()||!document.querySelector('[data-pos-register]'))return;
  posTerminalPolling=true;
  const currentEpoch=sessionEpoch,actionEpoch=posTerminalActionEpoch;
  try{
   const before=JSON.stringify((cache.terminals||[]).map(r=>[r.terminal_id,r.activation_state,r.requested_at,r.approved_at,r.expired_at,r.expires_at,r.checkout_title]));
   const response=await api('views/terminals');
-  if(currentEpoch!==sessionEpoch||actionEpoch!==posTerminalActionEpoch||posTerminalActionBusy||location.hash!=='#pos')return;
+  if(currentEpoch!==sessionEpoch||actionEpoch!==posTerminalActionEpoch||posTerminalActionBusy||!posTerminalPage())return;
   const rows=response.rows;cache.terminals=rows;
   const after=JSON.stringify(rows.map(r=>[r.terminal_id,r.activation_state,r.requested_at,r.approved_at,r.expired_at,r.expires_at,r.checkout_title]));
   if(before===after)return;
@@ -287,7 +289,10 @@ const pages={
 fx:{title:'Fiat converter',subtitle:'AVISPay treasury quotes, commission and settlement between your currency accounts.',actions:[['fxquote','Get quote'],['fxexecute','Execute conversion'],['fxcancel','Cancel quote'],['fxrefresh','Refresh reference rates']],views:[['fxquotes','Conversion quotes & settlements'],['fxrates','Published reference rates']]},
 accounts:{title:'Accounts & ABIQ',subtitle:'Account summaries, currency accounts and backoffice account management.',actions:[['customer','Open account'],['currency','Add currencies'],['abiqgenerator','Generate ABIQ number'],['accountcleanup','Review legacy accounts'],['customerprofile','Account holder details'],['suspense','Move to suspense'],['cashaccount','Register NOSTRO']],views:[['accountsummaries','Account summary'],['backofficeaccounts','Backoffice accounts'],['nostroclearing','NOSTRO Clearing'],['nostromovements','Internal clearing ledger']]},
 portfolio:{title:'Portfolio management',subtitle:'Securities, investment values and exchange orders.',actions:[['recordsecurity','Record holding'],['buysecurity','Buy'],['sellsecurity','Sell'],['syncsecurities','Refresh Green Bond catalogue']],views:[['treasurypositions','AVISPay PLC Treasury opening positions'],['securitypositions','Securities portfolio'],['securityorders','Exchange orders'],['exchangebook','AVISPay Exchange'],['portfolio','Coins Holdings']]},
-payments:{title:'Payments',subtitle:'Register, review and transfer payments from your accounts.',actions:[['newpayment','New payment']],views:[['checkoutip','IP-to-IP checkout activations'],['checkoutipaccounts','IP-to-IP receiving accounts'],['nostroclearing','Registered correspondent banks'],['paymentregister','Payment register'],['bankpayments','Bank payments & settlement'],['bankroutes','IBAN to ABIQ routing'],['transactions','Account activity']]},
+// The bank owner: "There must be about 50 connections to activate the payment checkout from all the towers. The Switch from all the
+// checkouts was connected to the payments for accepting and activating", and "Yes re-install all": the checkouts' POS switches (the
+// POS page's own register, one Web POS for each checkout of every tower) on Payments as well, above the IP-to-IP requests.
+payments:{title:'Payments',subtitle:'Register, review and transfer payments from your accounts.',actions:[['newpayment','New payment']],views:[['terminals','POS terminals'],['checkoutip','IP-to-IP checkout activations'],['checkoutipaccounts','IP-to-IP receiving accounts'],['nostroclearing','Registered correspondent banks'],['paymentregister','Payment register'],['bankpayments','Bank payments & settlement'],['bankroutes','IBAN to ABIQ routing'],['transactions','Account activity']]},
 marketplace:{title:'Marketplace City',subtitle:'Business shops, multi-shop checkout and escrow settlement.',actions:[['shop','Register shop'],['checkout','Create checkout'],['release','Release escrow'],['refund','Refund checkout']],views:[['shops','Merchant shops'],['checkouts','Checkout & settlement']]},
 cards:{title:'Cards',subtitle:'Card accounts, balances and payment activity.',actions:[['issuecard','Activate card account'],['loadcard','Load card'],['externalcard','Register external card'],['loadexternal','Load external card'],['card','Register existing card'],['redeemcode','Redeem card code'],['cancelcode','Release coded debit'],['opencardmessage','Open encrypted card'],['offlinekeys','Offline keys'],['allowance','Offline allowance'],['offlineclose','Release allowance']],views:[['cardaccounts','Card accounts'],['codedcards','Code-secured card debits'],['offlinegrants','Offline allowances']]},
 pos:{title:'POS',subtitle:'Terminals, authorizations and merchant settlement.',actions:[['checkoutmanagement','Checkout management'],['terminal','Register terminal'],['stripecard','Stripe card payment'],['authorize','Authorize'],['capture','Capture'],['reverse','Reverse'],['offlinesync','Upload signed batch']],views:[['stripepayments','Stripe card payments'],['terminals','POS terminals'],['authorizations','Authorizations & captures'],['gateways','Payment gateways']]},
@@ -374,7 +379,7 @@ html+=results.map((r,i)=>{
 }).join('')+(tiled?accountTiles({holders:read('accountsummaries'),backoffice:read('backofficeaccounts'),nostro:read('nostroclearing'),type:accountTypeFilter,after:frontendStatus?frontendUsersTile(frontendStatus):''}):'');$('#panels').innerHTML=html;$('#panels').setAttribute('aria-busy','false');accountStatements.bind($('#panels'));nostroStatements.bind($('#panels'));portfolioManager.bind($('#panels'));
  $('#panels').querySelectorAll('[data-account-group],[data-account-holder]').forEach(b=>b.onclick=()=>accountGroups.open(b.dataset.accountGroup??b.dataset.accountHolder));accountGroups.refresh();
  const frontendTile=$('#panels').querySelector('[data-frontend-users]');if(frontendTile)frontendTile.onclick=()=>void frontendUsersWindow.open();
- if(key==='payments'&&identity.admin)bindIpControls();if(key==='pos')bindTerminalControls();
+ if(key==='payments'&&identity.admin)bindIpControls();if(key==='pos'||key==='payments')bindTerminalControls();
  bindNostroActions(document);document.querySelectorAll('[data-draft-pdf]').forEach(b=>b.onclick=()=>ipProof.openDraft(b.dataset.draftPdf,b.dataset.number));document.querySelectorAll('[data-request]').forEach(b=>b.onclick=()=>paymentWizard.view(b.dataset.request).catch(e=>pageError(e,b)));document.querySelectorAll('[data-card-row]').forEach(row=>{const show=()=>cardManager.open(row.querySelector('select').value).catch(e=>pageError(e,row));row.onclick=e=>{if(e.target.closest('select'))return;void show();};row.onkeydown=e=>{if(e.target===row&&e.key==='Enter'){e.preventDefault();void show();}};});}
 // The NOSTRO register's tools, wherever it shows: the NOSTRO tile's window (accounts.mjs).
 function bindNostroActions(root){

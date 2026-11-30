@@ -113,6 +113,60 @@ test('POS terminal register identifies the exact checkout and shows each blinkin
   assert.deepEqual(errors,[]);
  }finally{await page.close()}
 });
+// The bank owner: "There must be about 50 connections to activate the payment checkout from all the towers. The Switch from all the
+// checkouts was connected to the payments for accepting and activating", and "Yes re-install all".
+test('Payments carries the checkouts\' POS switches above the IP-to-IP requests and they switch there as on the POS page',async()=>{
+ const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ try{
+  await page.goto(base+'/admin#payments');
+  const register=page.locator('#panels [data-pos-register]');await register.waitFor();await page.locator('[data-checkout-ip-register]').waitFor();
+  assert.ok(await register.evaluate(el=>Boolean(el.compareDocumentPosition(document.querySelector('[data-checkout-ip-register]'))&Node.DOCUMENT_POSITION_FOLLOWING)),'above the IP-to-IP requests');
+  assert.equal(await register.evaluate(el=>el.open),true);
+  assert.equal(await register.locator('[data-pos-terminal]').count(),posFixtures.length);
+  const row=register.locator('[data-pos-terminal="11ITCON01"]');
+  await row.getByRole('switch',{name:'Activate POS 11ITCON01'}).click();
+  await row.getByRole('switch',{name:'Close POS 11ITCON01'}).waitFor();
+  assert.deepEqual(calls.at(-1),{path:'/api/terminals/activation',body:{terminalId:'11ITCON01',active:true}});
+  assert.equal(new URL(page.url()).hash,'#payments');
+  await row.getByRole('switch',{name:'Close POS 11ITCON01'}).click();
+  await row.getByRole('switch',{name:'Activate POS 11ITCON01'}).waitFor();
+  assert.deepEqual(errors,[]);
+ }finally{await page.close()}
+ const customer=await browser.newPage();
+ try{
+  await customer.goto(base+'/customer#payments');await customer.locator('#panels[aria-busy="false"]').waitFor();
+  assert.equal(await customer.locator('[data-pos-register]').count(),0,'a customer has no checkout switches');
+ }finally{await customer.close()}
+});
+for(const [name,viewport] of [['phone',{width:390,height:844}],['iPad',{width:834,height:1112}],['PC',{width:1440,height:900}]])test('the checkouts\' POS switches on Payments fit the '+name,async()=>{
+ const page=await browser.newPage({viewport});
+ try{
+  await page.goto(base+'/admin#payments');
+  const register=page.locator('#panels [data-pos-register]');await register.locator('[data-pos-terminal]').first().waitFor();
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'the page does not run out sideways');
+  const box=await register.boundingBox();assert.ok(box.x>=0&&box.x+box.width<=viewport.width+1,'the register stays on the screen');
+  const toggle=await register.getByRole('switch',{name:'Activate POS 11ITCON01'}).boundingBox();assert.ok(toggle.width>=44&&toggle.height>=44,'the switch takes a finger');
+  if(process.env.PAYMENTS_SWITCH_SHOTS)await page.screenshot({path:process.env.PAYMENTS_SWITCH_SHOTS+'/payments-switches-'+name+'.png'});
+ }finally{await page.close()}
+});
+test('on Payments a checkout\'s new request appears by itself and its sixty minutes end there as on the POS page',async()=>{
+ const page=await browser.newPage({viewport:{width:1440,height:900}});
+ let rows=[{...posFixtures[1],terminal_id:'18ITCON01',activation_state:'CLOSED',checkout_reference:'AVIS-KF-M01',checkout_title:'Kinetic Fusion · Milestone 1',requested_at:null,expires_at:null,approved_at:null,expired_at:null}];
+ await page.route('**/api/views/terminals',route=>route.fulfill({contentType:'application/json',body:JSON.stringify({rows})}));
+ try{
+  await page.goto(base+'/admin#payments');
+  const row=page.locator('#panels [data-pos-terminal="18ITCON01"]');await row.waitFor();
+  assert.equal(await row.getAttribute('data-pos-request-state'),'CLOSED');
+  // The buyer taps the POS at the checkout: the bank's next look (every seven seconds) shows the request waiting.
+  rows=[{...rows[0],activation_state:'REQUESTED',requested_at:new Date().toISOString(),expires_at:new Date(Date.now()+12000).toISOString()}];
+  await page.locator('#panels [data-pos-terminal="18ITCON01"][data-pos-request-state="REQUESTED"]').waitFor({timeout:15000});
+  assert.equal(await page.locator('[data-pending-count]').getAttribute('data-pending-count'),'1');
+  // Its sixty minutes (here twelve seconds) end on Payments too.
+  await page.locator('#panels [data-pos-terminal="18ITCON01"] .pos-activation-label',{hasText:'Request expired'}).waitFor({timeout:20000});
+  assert.equal(await page.locator('[data-pending-count]').getAttribute('data-pending-count'),'0');
+ }finally{await page.close()}
+});
 test('Accounts & ABIQ selects country and currency and derives the series',async()=>{
  const page=await browser.newPage();
  try{
