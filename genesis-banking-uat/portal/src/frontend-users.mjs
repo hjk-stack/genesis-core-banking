@@ -135,10 +135,12 @@ export class FrontendUsers{
  }
  async status(actor){
   adminOnly(actor);
+  // Asked before the figures are read (the deploy's check of #190): a read ending meanwhile was told finished with its first figures.
+  const running=Boolean(this.running);
   const last=(await this.pool.query(`SELECT started_at,finished_at,users,documents,error FROM avis_core_v2.frontend_user_refreshes ORDER BY started_at DESC LIMIT 1`)).rows[0]||null;
   const total=(await this.pool.query('SELECT count(*)::int AS n FROM avis_core_v2.frontend_users WHERE removed_at IS NULL')).rows[0].n;
   const refreshed=(await this.pool.query('SELECT max(finished_at) AS at FROM avis_core_v2.frontend_user_refreshes WHERE finished_at IS NOT NULL AND error IS NULL')).rows[0].at;
-  return {running:Boolean(this.running),total,refreshedAt:refreshed||null,last};
+  return {running,total,refreshedAt:refreshed||null,last};
  }
  // The scroller: fifty users at a time, in the order of their names, found by any word of theirs.
  async list(actor,{q='',after=''}={}){

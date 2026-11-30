@@ -132,3 +132,16 @@ test('the Frontend users are read from the bank\'s own desk only',async()=>{
   assert.equal(r.status,403,path);
  }
 });
+
+// The deploy's check of #190: a status asked while a read ended said "finished" with the figures the read started with.
+test('a status asked while a read runs says so, even when the read ends while the status is being answered',async()=>{
+ let open,done;const gate=new Promise(r=>open=r),answers=avis([user(7)]);
+ // avis.land answers only once the status has read the refresh's figures, and the read ends before the status has answered.
+ const held={query:async(...a)=>{const result=await pool.query(...a);if(/ORDER BY started_at DESC LIMIT 1/.test(a[0])){open();await done;}return result;}};
+ const fu=new FrontendUsers(held,{core,fetcher:async(url,options)=>{await gate;return answers.fetcher(url,options);}});
+ await fu.refresh(admin,'bank.signed');done=fu.running.done;
+ const asked=await fu.status(admin);
+ assert.ok(asked.running||asked.last.users===1,'a status that says finished carries the figures of the read');
+ const after=await fu.status(admin);
+ assert.deepEqual([asked.running,after.running,after.last.users,after.last.documents,after.last.error],[true,false,1,0,null]);
+});
