@@ -56,8 +56,12 @@ export function countervalue(value,from,to,rates){
 }
 export function createFrontendUsers({api}){
  const dialog=document.createElement('dialog');dialog.className='frontend-users-dialog';document.body.append(dialog);
- let generation=0,listSerial=0,query='',next=null,loading=false,rows=new Map(),rates=null,poll=null,observer=null;
- const close=()=>{generation++;clearTimeout(poll);observer?.disconnect();dialog.close();dialog.replaceChildren();rows=new Map();};
+ let generation=0,listSerial=0,query='',next=null,loading=false,rows=new Map(),rates=null,poll=null;
+ const close=()=>{generation++;clearTimeout(poll);dialog.close();dialog.replaceChildren();rows=new Map();};
+ // The next fifty as the scroller nears its end: on every scroll of the window, and again once fifty more are in, so a scroll made
+ // while they were coming, or a screen taller than fifty users, never leaves the list short.
+ const more=()=>{if(dialog.open&&next&&!loading&&dialog.scrollTop+dialog.clientHeight>=dialog.scrollHeight-400)void load(false);};
+ dialog.addEventListener('scroll',more,{passive:true});
  dialog.oncancel=e=>{e.preventDefault();close();};
  const $=s=>dialog.querySelector(s);
  const error=(message,target=$('.fu-error'))=>{if(target)target.textContent=message||'';};
@@ -87,7 +91,7 @@ export function createFrontendUsers({api}){
    $('[data-fu-count]').textContent=plural(page.total,'user');
    $('[data-fu-empty]').hidden=page.total>0;
   }catch(e){if(current())error(e.message);}
-  finally{if(current())loading=false;}
+  finally{if(current()){loading=false;more();}}
  }
  function bindRow(row){
   const u=()=>rows.get(row.dataset.fuUser),rowError=row.querySelector('.form-error'),form=row.querySelector('[data-fu-limits-form]'),limits=row.querySelector('[data-fu-limits]');
@@ -144,9 +148,6 @@ export function createFrontendUsers({api}){
   $('.close').onclick=close;if(!dialog.open)dialog.showModal();draggable(dialog);
   let typing=null;$('input[name=q]').oninput=e=>{clearTimeout(typing);typing=setTimeout(()=>{query=e.target.value.trim();void load(true);},250);};
   $('[data-fu-refresh]').onclick=()=>void refresh();
-  // The next fifty as the scroller nears its end.
-  observer?.disconnect();
-  if(typeof IntersectionObserver==='function'){observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)&&next&&!loading)void load(false);},{root:dialog,rootMargin:'0px 0px 400px 0px'});observer.observe($('[data-fu-more]'));}
   try{
    const status=await summary();
    await load(true);

@@ -62,6 +62,17 @@ const openWindow=async page=>{
  return {tile,dialog};
 };
 
+// A screen taller than fifty users is never left with fifty: the next fifty come without a scroll (CI of PR #190 stopped at fifty).
+test('on a screen taller than fifty users the next fifty come without a scroll',async()=>{
+ const page=await browser.newPage({viewport:{width:1440,height:16000}});
+ try{
+  await page.goto(base+'/admin#accounts');
+  await page.getByRole('button',{name:'Open Frontend users',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelectorAll('dialog.frontend-users-dialog [data-fu-user]').length>=100,null,{timeout:15000});
+  const keys=await page.locator('dialog.frontend-users-dialog [data-fu-user]').evaluateAll(rows=>rows.map(r=>r.dataset.fuUser));
+  assert.equal(new Set(keys).size,keys.length,'each user once');
+ }finally{await page.close();}
+});
 test('the tile opens every user in one scroller, fifty more as it nears its end, found by search, with all that is known of each',async()=>{
  const page=await browser.newPage({viewport:{width:1440,height:900}});
  try{
@@ -92,7 +103,7 @@ test('the tile opens every user in one scroller, fifty more as it nears its end,
   assert.equal(await page.locator('dialog.frontend-document-dialog[open]').count(),0);
   assert.ok(reads.includes('/api/frontend-users/document?key=p%3Agold-member&kind=id&position=0'));
   // ↻ reads avis.land again; the window follows it and shows the copy anew.
-  const before=reads.filter(r=>r.startsWith('/api/frontend-users?')).length;
+  const before=await page.evaluate(()=>performance.getEntriesByType('resource').filter(e=>e.name.includes('/api/frontend-users?')).length);
   await dialog.getByRole('button',{name:'Refresh from avis.land'}).click();
   await page.waitForFunction(()=>document.querySelector('dialog.frontend-users-dialog [data-fu-refresh]').disabled);
   await page.waitForFunction(()=>!document.querySelector('dialog.frontend-users-dialog [data-fu-refresh]').disabled,null,{timeout:15000});
