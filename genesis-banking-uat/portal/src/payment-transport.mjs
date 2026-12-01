@@ -99,12 +99,21 @@ function tlsHello(host,port,timeout){
 // A FinTerminal peer's message over the way its address answers: SSH (SFTP); its registered TLS or HTTPS - an HTTP server reached as a
 // framed one is reached again over HTTPS; or plain IP, never for a peer registered with its issuer or a certificate login (no way down
 // from TLS for a peer known by its certificate).
+// Without a port (the bank owner: "I dont know the port") the bank tries the usual ones - TLS and HTTPS, TLS's other port, SSH - and
+// takes the first that answers.
+export const USUAL_PORTS=[443,8443,22];
 export async function sendPeerMessage(profile,body,credentials,options={},{probe=probePeer,send=sendBankMessage,sftp=sendOverSftp,plain=sendPlain}={}){
- const url=new URL(profile.endpoint_url),host=url.hostname.replace(/^\[|\]$/g,''),port=Number(url.port||443);
- const found=await probe(host,port);
+ if(!profile.endpoint_url)throw Object.assign(new Error('BANK_UNREACHABLE'),{code:'BANK_UNREACHABLE'});
+ const url=new URL(profile.endpoint_url),host=url.hostname.replace(/^\[|\]$/g,'');
+ let port=Number(url.port),found;
+ if(port)found=await probe(host,port);
+ else{
+  const answers=await Promise.all(USUAL_PORTS.map(usual=>probe(host,usual))),first=Math.max(0,answers.findIndex(answer=>answer!=='UNREACHABLE'));
+  [port,found]=[USUAL_PORTS[first],answers[first]];url.port=String(port);
+ }
  if(found==='SSH')return sftp(url,body,credentials);
  if(found==='PLAIN'&&!credentials.ca&&!credentials.cert)return plain(host,port,body);
- try{return await send(profile,body,credentials,options);}
+ try{return await send({...profile,endpoint_url:url.href},body,credentials,options);}
  catch(error){
   if(error?.code!=='PEER_SPEAKS_HTTP')throw error;
   return send({...profile,endpoint_url:'https://'+url.host+'/'},body,credentials,options);
