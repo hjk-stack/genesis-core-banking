@@ -240,7 +240,9 @@ const certificateBlocks=bundle=>(String(bundle||'').match(/-----BEGIN CERTIFICAT
 // (src/abiq-interface.mjs) - never the code of an issuer the bank licensed (review finding).
 const OWN_ABIQ=`SELECT i.abiq_code FROM avis_core_v2.abiq_issuers i JOIN avis_core_v2.abiq_network_participants p USING(participant_code)
  WHERE i.participant_code=$1 AND p.abiq_bic=i.abiq_code AND p.is_active`;
-const peerOf=(row,addresses=[])=>{let url=null;try{url=new URL(row.endpoint_url);}catch{}return {profileId:row.profile_id,name:row.display_name,protocol:row.protocol,address:url?url.hostname+':'+(url.port||'443'):'',
+// The peer's address as it was written: a port only where one was given - the bank owner: "You can't Mount a port form a sender
+// server as you dont know what they have".
+const peerOf=(row,addresses=[])=>{let url=null;try{url=new URL(row.endpoint_url);}catch{}return {profileId:row.profile_id,name:row.display_name,protocol:row.protocol,address:url?url.hostname+(url.port?':'+url.port:''):'',
  transport:url?.protocol==='tls:'?'TLS':'HTTPS',localBic:row.local_bic,peerBic:row.peer_bic,currency:row.currency_code,addresses};};
 // A message still being sent a minute on (the transport gives up after 15 seconds) was never finished: its result is unknown.
 const stale=alias=>`${alias}.status='SENDING' AND ${alias}.updated_at<now()-interval '1 minute'`;
