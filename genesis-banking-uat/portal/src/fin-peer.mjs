@@ -6,7 +6,8 @@ import {validateXML} from 'xmllint-wasm';
 import {XMLParser} from 'fast-xml-parser';
 import {fault} from './core.mjs';
 import {sendBankMessage,connectorCredentials,NO_LOGIN} from './payment-transport.mjs';
-import {HEAD,PACS008,PACS003,LIMITS,newMessageId,readFinMessage,normalizeForm,tolerantXml} from '../public/fin-message.mjs';
+import {HEAD,PACS008,PACS003,LIMITS,newMessageId,readFinMessage,normalizeForm,tolerantXml,buildFinMessage} from '../public/fin-message.mjs';
+import {isFinMessage,readMt,mt103Form,mtStatus} from './fin-mt.mjs';
 import {ABIQ_ISSUER} from './avispay-core-accounts.mjs';
 import {ServerDOMParser} from './fin-xml.mjs';
 import {FinTerminal} from './fin-terminal.mjs';
@@ -67,6 +68,11 @@ export function buildSessionMessage({event,text,...head}){
 export function buildReject({reference,reason,description,...head}){
  return enveloped(head,ADMI002,['<admi.002.001.01>','  <RltdRef>','    <Ref>'+esc(reference)+'</Ref>','  </RltdRef>','  <Rsn>','    <RjctgPtyRsn>'+esc(reason)+'</RjctgPtyRsn>',
   '    <RjctnDtTm>'+stamp(head.at)+'</RjctnDtTm>','    <RsnDesc>'+esc(description)+'</RsnDesc>','  </Rsn>','</admi.002.001.01>']);
+}
+// The bank's acknowledgement of a peer's gpi status (pacs.002, MT199, MT299): a system event notification with the status and the
+// transfer's UETR in its description (an event's parameters hold 35 characters, a UETR 36).
+export function buildAcknowledgement({text,...head}){
+ return enveloped(head,ADMI004,['<SysEvtNtfctn>','  <EvtInf>','    <EvtCd>ACKN</EvtCd>','    <EvtDesc>'+esc(text)+'</EvtDesc>','    <EvtTm>'+stamp(head.at)+'</EvtTm>','  </EvtInf>','</SysEvtNtfctn>']);
 }
 // The bank's answer to a peer's credit transfer (the FinTerminal specification v3: "returns pacs.002 (ACSC)"): the transfer's
 // status, named by its message, end-to-end id and UETR - ACSC, booked, or RJCT with the reason and why.
@@ -141,7 +147,24 @@ const EVENT_OF=Object.fromEntries(Object.entries(SESSION_EVENTS).map(([event,{co
 export async function readPeerMessage(xml,{localBic,peerBic,own=[]}){
  if(/<!DOCTYPE|<!ENTITY|<\?xml-stylesheet/i.test(xml))return {status:'UNREAD',reason:'NOT_ISO20022'};
  xml=tolerantXml(xml);
- const type=[ADMI004,PACS008].find(type=>xml.includes(NAMESPACE+type));
+ // A SWIFT FIN message (src/fin-mt.mjs) - the bank owner: "must be accepting receiving GPI": an MT103 is read as its pacs.008; an
+ // MT199/MT299 gpi status as itself, from that peer to this bank as the MT names them.
+ const fin=isFinMessage(xml);
+ if(fin){
+  const mt=readMt(xml),type=mt?'MT'+mt.type:null;
+  if(!mt||!['103','199','299'].includes(mt.type))return {status:'UNREAD',type,reason:'NOT_SUPPORTED'};
+  const to=!mt.receiverBic?localBic:sameBank(mt.receiverBic,localBic)?localBic:own.find(code=>sameBank(mt.receiverBic,code))||null;
+  if(peerBic&&!sameBank(mt.senderBic,peerBic)||!to)return {status:'UNREAD',type,businessMessageId:mt.reference,reason:'HEADER',to};
+  if(mt.type!=='103'){
+   const state=mtStatus(mt);
+   return state&&mt.uetr?{status:'RECEIVED',type,businessMessageId:mt.reference,code:state.code,parameters:[mt.uetr,...(state.reason?[state.reason]:[])],text:'GPI STATUS '+state.code+' '+mt.uetr,to,gpi:true}
+    :{status:'UNREAD',type,businessMessageId:mt.reference,reason:'NOT_SUPPORTED',to};
+  }
+  const form=mt103Form(mt);
+  if(!form)return {status:'UNREAD',type,businessMessageId:mt.reference,reason:'SCHEMA',to};
+  xml=buildFinMessage(form);
+ }
+ const type=[ADMI004,PACS008,PACS002].find(type=>xml.includes(NAMESPACE+type));
  if(!type){
   const other=[...xml.matchAll(/urn:iso:std:iso:20022:tech:xsd:([a-z]{4}\.\d{3}\.\d{3}\.\d{2})/g)].map(match=>match[1]).find(type=>type!==HEAD);
   return other?{status:'UNREAD',type:other,reason:'NOT_SUPPORTED'}:{status:'UNREAD',reason:'NOT_ISO20022'};
@@ -153,13 +176,20 @@ export async function readPeerMessage(xml,{localBic,peerBic,own=[]}){
  // with its header.
  if(header?peerBic&&!sameBank(header.Fr?.FIId?.FinInstnId?.BICFI,peerBic)||!bank||header.MsgDefIdr!==type:type===PACS008)
   return {status:'UNREAD',type,businessMessageId:header?.BizMsgIdr||null,reason:'HEADER',to:bank};
+ // A gpi status of a transfer (pacs.002.001.10): taken and acknowledged, kept with its UETR and status.
+ if(type===PACS002){
+  const report=message.Document.FIToFIPmtStsRpt,item=[].concat(report.TxInfAndSts||[])[0],group=[].concat(report.OrgnlGrpInfAndSts||[])[0];
+  const code=item?.TxSts||group?.GrpSts||null,uetr=item?.OrgnlUETR||null,info=[].concat((item||group)?.StsRsnInf||[])[0],reason=info?.Rsn?.Cd||info?.Rsn?.Prtry||null;
+  return code?{status:'RECEIVED',type,businessMessageId:header?.BizMsgIdr||null,code,parameters:[uetr||'NONE',...(reason?[reason]:[])],text:'GPI STATUS '+code+(uetr?' '+uetr:''),to:bank,gpi:true}
+   :{status:'UNREAD',type,businessMessageId:header?.BizMsgIdr||null,reason:'NOT_SUPPORTED',to:bank};
+ }
  if(type===PACS008){
   // One credit transfer per message (review finding: a batch's other transfers would go unanswered).
   const credit=message.Document.FIToFICstmrCdtTrf;
   if(Array.isArray(credit.CdtTrfTxInf)||credit.GrpHdr.NbOfTxs!=='1')return {status:'UNREAD',type,businessMessageId:header.BizMsgIdr||null,reason:'BATCH',to:bank};
   // Its status answer names it by its own message id (GrpHdr MsgId), which the header's need not repeat.
   const {form}=readFinMessage(xml,ServerDOMParser);
-  return {status:'RECEIVED',type,businessMessageId:header.BizMsgIdr,code:null,parameters:[form.uetr],text:'RECEIVED '+form.amount+' '+form.currency,to:bank,transfer:form,
+  return {status:'RECEIVED',type,businessMessageId:header.BizMsgIdr,code:null,parameters:[form.uetr],text:(fin?'RECEIVED MT103 ':'RECEIVED ')+form.amount+' '+form.currency,to:bank,transfer:form,
    original:credit.GrpHdr.MsgId};
  }
  // The bank answers as the peer named it: by the connector's BIC or by its ABIQ code.
@@ -172,7 +202,7 @@ export async function readPeerMessage(xml,{localBic,peerBic,own=[]}){
 const ANSWERS={INIT:'WELCOME ACCEPTED // SESSION READY',HEARTBEAT:'HEARTBEAT ACCEPTED',END:'SESSION CLOSED'};
 const REFUSALS={NOT_ISO20022:'Not an ISO 20022 message.',SCHEMA:'The message does not pass its official schema.',
  HEADER:'The business application header names other banks or another message.',OTHER_EVENT:'Session events taken: INIT, HBT and END.',
- NOT_SUPPORTED:'Only system event notifications (admi.004.001.02) and credit transfers (pacs.008.001.08) are taken on this connection.',
+ NOT_SUPPORTED:'Taken on this connection: system event notifications (admi.004.001.02), credit transfers (pacs.008.001.08, MT103) and gpi statuses (pacs.002.001.10, MT199, MT299).',
  BATCH:'One credit transfer per message is taken (NbOfTxs 1).'};
 
 // The IP addresses a peer bank connects from, whitelisted for the listening port: single addresses, an IPv4 one as itself.
@@ -608,6 +638,7 @@ export class FinPeers{
     if(settled?.stale&&attempt<2){await client.query('ROLLBACK');continue;}
     answer=settled?{type:PACS002,code:settled.status,parameters:[transfer.uetr,...(settled.reason?[settled.reason]:[])],text:settled.text,
       xml:buildPaymentStatus({...head,original:read.original,endToEndId:transfer.endToEndId,uetr:transfer.uetr,status:settled.status,reason:settled.reason,description:settled.text})}
+     :read.gpi?{type:ADMI004,code:'ACKN',parameters:[],text:'GPI STATUS RECEIVED',xml:buildAcknowledgement({...head,text:'GPI STATUS '+read.code+' RECEIVED '+read.parameters[0]})}
      :read.status==='RECEIVED'
      ?{type:ADMI004,code:SESSION_EVENTS[read.event].code,parameters:SESSION_EVENTS[read.event].parameters,text:ANSWERS[read.event],xml:buildSessionMessage({...head,event:read.event,text:ANSWERS[read.event]})}
      :{type:ADMI002,code:read.reason,parameters:[read.businessMessageId||'NONE'],text:REFUSALS[read.reason],
