@@ -11,10 +11,17 @@ on:
         description: 'Update only the existing genesis-banking-uat application'
         type: boolean
         default: false
+      # The bank owner: "This is a hotfix not a test" - a hotfix updates the live bank at once, without the test run; the update
+      # itself still waits for the new application to be ready and puts the previous one back when it is not.
+      hotfix:
+        description: 'Hotfix: update the live bank at once, without the test run'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   verify:
+    if: ${{ !inputs.hotfix }}
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -96,7 +103,7 @@ jobs:
           retention-days: 7
   deploy:
     needs: verify
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.deploy_existing_uat)
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (inputs.hotfix || needs.verify.result == 'success' && (github.event_name == 'push' || inputs.deploy_existing_uat)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     concurrency:
