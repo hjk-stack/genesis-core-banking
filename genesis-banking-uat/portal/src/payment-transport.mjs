@@ -105,14 +105,18 @@ export const USUAL_PORTS=[443,8443,22];
 export async function sendPeerMessage(profile,body,credentials,options={},{probe=probePeer,send=sendBankMessage,sftp=sendOverSftp,plain=sendPlain}={}){
  if(!profile.endpoint_url)throw Object.assign(new Error('BANK_UNREACHABLE'),{code:'BANK_UNREACHABLE'});
  const url=new URL(profile.endpoint_url),host=url.hostname.replace(/^\[|\]$/g,'');
- let port=Number(url.port),found;
- if(port)found=await probe(host,port);
- else{
+ // A connection the peer was registered for is taken as chosen (SSH, plain IP, HTTPS); otherwise - TLS or a FIN format - the bank
+ // finds it by how the peer answers.
+ const chosen={'ssh:':'SSH','tcp:':'PLAIN','https:':'HTTPS'}[url.protocol]||null;
+ if(url.protocol==='fin:'||url.protocol==='fin-stp:')url.protocol='tls:';
+ let port=Number(url.port)||{SSH:22,HTTPS:443}[chosen]||0,found=chosen;
+ if(!port){
   const answers=await Promise.all(USUAL_PORTS.map(usual=>probe(host,usual))),first=Math.max(0,answers.findIndex(answer=>answer!=='UNREACHABLE'));
-  [port,found]=[USUAL_PORTS[first],answers[first]];url.port=String(port);
- }
+  [port,found]=[USUAL_PORTS[first],chosen||answers[first]];
+ }else if(!found)found=await probe(host,port);
+ url.port=String(port);
  if(found==='SSH')return sftp(url,body,credentials);
- if(found==='PLAIN'&&!credentials.ca&&!credentials.cert)return plain(host,port,body);
+ if(found==='PLAIN'&&(chosen==='PLAIN'||!credentials.ca&&!credentials.cert))return plain(host,port,body);
  try{return await send({...profile,endpoint_url:url.href},body,credentials,options);}
  catch(error){
   if(error?.code!=='PEER_SPEAKS_HTTP')throw error;

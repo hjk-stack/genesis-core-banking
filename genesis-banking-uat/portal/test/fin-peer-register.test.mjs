@@ -249,7 +249,7 @@ test('the register\'s popup: "+" beside the Peer Server opens it; registered, th
   assert.deepEqual([...dialog.querySelectorAll('[data-fin-peer-register-field]')].map(input=>input.dataset.finPeerRegisterField),
    ['name','bic','protocol','address','kind','ca','cert','key','secret','user','password']);
   assert.equal(field('bic').closest('label').querySelector('span').textContent,'Bank BIC');
-  assert.deepEqual([...field('protocol').options].map(option=>option.textContent),['IP-to-IP','API','ISO 20022']);
+  assert.deepEqual([...field('protocol').options].map(option=>option.textContent),['Automatic – all formats','IP-to-IP','API','ISO 20022','SWIFT FIN (MT)','FIN STP (MT103 STP)','SSH / SFTP','HTTPS','Plain IP']);
   // No login first (the bank owner: logins are "free entering fields"); the login as the peer bank gave it: its certificate login,
   // or its user name and password.
   assert.deepEqual([field('kind').value,...[...dialog.querySelectorAll('[data-fin-peer-register-login]')].map(part=>part.hidden)],['none',true,true]);
@@ -260,7 +260,7 @@ test('the register\'s popup: "+" beside the Peer Server opens it; registered, th
   // Registered: the popup closes and is emptied, the new server is chosen with its whitelisted IP address, and Screen B offers it.
   dialog.querySelector('[data-fin-peer-register-save]').click();
   await until(()=>!dialog.hasAttribute('open'),'the register');
-  assert.deepEqual(posted.at(-1),{name:'Example Popup Bank',bic:PEER_BIC,protocol:'IP_TO_IP',address:'127.0.0.3:8443',
+  assert.deepEqual(posted.at(-1),{name:'Example Popup Bank',bic:PEER_BIC,protocol:'AUTO',address:'127.0.0.3:8443',
    login:{kind:'certificate',ca:certs.peer.cert,cert:certs.bank.cert,key:certs.bank.key,secret:''}});
   const added=known().find(value=>!before.includes(value));
   assert.match(added,/^FIN_EXAMPLE_POPUP_BANK_[0-9A-F]{6}$/);assert.equal($('[data-fin-peer-server]').value,added);
