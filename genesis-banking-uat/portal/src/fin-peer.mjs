@@ -348,7 +348,8 @@ export class FinPeers{
   // Every field free - the bank owner: "Remove any Check from the register": what the bank cannot use it leaves aside. The BIC where
   // the bank has one ("not all the banks having BIC"), the name as written or, without one, the address.
   const text=value=>typeof value==='string'?value.replace(/[\x00-\x1f\x7f]+/g,' ').trim():'';
-  const written=text(body?.bic).replace(/\s+/g,'').toUpperCase(),bic=BIC.test(written)?written:'';
+  // DOMESTIC there names a domestic server, which has none ("This is not needed as a BIC as it is a domestic server").
+  const written=text(body?.bic).replace(/\s+/g,'').toUpperCase(),bic=BIC.test(written)&&written!=='DOMESTIC'?written:'';
   const protocol=REGISTER_PROTOCOLS.includes(body?.protocol)?body.protocol:'IP_TO_IP';
   const endpoint=this.#endpoint(protocol,body?.address),login=this.#login(body?.login);
   const name=[...(text(body?.name)||text(body?.address)||written||'Peer Server')].slice(0,100).join('');
