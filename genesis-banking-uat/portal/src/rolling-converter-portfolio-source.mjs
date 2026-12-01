@@ -69,6 +69,9 @@ export function portfolioConverterAssets(rows,metadata=[],treasury=[]){
    unitValue:p&&positive(p.market_price)&&p.quote_basis==='UNIT'?quantity(p.market_price):p?amountOf(p,'1'):'',
    cusip:text(p?.cusip,9),issuingPrice:quantity(p?.issuing_price),sourceReference:text(manual.sourceReference??t.source_reference??p?.treasury_source_reference),
    dateOfIssue:text(manual.dateOfIssue??m?.dateOfIssue,10),amountOpen:false,
+   // The Token-2022 fields of the bank owner's template, each from the holding's register.
+   isin:text(p?p.isin:t.isin,12),wkn:text(manual.wkn,6),registrarName:text(manual.registrarName,120),registrationType:text(manual.registrationType,20),
+   termsUri:text(manual.termsUri,200),termsSha256:text(manual.termsSha256,64),transferRestriction:text(manual.transferRestriction,20),
    quantity:quantity(p?.quantity??t.quantity),availableQuantity:quantity(p?.converter_quantity),marketPrice:quantity(p?.market_price),
    denomination:quantity(p?.denomination),quoteBasis:text(p?.quote_basis,10),source:'Treasury / Portfolio Management',linked:Boolean(p),...(unresolved?{issuanceEligible:false}:{})};
   // "for holdings Haircut must be off from treasury ... The haircut is to be registered in the left side of the converter":
@@ -79,7 +82,8 @@ export function portfolioConverterAssets(rows,metadata=[],treasury=[]){
 }
 export function portfolioSnapshot(asset){
  const fields=["key","assetClass","issuerName","issuerId","isinOrWkn","currency","amount","dateOfIssue","revision",
-  "unitValue","totalValue","cusip","issuingPrice","sourceReference","quantity","availableQuantity","marketPrice","denomination","quoteBasis"];
+  "unitValue","totalValue","cusip","issuingPrice","sourceReference","quantity","availableQuantity","marketPrice","denomination","quoteBasis",
+  "symbol","isin","wkn","registrarName","registrationType","termsUri","termsSha256","transferRestriction"];
  if(asset.haircut)fields.push("haircut");
  return {...Object.fromEntries(fields.map(field=>[field,asset[field]])),...(asset.artId?{name:asset.name,artId:asset.artId}:{})};
 }

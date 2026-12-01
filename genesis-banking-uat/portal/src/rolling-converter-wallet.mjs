@@ -50,7 +50,7 @@ export async function positionSolanaReceiver(core,actor,positionId){
  if(!actor?.admin||actor.customerUserId)fault('FORBIDDEN',null,403);
  const position=(await core.pool.query(`SELECT p.position_id,p.user_id,i.address_id FROM avis_core_v2.portfolio_positions p
   JOIN avis_core_v2.sovereign_users u USING(user_id) LEFT JOIN avis_core_v2.solana_rolling_issuances i
-  ON i.position_id=p.position_id AND i.status IN ('SIGNED','BOOKED','FAILED')
+  ON i.position_id=p.position_id AND i.status IN ('SETUP','SIGNED','BOOKED','FAILED')
   WHERE p.position_id=$1 AND NOT p.register_removed AND u.account_role='INSTITUTION'`,[positionId])).rows[0];
  if(!position)fault('TREASURY_SECURITY_SOURCE','positionId');
  const recipient=await solanaIssuanceWallet(core.pool,position,position.address_id);
@@ -58,7 +58,7 @@ export async function positionSolanaReceiver(core,actor,positionId){
 }
 export async function portfolioWallet(core,position){
  const owner=position.user_id;
- const receipt=(await core.pool.query("SELECT record_id,address_id,mint,wallet_address,status FROM avis_core_v2.solana_rolling_issuances WHERE position_id=$1 AND status IN ('SIGNED','BOOKED')",[position.position_id])).rows[0];
+ const receipt=(await core.pool.query("SELECT record_id,address_id,mint,wallet_address,status FROM avis_core_v2.solana_rolling_issuances WHERE position_id=$1 AND status IN ('SETUP','SIGNED','BOOKED')",[position.position_id])).rows[0];
  const target=await solanaIssuanceWallet(core.pool,position,receipt?.address_id);
  const wallets=target&&validAddress('SOLANA',target.address)?[{id:target.id,address:target.address,managed:true,qr:await QRCode.toDataURL(target.address,{margin:4,width:160})}]:[];
  const [balance]=receipt?.status==='BOOKED'&&wallets.some(w=>w.address===receipt.wallet_address)

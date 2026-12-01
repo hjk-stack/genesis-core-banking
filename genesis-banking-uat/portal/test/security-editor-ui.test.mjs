@@ -35,7 +35,9 @@ test('the security editor is compact: smaller text and fields, half the spacing,
  const inputs=dialog.querySelector('form.portfolio-register fieldset.portfolio-register-inputs');
  assert.ok(inputs.querySelector(':scope>.payment-grid'));
  assert.equal(inputs.lastElementChild.querySelector('[name]').name,'reference');
- assert.equal(dialog.querySelectorAll('.payment-grid label').length,23);
+ // The six Token-2022 fields of the bank owner's template joined the 23 (test/rolling-token-2022.test.mjs).
+ assert.equal(dialog.querySelectorAll('.payment-grid label').length,29);
+ for(const name of ['registrarName','registrationType','termsUri','termsFile','termsSha256','transferRestriction'])assert.ok(dialog.querySelector('.payment-grid [name="'+name+'"]'),name);
 });
 
 // The bank owner: "In account selector must be 'Portfolio Account' as the account number is wrong (Yellow marked is the security

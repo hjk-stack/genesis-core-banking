@@ -20,7 +20,7 @@ export const CRYPTO_MESSAGES={
  CRYPTO_WRONG_CHAIN:'The selected endpoint returned a different blockchain. Check its connector setting.',
  CRYPTO_KEY_CONFIGURATION:'Configure the wallet encryption key in Administration.',CRYPTO_EVM_REQUIRED:'Select an EVM network for this Solidity contract.',
  CRYPTO_CONTRACT_CODE:'Check the registered token contract on this blockchain.',CRYPTO_DECIMALS:'This token has an unsupported decimal precision.',
- CRYPTO_APPROVAL_REQUIRED:'Select an asset and blockchain enabled by the administrator.',CRYPTO_WALLET_REQUIRED:'Create or select this holder’s blockchain wallet.',
+ CRYPTO_APPROVAL_REQUIRED:'Select an asset and blockchain enabled by the administrator.',CRYPTO_RECIPIENT_NOT_APPROVED:'This security token goes only to wallets the bank approved.',CRYPTO_WALLET_REQUIRED:'Create or select this holder’s blockchain wallet.',
  CRYPTO_CATALOGUE:'The currency catalogue could not be refreshed. Existing selections are retained.',CRYPTO_SECURITY:'Select a security wallet.',
  CRYPTO_DEMO_REQUIRED:'Select a demo security for this conversion.',CRYPTO_SOURCE_REQUIRED:'Select the institution’s registered security holding and custody reference.',
  CRYPTO_DOSSIER_CHANGED:'The asset or conversion terms changed. Review the conversion again.',CRYPTO_ACTION_REQUIRED:'Select the next contract action.',
@@ -259,7 +259,7 @@ export class CryptoWorkspace extends SecuritiesPortfolio {
      i.status,i.record_id,i.mint,w.address_id AS pinned_address FROM avis_core_v2.user_deposit_addresses d
      LEFT JOIN avis_core_v2.institution_security_wallets w ON w.user_id=d.user_id AND w.address_id=d.address_id
      LEFT JOIN avis_core_v2.solana_rolling_issuances i ON i.position_id=$2 AND i.address_id=d.address_id
-      AND i.wallet_address=d.public_address AND i.status IN ('SIGNED','BOOKED')
+      AND i.wallet_address=d.public_address AND i.status IN ('SETUP','SIGNED','BOOKED')
      WHERE d.user_id=$1 AND d.network='SOLANA' ORDER BY d.address_id`,[owner,sourceHolding?.positionId||null]);
    const valid=rows.filter(w=>validAddress('SOLANA',w.address));
    const preferred=valid.find(w=>w.status)||valid.find(w=>w.pinned_address)||valid.find(w=>w.id===String(r.wallet_address_id))||valid.find(w=>w.is_primary);
@@ -325,7 +325,7 @@ export class CryptoWorkspace extends SecuritiesPortfolio {
     JOIN avis_core_v2.portfolio_securities s USING(security_id)
     LEFT JOIN avis_core_v2.treasury_opening_positions t ON t.booking_id=p.treasury_booking_id
     LEFT JOIN avis_core_v2.institution_security_wallets w ON w.user_id=p.user_id
-    LEFT JOIN avis_core_v2.solana_rolling_issuances i ON i.position_id=p.position_id AND i.status IN ('SIGNED','BOOKED')
+    LEFT JOIN avis_core_v2.solana_rolling_issuances i ON i.position_id=p.position_id AND i.status IN ('SETUP','SIGNED','BOOKED')
     LEFT JOIN avis_core_v2.user_deposit_addresses d ON d.address_id=COALESCE(i.address_id,w.address_id) AND d.user_id=p.user_id AND d.network='SOLANA'
     LEFT JOIN LATERAL (SELECT card_id FROM avis_core_v2.crypto_security_cards WHERE position_id=p.position_id AND mode='DEMO' ORDER BY sort_order LIMIT 1) c ON true
     LEFT JOIN LATERAL (SELECT card_id FROM avis_core_v2.crypto_security_cards WHERE symbol='aAVISP' AND mode='DEMO' AND (user_id IS NULL OR user_id=p.user_id) ORDER BY sort_order LIMIT 1) old ON t.asset_code='AVISPAY-PLC-SHARES'

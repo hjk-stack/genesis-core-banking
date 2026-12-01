@@ -45,7 +45,8 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
    host.firstChild.dispatchEvent(new win.CustomEvent('security-optic-state',{detail:{state}}));
   };
  }
- const receiptStage=status=>({SIGNED:'finalizing',BOOKED:'booked',FAILED:'failed'})[status]||'idle';
+ // A Token-2022 issuance first finalizes its setup (the mint and its fields), then its supply.
+ const receiptStage=status=>({SETUP:'finalizing',SIGNED:'finalizing',BOOKED:'booked',FAILED:'failed'})[status]||'idle';
  function openBooking(id,asset){
   if(bookingDialog?.open)return;
   const dialog=doc.createElement('dialog');
@@ -78,7 +79,7 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
      status.textContent='Booked to '+result.wallet+' · Mint '+result.mint+' · Signature '+result.signature+' · Journal '+result.journalId;
      action.textContent='Refresh receipt';action.disabled=false;
      frame.contentWindow.postMessage({type:'avis-rolling-wallet-booked'},SITE);
-    }else if(result.status==='SIGNED'){
+    }else if(['SETUP','SIGNED'].includes(result.status)){
      status.textContent='Awaiting finalization · '+result.signature;action.textContent='Check transaction';action.disabled=false;
      timer=win.setTimeout(()=>update({action:'refresh'}),5000);
     }else{
@@ -88,7 +89,7 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
    }catch(error){if(active()){if(preview?.status!=='SIGNED'){optic('idle');reportStage(asset,'idle');}status.textContent=error.message;preview=null;action.textContent='Refresh booking';action.disabled=false;}}
   }
   action.onclick=()=>update(preview?.status==='PREPARED'?{action:'issue',addressId:preview.wallets[0].id,revision:preview.revision}:
-   preview&&['SIGNED','BOOKED'].includes(preview.status)?{action:'refresh'}:undefined);
+   preview&&['SETUP','SIGNED','BOOKED'].includes(preview.status)?{action:'refresh'}:undefined);
   void update();
  }
  async function confirmConversion(asset,revision,haircut){

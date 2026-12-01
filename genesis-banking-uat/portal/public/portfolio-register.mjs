@@ -18,6 +18,9 @@ const display=n=>trim(String(n/scale)+'.'+String(n%scale).padStart(18,'0'));
 const classes=[['corporate-stock','Corporate stock'],['bond','Bond'],['cds','Certificate of deposit'],['cash','Cash'],['real-world-assets','Real-world assets'],['real-estate','Real estate'],['airplanes','Airplanes'],['ships','Ships'],['industry','Industry'],['commodity','Commodity'],['future','Future'],['jewelry','Jewelry'],['patents','Patents'],['technology','Technology'],['distressed-assets','Distressed assets']];
 const kinds=[['share','Share'],['bond','Bond'],['note','Note'],['cd','Certificate of deposit'],['fund','Fund'],['other','Other'],['token','Token'],['crypto','Crypto']];
 const defaultClass={share:'corporate-stock',bond:'bond',note:'bond',cd:'cds'};
+// The bank owner's Token-2022 template: the token carries the holding's registrar, registration type, terms and transfer restriction.
+const registrations=[['Einzeleintragung','Einzeleintragung'],['Sammeleintragung','Sammeleintragung']];
+const restrictions=[['KYC_ALLOWLIST_ONLY','KYC allowlist only'],['NONE','None']];
 export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positionId='',bookingId=''}){
  const reads=await Promise.all(['treasurypositions','securitypositions','securities','customers','nostroclearing'].map(v=>api('views/'+v)));
  if(!isCurrent())return;
@@ -52,6 +55,9 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
  ${numberField('portfolioValue','Portfolio value')}${field('dedicatedValue','Dedicated converter value','readonly')}
  ${field('sourceReference','Custody / source reference','maxlength="128"')}
  ${field('deliveryTerms','Delivery terms','maxlength="256"')}${field('sellingTerms','Selling terms','maxlength="256"')}
+ ${field('registrarName','Registrar · BaFin ID','maxlength="120"')}${select('registrationType','Registration type',option('','—')+choices(registrations))}
+ ${field('termsUri','Terms document link','type="url" maxlength="200" pattern="https://.+"')}${field('termsFile','Terms document','type="file" accept="application/pdf"')}
+ ${field('termsSha256','Terms SHA-256','readonly')}${select('transferRestriction','Transfer restriction',option('','—')+choices(restrictions))}
  </div>${field('reference','Revision reference','maxlength="128"')}</fieldset></div>
  <p class="payment-error" role="alert"></p><div class="payment-footer"><button type="button" data-remove>Delete register entry</button><button type="submit" class="primary">Save holding</button></div></form>`);
  const form=dialog.querySelector('form'),e=form.elements,remove=form.querySelector('[data-remove]'),error=form.querySelector('[role=alert]');
@@ -90,7 +96,7 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
   const s=securities.find(x=>x.security_id===e.securityId.value);
   position=original||positions.find(p=>p.security_id===s?.security_id&&String(p.user_id)===String(source?.owner_user_id||e.userId.value));
   const terms={...identityByBooking.get(source?.booking_id),...position?.register_terms};
-  for(const [k,v] of Object.entries({name:s?.name??source?.asset_name,shortName:s?.short_name,kind:s?.kind||(source?.asset_code==='AVISPAY-PLC-SHARES'?'share':source?.isin?'bond':'share'),isin:s?.isin??source?.isin,cusip:s?.cusip,currency:s?.currency_code,denomination:trim(s?.denomination||'1'),quoteBasis:s?.quote_basis||'UNIT',quantity:trim(position?.quantity??source?.quantity),dedicated:trim(position?.converter_quantity||'0'),issuingPrice:trim(position?.issuing_price??s?.reference_price),marketPrice:trim(position?.market_price??s?.reference_price),deliveryTerms:terms.deliveryTerms,sellingTerms:terms.sellingTerms,issuerName:terms.issuerName,issuerId:terms.issuerId,dateOfIssue:terms.dateOfIssue,wkn:terms.wkn,assetClass:terms.assetClass,sourceReference:terms.sourceReference??source?.source_reference}))set(k,v);
+  for(const [k,v] of Object.entries({name:s?.name??source?.asset_name,shortName:s?.short_name,kind:s?.kind||(source?.asset_code==='AVISPAY-PLC-SHARES'?'share':source?.isin?'bond':'share'),isin:s?.isin??source?.isin,cusip:s?.cusip,currency:s?.currency_code,denomination:trim(s?.denomination||'1'),quoteBasis:s?.quote_basis||'UNIT',quantity:trim(position?.quantity??source?.quantity),dedicated:trim(position?.converter_quantity||'0'),issuingPrice:trim(position?.issuing_price??s?.reference_price),marketPrice:trim(position?.market_price??s?.reference_price),deliveryTerms:terms.deliveryTerms,sellingTerms:terms.sellingTerms,issuerName:terms.issuerName,issuerId:terms.issuerId,dateOfIssue:terms.dateOfIssue,wkn:terms.wkn,assetClass:terms.assetClass,registrarName:terms.registrarName,registrationType:terms.registrationType,termsUri:terms.termsUri,termsSha256:terms.termsSha256,transferRestriction:terms.transferRestriction,sourceReference:terms.sourceReference??source?.source_reference}))set(k,v);
   if(!terms.assetClass)set('assetClass',defaultClass[e.kind.value]||'');
   pricing(true);
   // Units held by conversions and open orders stay reserved; the dedicated amount is what the editor changes.
@@ -133,6 +139,12 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
  }
  e.portfolioValue.oninput=()=>priceFromValue('portfolioValue','quantity','dedicatedValue','dedicated');
  const active=()=>dialog.open&&isCurrent();
+ // The terms document's SHA-256 is calculated here from the chosen file; the file itself stays on this computer.
+ e.termsFile.onchange=async()=>{
+  const file=e.termsFile.files?.[0];if(!file)return;
+  const digest=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
+  if(active())set('termsSha256',Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join(''));
+ };
  async function submit(action){
   if(busy||!active())return;
   if(action==='save'&&!form.reportValidity()||action==='remove'&&!e.reference.reportValidity())return;
@@ -142,7 +154,7 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
    if(original&&!original.treasury_booking_id)payload.bookingId='';
    payload.assignedUserId=payload.userId;
   }
-  if(action==='save')for(const k of ['name','shortName','kind','assetClass','issuerName','issuerId','isin','wkn','cusip','dateOfIssue','currency','denomination','quoteBasis','quantity','issuingPrice','marketPrice','portfolioValue','sourceReference','deliveryTerms','sellingTerms','dedicated','custodyAccountId'])payload[k]=numeric.includes(k)?plain(k):e[k].value;
+  if(action==='save')for(const k of ['name','shortName','kind','assetClass','issuerName','issuerId','isin','wkn','cusip','dateOfIssue','currency','denomination','quoteBasis','quantity','issuingPrice','marketPrice','portfolioValue','sourceReference','deliveryTerms','sellingTerms','registrarName','registrationType','termsUri','termsSha256','transferRestriction','dedicated','custodyAccountId'])payload[k]=numeric.includes(k)?plain(k):e[k].value;
   const hash=JSON.stringify(payload);if(hash!==previous){previous=hash;key=crypto.randomUUID();}
   busy=true;const fs=form.querySelector('fieldset');fs.disabled=true;for(const b of form.querySelectorAll('button'))b.disabled=true;
   try{await api('portfolio/register',payload,key);if(active())await onSaved(action);}

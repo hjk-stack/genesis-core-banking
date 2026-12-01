@@ -5,10 +5,61 @@ import {cryptoLedgerAccount} from './crypto/rolling-ledger.mjs';
 import {solanaIssuanceWallet} from './rolling-converter-wallet.mjs';
 import {portfolioConverterAssets} from './rolling-converter-portfolio-source.mjs';
 import {issueError,mainnet,mintReceipt,signMint,signedMintBaseUnits} from './crypto/solana-rolling-mint.mjs';
+import {readMint2022,signToken2022Issue,signToken2022Setup,token2022Terms} from './crypto/solana-token-2022.mjs';
 
 const table='avis_core_v2.solana_rolling_issuances';
 const readAttempt=async(db,id,lock=false)=>(await db.query('SELECT * FROM '+table+' WHERE record_id=$1'+(lock?' FOR UPDATE':''),[id])).rows[0];
-const summary=r=>({id:r.record_id,status:r.status,wallet:r.wallet_address,mint:r.mint,signature:r.signature,journalId:r.journal_id});
+const summary=r=>({id:r.record_id,status:r.status,wallet:r.wallet_address,mint:r.mint,signature:r.signature||r.setup_signature,journalId:r.journal_id});
+const FINALIZED={commitment:'finalized',encoding:'base64',maxSupportedTransactionVersion:0};
+// An RPC with pruned or delayed history can miss a successful signature. A transaction counts as lapsed only once its
+// blockhash expired, no node knows its signature and its effect (landed) is absent at that slot.
+async function lapsed(chain,signature,wire,landed){
+ const status=await chain.request('SOLANA','getSignatureStatuses',[[signature],{searchTransactionHistory:true}]);
+ const valid=await chain.request('SOLANA','isBlockhashValid',[Transaction.from(Buffer.from(wire,'base64')).recentBlockhash,{commitment:'finalized'}]);
+ if(valid?.value!==false||!Number.isSafeInteger(valid.context?.slot))return false;
+ return status?.value?.[0]===null&&!await landed(valid.context.slot);
+}
+const mintAt=(chain,mint,slot)=>chain.request('SOLANA','getAccountInfo',[mint,{commitment:'finalized',encoding:'base64',...(slot===undefined?{}:{minContextSlot:slot})}]);
+// A failed transaction hands the issuance's units back to the dedicated converter amount; they stay reserved in the Treasury.
+const giveBack=(tx,row)=>tx.query('UPDATE avis_core_v2.portfolio_positions SET converter_quantity=converter_quantity+$2,version=version+1 WHERE position_id=$1',[row.position_id,row.source_quantity]);
+// A Token-2022 setup (solana-token-2022.mjs): once finalized, the issue is signed from the mint as the chain holds it - also by
+// the settlement sweep after the operator closed the converter. It signs only what the operator's issue stored for this record.
+async function settleSetup(core,actor,r){
+ const db=core.pool,chain=core.chain,id=r.record_id;
+ await mainnet(chain);
+ const receipt=await chain.request('SOLANA','getTransaction',[r.setup_signature,FINALIZED]);
+ let failed=receipt?.meta?.err!=null;
+ if(receipt&&!failed){
+  if(receipt.transaction?.[0]!==r.setup_transaction_base64)issueError('The finalized Solana setup does not match this issuance.',409);
+  await core.operation(actor,'SIGN_ROLLING_SOLANA_ISSUE',{id,setup:r.setup_signature},randomUUID(),async tx=>{
+   const locked=await readAttempt(tx,id,true);
+   if(locked.status!=='SETUP'||locked.setup_signature!==r.setup_signature)return {id};
+   const owner=(await tx.query('SELECT user_id FROM avis_core_v2.user_deposit_addresses WHERE address_id=$1',[locked.address_id])).rows[0];
+   const wallet=await solanaIssuanceWallet(tx,owner,locked.address_id,true);
+   const secret=decryptKey(wallet.encrypted_key,'wallet:'+wallet.user_id+':SOLANA',core.secretEnv);
+   const issued=await signToken2022Issue(chain,locked,locked.token_terms,wallet,secret);
+   await tx.query('UPDATE '+table+" SET status='SIGNED',signature=$2,transaction_base64=$3,last_valid_height=$4,next_check_at=now() WHERE record_id=$1",[id,issued.signature,issued.wire,issued.height]);
+   return {id};
+  });
+  return readAttempt(db,id);
+ }
+ if(!receipt){
+  const height=await chain.request('SOLANA','getBlockHeight',[{commitment:'finalized'}]);
+  if(height>Number(r.setup_last_valid_height))failed=await lapsed(chain,r.setup_signature,r.setup_transaction_base64,async slot=>(await mintAt(chain,r.mint,slot))?.value!==null);
+  else{
+   const signature=await chain.request('SOLANA','sendTransaction',[r.setup_transaction_base64,{encoding:'base64',preflightCommitment:'confirmed',maxRetries:3}]);
+   if(signature!==r.setup_signature)issueError('The RPC returned a different transaction signature.',502);
+  }
+ }
+ if(failed)await core.operation(actor,'SETTLE_ROLLING_SOLANA',{id,signature:r.setup_signature},randomUUID(),async tx=>{
+  const locked=await readAttempt(tx,id,true);
+  if(locked.status!=='SETUP'||locked.setup_signature!==r.setup_signature)return {id};
+  await giveBack(tx,locked);
+  await tx.query('UPDATE '+table+" SET status='FAILED' WHERE record_id=$1",[id]);
+  return {id};
+ });
+ return readAttempt(db,id);
+}
 // Mirror the registered portfolio valuation in integer cents. Never trust a supplied mint quantity.
 const defaultHaircuts=Object.freeze({'corporate-stock':'15',bond:'10',cds:'5',cash:'1','real-world-assets':'20','real-estate':'25',airplanes:'30',ships:'30',industry:'30',commodity:'15',future:'20',jewelry:'25',patents:'40',technology:'40','distressed-assets':'55'});
 const moneyText=n=>String(n/100n)+'.'+String(n%100n).padStart(2,'0');
@@ -43,7 +94,8 @@ async function source(db,record,bookingId,positionId,metadata,lock=false){
  if(!asset?.linked||asset.key!==record.assetKey||!asset.amount||asset.amount!==record.amount||asset.currency!==record.currency||
    (asset.isinOrWkn||'SPV-PRIVATE-PLACEMENT')!==record.isinOrWkn||asset.issuerName!==record.issuerName||asset.issuerId!==record.issuerId||asset.dateOfIssue!==record.dateOfIssue||
    (asset.haircut!==undefined&&Number(asset.haircut)!==Number(record.haircutPct))||
-   (snap&&['assetClass','unitValue','totalValue','quantity','availableQuantity','quoteBasis','marketPrice','denomination','sourceReference','cusip','issuingPrice','haircut','artId','name'].some(k=>k in snap&&snap[k]!==asset[k])))
+   (snap&&['assetClass','unitValue','totalValue','quantity','availableQuantity','quoteBasis','marketPrice','denomination','sourceReference','cusip','issuingPrice','haircut','artId','name',
+    'symbol','isin','wkn','registrarName','registrationType','termsUri','termsSha256','transferRestriction'].some(k=>k in snap&&snap[k]!==asset[k])))
   issueError('The current Treasury holding differs from the prepared token record.',409);
  validateCollateralQuantity(asset,record);
  return {asset,row};
@@ -76,13 +128,17 @@ export function solanaBooking(core){
    if(!r||r.status==='FAILED'){
     const {record,metadata,bookingId,positionId}=await readTerms();
     if(record?.id!==id||record.status!=='PREPARED'||record.solana?.mint||(!bookingId&&!positionId))issueError('Select a prepared Treasury token record.');
+    const t22=record.solana?.program==='token-2022';
     if(method==='GET'){
      const {asset,row}=await source(db,record,bookingId,positionId,metadata);
+     if(t22)token2022Terms(asset,record);
      const target=await solanaIssuanceWallet(db,row,r?.address_id);
      const wallets=target?[{id:target.id,address:target.address}]:[];
      return {id,status:'PREPARED',name:record.tokenName,volume:record.solana.volume,revision:asset.revision,sourceQuantity:asset.availableQuantity,sourceName:asset.name,wallets};
     }
     await mainnet(chain);
+    // A mint an earlier Token-2022 setup left on the chain is issued into, never written a second time.
+    const minted=t22&&r?.token_program==='token-2022'&&Boolean(readMint2022((await mintAt(chain,r.mint))?.value,r.mint));
     await core.operation(actor,'SIGN_ROLLING_SOLANA',{id,...body},key,async tx=>{
      await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['solana-rolling:'+id]);
      const prior=await readAttempt(tx,id,true);
@@ -92,35 +148,46 @@ export function solanaBooking(core){
      const wallet=await solanaIssuanceWallet(tx,row,prior?.address_id,true);
      if(!wallet||String(wallet.id)!==String(body.addressId))issueError('Review the existing Solana wallet registered for this holding.',409);
      const secret=decryptKey(wallet.encrypted_key,'wallet:'+row.user_id+':SOLANA',core.secretEnv);
-     const signed=await signMint(chain,record,wallet,secret);
-     if(prior)await tx.query('DELETE FROM '+table+" WHERE record_id=$1 AND status='FAILED'",[id]);
-     await tx.query('INSERT INTO '+table+`(record_id,token_name,position_id,source_quantity,address_id,wallet_address,mint,token_account,signature,transaction_base64,last_valid_height,status)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'SIGNED')`,[id,record.artId?record.tokenName:record.solana.name,row.position_id,asset.availableQuantity,wallet.address_id,wallet.public_address,signed.mint,signed.account,signed.signature,signed.wire,signed.height]);
+     const name=record.artId?record.tokenName:record.solana.name;
+     if(t22){
+      const terms=token2022Terms(asset,record),again=minted&&prior?.token_program==='token-2022'&&prior;
+      const signed=again?await signToken2022Issue(chain,prior,terms,wallet,secret):await signToken2022Setup(chain,id,terms,wallet,secret);
+      if(prior)await tx.query('DELETE FROM '+table+" WHERE record_id=$1 AND status='FAILED'",[id]);
+      await tx.query('INSERT INTO '+table+`(record_id,token_name,position_id,source_quantity,address_id,wallet_address,mint,token_account,token_program,token_terms,
+        setup_signature,setup_transaction_base64,setup_last_valid_height,signature,transaction_base64,last_valid_height,status)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,'token-2022',$9,$10,$11,$12,$13,$14,$15,$16)`,[id,name,row.position_id,asset.availableQuantity,wallet.address_id,wallet.public_address,
+       again?prior.mint:signed.mint,again?prior.token_account:signed.account,JSON.stringify(terms),
+       again?prior.setup_signature:signed.signature,again?prior.setup_transaction_base64:signed.wire,again?prior.setup_last_valid_height:signed.height,
+       again?signed.signature:null,again?signed.wire:null,again?signed.height:null,again?'SIGNED':'SETUP']);
+     }else{
+      const signed=await signMint(chain,record,wallet,secret);
+      if(prior)await tx.query('DELETE FROM '+table+" WHERE record_id=$1 AND status='FAILED'",[id]);
+      await tx.query('INSERT INTO '+table+`(record_id,token_name,position_id,source_quantity,address_id,wallet_address,mint,token_account,signature,transaction_base64,last_valid_height,status)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'SIGNED')`,[id,name,row.position_id,asset.availableQuantity,wallet.address_id,wallet.public_address,signed.mint,signed.account,signed.signature,signed.wire,signed.height]);
+     }
      // The dedicated units are already reserved in the Treasury; signing hands them from the converter amount to this issuance.
      const taken=await tx.query('UPDATE avis_core_v2.portfolio_positions SET converter_quantity=converter_quantity-$2,version=version+1 WHERE position_id=$1 AND converter_quantity>=$2 RETURNING position_id',[row.position_id,asset.availableQuantity]);
      if(!taken.rows.length)issueError('Refresh the Treasury holding before signing.',409);
-     return {id,mint:signed.mint,signature:signed.signature};
+     return {id};
     });
     r=await readAttempt(db,id);
    }
   }else if(body.action!=='refresh'||Object.keys(body).length!==1)issueError('Choose a booking action.');
   if(!r)issueError('Review the Solana wallet booking first.',409);
+  if(r.status==='SETUP')r=await settleSetup(core,actor,r);
   if(r.status==='SIGNED'){
    await mainnet(chain);
-   const opts={commitment:'finalized',encoding:'base64',maxSupportedTransactionVersion:0};
-   const receipt=await chain.request('SOLANA','getTransaction',[r.signature,opts]);
+   const receipt=await chain.request('SOLANA','getTransaction',[r.signature,FINALIZED]);
    let failed=receipt?.meta?.err!=null;
    if(!receipt){
     const height=await chain.request('SOLANA','getBlockHeight',[{commitment:'finalized'}]);
     if(height>Number(r.last_valid_height)){
-     // An RPC with pruned or delayed history can miss a successful signature. Never release
-     // backing while its mint exists, or while the signature is still known to be pending.
-     const status=await chain.request('SOLANA','getSignatureStatuses',[[r.signature],{searchTransactionHistory:true}]);
-     const valid=await chain.request('SOLANA','isBlockhashValid',[Transaction.from(Buffer.from(r.transaction_base64,'base64')).recentBlockhash,{commitment:'finalized'}]);
-     if(valid?.value===false&&Number.isSafeInteger(valid.context?.slot)){
-      const mint=await chain.request('SOLANA','getAccountInfo',[r.mint,{commitment:'finalized',minContextSlot:valid.context.slot,encoding:'base64'}]);
-      failed=status?.value?.[0]===null&&mint?.value===null;
-     }
+     // Never release backing while the supply exists: a classic issuance's mint exists only once it landed; a Token-2022
+     // setup made its mint before, so its supply tells. An unreadable mint counts as landed.
+     failed=await lapsed(chain,r.signature,r.transaction_base64,async slot=>{
+      const mint=await mintAt(chain,r.mint,slot);
+      return r.token_program==='token-2022'?readMint2022(mint?.value,r.mint)?.supply!==0n:mint?.value!==null;
+     });
     }else{
      const signature=await chain.request('SOLANA','sendTransaction',[r.transaction_base64,{encoding:'base64',preflightCommitment:'confirmed',maxRetries:3}]);
      if(signature!==r.signature)issueError('The RPC returned a different transaction signature.',502);
@@ -132,8 +199,7 @@ export function solanaBooking(core){
      const locked=await readAttempt(tx,id,true);
      if(locked.status!=='SIGNED'||locked.signature!==observed.signature)return {id};
      if(failed){
-      // A failed issuance hands its units back to the dedicated converter amount; they stay reserved in the Treasury.
-      await tx.query('UPDATE avis_core_v2.portfolio_positions SET converter_quantity=converter_quantity+$2,version=version+1 WHERE position_id=$1',[locked.position_id,locked.source_quantity]);
+      await giveBack(tx,locked);
       await tx.query('UPDATE '+table+" SET status='FAILED' WHERE record_id=$1",[id]);
      }else await book(core,tx,actor,locked,receipt);
      return {id};
@@ -153,7 +219,7 @@ export function solanaBooking(core){
 export async function recoverSolanaBookings(pool,refresh){
  const {rows}=await pool.query(`UPDATE ${table} SET next_check_at=now()+interval '1 minute'
   WHERE record_id IN (SELECT record_id FROM ${table} WHERE next_check_at<=now()
-   AND (status='SIGNED' OR (status='BOOKED' AND published_at IS NULL))
+   AND (status IN ('SETUP','SIGNED') OR (status='BOOKED' AND published_at IS NULL))
    ORDER BY next_check_at,record_id LIMIT 4 FOR UPDATE SKIP LOCKED) RETURNING record_id`);
  await Promise.all(rows.map(async({record_id:id})=>{
   try{await refresh(id);}catch(error){console.error(JSON.stringify({operation:'SOLANA_BOOKING_RECOVERY',record:id,code:error.code||'SOLANA_BOOKING_REFRESH'}));}
