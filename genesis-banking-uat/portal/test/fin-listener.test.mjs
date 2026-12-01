@@ -157,7 +157,7 @@ test('refused before any message is read: an address not whitelisted - every oth
  await listener.close(admin);
 });
 
-test('a message the bank does not take is refused with a message reject naming it, and the reason',async()=>{
+test('a message the bank does not act on is kept as it came, with why, and acknowledged (the bank owner: "All message type must be accepted")',async()=>{
  await peers.addAddress(admin,'EXAMPLE_PEER_A',{address:'127.0.0.1'});await listener.open(admin,{minutes:15});
  const other=fromPeer('INIT',{id:'PEERMSGOTHER'}).replace('<EvtCd>INIT</EvtCd>','<EvtCd>XYZ</EvtCd>');
  // A credit transfer is taken (step 1c) when it comes from the peer to the bank: this one is the bank's own, to the peer. A payment
@@ -167,11 +167,10 @@ test('a message the bank does not take is refused with a message reject naming i
  for(const [message,reason,reference] of [['HELLO','NOT_ISO20022','NONE'],[fromPeer('INIT',{from:'OTHRDEFFXXX',id:'PEERMSGHEADER'}),'HEADER','PEERMSGHEADER'],
   [fromPeer('INIT').replace('<EvtCd>INIT</EvtCd>','<EvtCd>TOOLONG</EvtCd>'),'SCHEMA','NONE'],[other,'OTHER_EVENT','PEERMSGOTHER'],[buildFinMessage(ours),'HEADER',ours.businessMessageId]]){
   const {answers}=await exchange([message]);
-  const read=await readPeerAnswer(answers[0],{localBic:PEER_A,peerBic:BANK,event:'INIT',businessMessageId:reference});
-  assert.deepEqual([read.status,read.type,read.code],['NAK','admi.002.001.01',reason],reason);
+  assert.deepEqual([value(answers[0],'MsgDefIdr'),value(answers[0],'EvtCd')],['admi.004.001.02','ACKN'],reason);
   await delivered();const [kept,answer]=(await rows()).slice(-2);
-  assert.deepEqual([kept.direction,kept.status,kept.error_code,kept.content],['IN','UNREAD',reason,message]);
-  assert.deepEqual([answer.direction,answer.status,answer.message_type,answer.event_code,answer.event_parameters],['OUT','DELIVERED','admi.002.001.01',reason,[reference]]);
+  assert.deepEqual([kept.direction,kept.status,kept.error_code,kept.content],['IN','RECEIVED',reason,message]);
+  assert.deepEqual([answer.direction,answer.status,answer.message_type,answer.event_code],['OUT','DELIVERED','admi.004.001.02','ACKN']);
   assert.equal((await peers.messages(admin,'EXAMPLE_PEER_A')).link.state,'NO_SESSION');
  }
  // The peer's payment status: taken, kept with its status, and acknowledged.
@@ -295,21 +294,18 @@ test('a peer\'s message to the bank\'s own ABIQ code is taken and answered from 
   assert.equal(value(answers[0],'BICFI'),abiq);
   const read=await readPeerAnswer(answers[0],{localBic:PEER_A,peerBic:abiq,event:'INIT',businessMessageId:value(init,'BizMsgIdr')});
   assert.deepEqual([read.status,read.code,read.parameters],['ACK','INIT',['READY']]);
-  // The licensed issuer's code is another institution's: refused, from the connector's BIC.
-  assert.equal(value(answers[1],'BICFI'),BANK);
-  const refused=await readPeerAnswer(answers[1],{localBic:PEER_A,peerBic:BANK,event:'INIT',businessMessageId:'PEERMSGNOTOURS'});
-  assert.deepEqual([refused.status,refused.code],['NAK','HEADER']);
-  // A message to the bank's ABIQ code with another bank as sender is refused by the bank as the message named it (review finding).
-  assert.equal(value(answers[2],'BICFI'),abiq);
-  assert.equal((await readPeerAnswer(answers[2],{localBic:PEER_A,peerBic:abiq,event:'INIT',businessMessageId:'PEERMSGSTRANGER'})).code,'HEADER');
+  // To the licensed issuer's code - another institution's - or from another bank as sender, the message is kept and acknowledged
+  // (every message is taken: the bank owner), from the connector's BIC or the ABIQ code it named.
+  assert.deepEqual([value(answers[1],'BICFI'),value(answers[1],'EvtCd')],[BANK,'ACKN']);
+  assert.deepEqual([value(answers[2],'BICFI'),value(answers[2],'EvtCd')],[abiq,'ACKN']);
   await delivered();
   assert.deepEqual((await rows()).slice(-6).map(row=>[row.direction,row.status,row.error_code]),
-   [['IN','RECEIVED',null],['OUT','DELIVERED',null],['IN','UNREAD','HEADER'],['OUT','DELIVERED',null],['IN','UNREAD','HEADER'],['OUT','DELIVERED',null]]);
-  // A code whose issuer no longer takes part in the ABIQ network is not the bank's.
+   [['IN','RECEIVED',null],['OUT','DELIVERED',null],['IN','RECEIVED','HEADER'],['OUT','DELIVERED',null],['IN','RECEIVED','HEADER'],['OUT','DELIVERED',null]]);
+  // A code whose issuer no longer takes part in the ABIQ network is not the bank's: kept and acknowledged.
   await pool.query('UPDATE avis_core_v2.abiq_network_participants SET is_active=false WHERE abiq_bic=$1',[abiq]);
   try{
    const {answers:[answer]}=await exchange([fromPeer('INIT',{to:abiq,id:'PEERMSGINACTIVE'})]);
-   assert.equal((await readPeerAnswer(answer,{localBic:PEER_A,peerBic:BANK,event:'INIT',businessMessageId:'PEERMSGINACTIVE'})).code,'HEADER');
+   assert.equal(value(answer,'EvtCd'),'ACKN');
   }finally{await pool.query('UPDATE avis_core_v2.abiq_network_participants SET is_active=true WHERE abiq_bic=$1',[abiq]);}
  }finally{
   await delivered();await listener.close(admin);
