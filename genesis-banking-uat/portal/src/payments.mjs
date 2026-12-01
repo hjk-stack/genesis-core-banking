@@ -4,6 +4,8 @@ import {linkAbiqBankRoute} from './avispay-core-accounts.mjs';
 import {normalizeIban} from './avispay-correspondent-mapping.mjs';
 import {buildPacs008,readIso20022} from './iso20022.mjs';
 import {assertNoCheckoutBankEntry} from './bank-entry-identity.mjs';
+import {PeerVault} from './peer-vault.mjs';
+import {custodyDetails,ticketTotal,validIsin} from '../public/custody-connections.mjs';
 const line=(accountId,direction,amount)=>({accountId,direction,amount});
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const terminal=s=>['ACCC','RJCT'].includes(s);
@@ -64,6 +66,58 @@ async function saveIncomingIntermediary(db,cashAccountId,intermediary,actorId){
  return id;
 }
 const zeroMoney=v=>/^0(?:\.0+)?$/.test(v)?0n:money(v);
+// A NOSTRO marked Custodial and its custody connections (public/custody-connections.mjs). The window sends the whole list of a
+// NOSTRO's connections; without a list, the saved connections stay as they are.
+const UUID=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const custodyConnections=list=>{
+ if(list===undefined||list===null)return null;
+ if(!Array.isArray(list)||list.length>20)fault('CUSTODY_FIELD','custody');
+ return list.map(item=>{
+  if(!item||typeof item!=='object'||Array.isArray(item))fault('CUSTODY_FIELD','custody');
+  const id=item.connectionId===undefined||item.connectionId===null||item.connectionId===''?null:String(item.connectionId).toLowerCase();
+  if(id&&!UUID.test(id))fault('CUSTODY_FIELD','custody');
+  const {details,problem}=custodyDetails(item.type,item.details);
+  if(problem)fault('CUSTODY_FIELD','custody');
+  const typed=item.type==='BROKER_API'?item.details?.apiKey:undefined,apiKey=typeof typed==='string'&&typed.trim()?typed.trim():null;
+  if(typed!==undefined&&typed!==null&&typeof typed!=='string'||apiKey&&(apiKey.length>512||/[\x00-\x1f\x7f]/.test(apiKey)))fault('CUSTODY_FIELD','custody');
+  // A new connection with nothing typed is no connection; a saved one keeps its place even with its fields cleared.
+  return id||apiKey||Object.keys(details).length?{id,saved:Boolean(id),type:item.type,details,apiKey}:null;
+ }).filter(Boolean);
+};
+// The new connection's name, from this request alone: a request sent again names the same connection and the same Key Vault secret.
+const connectionName=(...parts)=>{const h=digest(JSON.stringify(parts));return h.slice(0,8)+'-'+h.slice(8,12)+'-4'+h.slice(13,16)+'-'+(8+parseInt(h[16],16)%4).toString(16)+h.slice(17,20)+'-'+h.slice(20,32);};
+async function saveCustodyConnections(db,cashAccountId,custody,actorId){
+ const held=(await db.query(`SELECT connection_id,connection_type FROM avis_core_v2.nostro_custody_connections
+  WHERE cash_account_id=$1 AND is_active FOR UPDATE`,[cashAccountId])).rows;
+ const kept=new Set();
+ for(const [position,c] of custody.entries()){
+  const reference=c.apiKey?'KEYVAULT:custody-'+c.id:null;
+  if(c.saved){
+   const row=held.find(h=>h.connection_id===c.id);
+   if(!row||row.connection_type!==c.type)fault('CUSTODY_CONNECTION_NOT_FOUND','custody',404);
+   await db.query(`UPDATE avis_core_v2.nostro_custody_connections SET details=$3::jsonb,api_key_reference=COALESCE($4,api_key_reference),
+    position=$6,updated_by=$5,updated_at=now() WHERE connection_id=$1 AND cash_account_id=$2`,[c.id,cashAccountId,JSON.stringify(c.details),reference,actorId,position]);
+  }else await db.query(`INSERT INTO avis_core_v2.nostro_custody_connections
+   (connection_id,cash_account_id,connection_type,details,api_key_reference,created_by,position) VALUES($1,$2,$3,$4::jsonb,$5,$6,$7)`,
+   [c.id,cashAccountId,c.type,JSON.stringify(c.details),reference,actorId,position]);
+  kept.add(c.id);
+ }
+ // A connection taken out with its × stays on record, inactive: the tickets issued with it keep what they said.
+ for(const row of held)if(!kept.has(row.connection_id))await db.query(`UPDATE avis_core_v2.nostro_custody_connections
+  SET is_active=false,updated_by=$2,updated_at=now() WHERE connection_id=$1`,[row.connection_id,actorId]);
+}
+const ticketFigure=(value,field)=>{
+ if(typeof value!=='string'||!/^[0-9]{1,18}(\.[0-9]{1,18})?$/.test(value)||/^0+(?:\.0+)?$/.test(value))fault('INVALID_FIELD',field);
+ return value;
+};
+const ticketDate=(value,field)=>{
+ const day=typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)?new Date(value+'T00:00:00Z'):null;
+ if(!day||Number.isNaN(day.getTime())||day.toISOString().slice(0,10)!==value)fault('INVALID_FIELD',field);
+ return value;
+};
+const TICKET_COLUMNS=`t.ticket_id,t.ticket_number::text,t.cash_account_id,c.institution_name,t.side,t.isin,t.quantity::text,t.denomination::text,
+ t.price_basis,t.price::text,t.total::text,t.currency_code,to_char(t.trade_date,'YYYY-MM-DD') AS trade_date,
+ to_char(t.settlement_date,'YYYY-MM-DD') AS settlement_date,t.ssi,t.desk,t.created_at`;
 export class PaymentServer extends SovereignCore {
  async registerCashAccount(actor,input,key){
   text(input.institutionName,'institutionName',100);text(input.accountNumber,'accountNumber',128);
@@ -92,7 +146,33 @@ export class PaymentServer extends SovereignCore {
   const chosenAbiq=!input.abiqIban?null:text(input.abiqIban.replace(/\s+/g,''),'abiqIban',40).toUpperCase();
   if(correctedCurrency&&!/^[A-Z]{3}$/.test(correctedCurrency))fault('INVALID_FIELD','currency');
   if(chosenAbiq&&!/^TN[0-9]{2}AVIP[0-9]{18}$/.test(chosenAbiq))fault('INVALID_FIELD','abiqIban');
-  return this.operation(actor,'UPDATE_EXTERNAL_BANK_DIRECTORY',input,key,async db=>{
+  const custodial=input.custodial===undefined?null:typeof input.custodial==='boolean'?input.custodial:fault('INVALID_FIELD','currency');
+  const custody=custodyConnections(input.custody);
+  // What the bank records of this change holds no typed connection field as it was typed - a broker's key among them.
+  let recorded=Object.fromEntries(Object.entries(input).filter(([name])=>!/^custody-|^apiKey$/.test(name)));
+  if(custody){
+   custody.forEach((c,index)=>{if(!c.saved)c.id=connectionName(actor?.id,key,index,c.type,c.details);});
+   // A broker's API key goes into Azure Key Vault first, under its connection's name, and nowhere else: what the bank records of
+   // this change never holds it. A saved connection's key is written only when that connection is this NOSTRO's own broker API.
+   const keyed=custody.filter(c=>c.apiKey);
+   if(keyed.length){
+    if(!actor?.admin||!actor.id)fault('FORBIDDEN',null,403);
+    text(key,'idempotencyKey');
+    const saved=keyed.filter(c=>c.saved).map(c=>c.id);
+    if(saved.length){
+     const own=(await this.pool.query(`SELECT connection_id::text FROM avis_core_v2.nostro_custody_connections WHERE connection_id::text=ANY($1::text[])
+      AND cash_account_id::text=$2 AND connection_type='BROKER_API' AND is_active`,[saved,cashAccountId])).rows.map(row=>row.connection_id);
+     if(saved.some(id=>!own.includes(id)))fault('CUSTODY_CONNECTION_NOT_FOUND','custody',404);
+    }
+    this.custodyVault??=new PeerVault();
+    for(const c of keyed){
+     try{await this.custodyVault.put('custody-'+c.id,{apiKey:c.apiKey});}
+     catch(error){if(error.code==='PEER_VAULT')fault('CUSTODY_VAULT','custody',503);throw error;}
+    }
+   }
+   recorded={...recorded,custody:custody.map(({apiKey,...c})=>({...c,apiKey:Boolean(apiKey)}))};
+  }
+  return this.operation(actor,'UPDATE_EXTERNAL_BANK_DIRECTORY',recorded,key,async db=>{
    const old=(await db.query(`SELECT c.*,a.available_balance,a.locked_balance,a.owner_type,a.account_category
     FROM avis_core_v2.external_cash_accounts c
     JOIN avis_core_v2.ledger_accounts a ON a.account_id=c.ledger_account_id
@@ -135,11 +215,12 @@ export class PaymentServer extends SovereignCore {
    }else if(nextCurrency!==old.currency_code)preferred=null;
    const updated=(await db.query(`UPDATE avis_core_v2.external_cash_accounts
      SET institution_name=$2,bank_address=$3,account_name=$4,aba=$5,bank_reference=$6,
-      currency_code=$7,ledger_account_id=$8,preferred_abiq_iban=$9
-     WHERE cash_account_id=$1 AND is_active RETURNING cash_account_id`,
-     [cashAccountId,bankName,bankAddress,accountName,aba,reference,nextCurrency,nextLedger,preferred])).rows[0];
+      currency_code=$7,ledger_account_id=$8,preferred_abiq_iban=$9,custodial=COALESCE($10::boolean,custodial)
+     WHERE cash_account_id=$1 AND is_active RETURNING cash_account_id,custodial`,
+     [cashAccountId,bankName,bankAddress,accountName,aba,reference,nextCurrency,nextLedger,preferred,custodial])).rows[0];
    if(!updated)fault('NOSTRO_ACCOUNT_NOT_FOUND','cashAccountId',404);
    const intermediaryId=await saveIncomingIntermediary(db,cashAccountId,intermediary,actor.id);
+   if(custody)await saveCustodyConnections(db,cashAccountId,custody,actor.id);
    if(nextCurrency!==old.currency_code||preferred!==old.preferred_abiq_iban)
     await db.query(`INSERT INTO avis_core_v2.nostro_account_corrections
       (cash_account_id,previous_ledger_account_id,current_ledger_account_id,previous_currency,current_currency,
@@ -147,7 +228,40 @@ export class PaymentServer extends SovereignCore {
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
       [cashAccountId,old.ledger_account_id,nextLedger,old.currency_code,nextCurrency,
        old.iban_or_account_no,old.iban_or_account_no,old.preferred_abiq_iban,preferred,actor.id]);
-   return {id:cashAccountId,cashAccountId,intermediaryId,currency:nextCurrency,abiqIban:preferred};
+   return {id:cashAccountId,cashAccountId,intermediaryId,currency:nextCurrency,abiqIban:preferred,custodial:updated.custodial};
+  });
+ }
+ // A trade ticket of a Custodial NOSTRO, issued at its manual trade ticket desk with one of its SSIs for delivery. The bank works
+ // out the total; the ticket keeps the SSI and the desk as they are now and is never changed afterwards.
+ async createCustodyTicket(actor,input,key){
+  const cashAccountId=text(input.cashAccountId,'cashAccountId',36);
+  const connection=(value,field)=>{if(typeof value!=='string'||!UUID.test(value))fault('INVALID_FIELD',field);return value.toLowerCase();};
+  const deskId=connection(input.deskConnectionId,'deskConnectionId'),ssiId=connection(input.ssiConnectionId,'ssiConnectionId');
+  if(!['BUY','SELL'].includes(input.side))fault('INVALID_FIELD','side');
+  const isin=validIsin(input.isin);if(!isin)fault('INVALID_FIELD','isin');
+  const quantity=ticketFigure(input.quantity,'quantity'),denomination=ticketFigure(input.denomination,'denomination'),price=ticketFigure(input.price,'price');
+  if(!['PERCENT','UNIT'].includes(input.priceBasis))fault('INVALID_FIELD','priceBasis');
+  const tradeDate=ticketDate(input.tradeDate,'tradeDate'),settlementDate=ticketDate(input.settlementDate,'settlementDate');
+  if(settlementDate<tradeDate)fault('INVALID_FIELD','settlementDate');
+  return this.operation(actor,'CREATE_CUSTODY_TRADE_TICKET',input,key,async db=>{
+   const cash=(await db.query(`SELECT cash_account_id,currency_code,custodial FROM avis_core_v2.external_cash_accounts
+    WHERE cash_account_id::text=$1 AND is_active FOR SHARE`,[cashAccountId])).rows[0];
+   if(!cash)fault('NOSTRO_ACCOUNT_NOT_FOUND','cashAccountId',404);
+   if(!cash.custodial)fault('CUSTODY_NOT_CUSTODIAL','cashAccountId',409);
+   const own=async(id,type,field)=>(await db.query(`SELECT details FROM avis_core_v2.nostro_custody_connections
+    WHERE connection_id::text=$1 AND cash_account_id=$2 AND connection_type=$3 AND is_active FOR SHARE`,[id,cash.cash_account_id,type])).rows[0]
+    ||fault('CUSTODY_CONNECTION_NOT_FOUND',field,404);
+   const desk=await own(deskId,'TRADE_TICKET','deskConnectionId'),ssi=await own(ssiId,'SSI','ssiConnectionId');
+   const total=ticketTotal(quantity,denomination,price,input.priceBasis,cash.currency_code);
+   if(!/^[0-9]{1,18}\.[0-9]+$/.test(total)||/^0+\.0+$/.test(total))fault('CUSTODY_TICKET_TOTAL','price');
+   const row=(await db.query(`INSERT INTO avis_core_v2.custody_trade_tickets
+    (cash_account_id,desk_connection_id,ssi_connection_id,side,isin,quantity,denomination,price_basis,price,total,currency_code,
+     trade_date,settlement_date,ssi,desk,actor_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15::jsonb,$16)
+    RETURNING ticket_id`,[cash.cash_account_id,deskId,ssiId,input.side,isin,quantity,denomination,input.priceBasis,price,total,cash.currency_code,
+     tradeDate,settlementDate,JSON.stringify(ssi.details),JSON.stringify(desk.details),actor.id])).rows[0];
+   const ticket=(await db.query(`SELECT ${TICKET_COLUMNS} FROM avis_core_v2.custody_trade_tickets t
+    JOIN avis_core_v2.external_cash_accounts c USING(cash_account_id) WHERE t.ticket_id=$1`,[row.ticket_id])).rows[0];
+   return {id:row.ticket_id,ticket};
   });
  }
  async registerIntermediaryBank(actor,input,key){
@@ -350,7 +464,10 @@ export class PaymentServer extends SovereignCore {
        WHERE b.ledger_account_id=c.ledger_account_id AND b.primary_for_ledger LIMIT 1),
       (SELECT i.abiq_iban FROM avis_core_v2.abiq_account_identifiers i
        WHERE i.ledger_account_id=c.ledger_account_id LIMIT 1)) AS abiq_iban,
-    c.currency_code,c.is_active,
+    c.currency_code,c.is_active,c.custodial,
+    COALESCE((SELECT json_agg(json_build_object('connectionId',k.connection_id,'type',k.connection_type,'details',k.details,
+      'apiKey',k.api_key_reference IS NOT NULL) ORDER BY k.position,k.created_at,k.connection_id)
+     FROM avis_core_v2.nostro_custody_connections k WHERE k.cash_account_id=c.cash_account_id AND k.is_active),'[]'::json) AS custody_connections,
     COALESCE((SELECT json_agg(json_build_object(
       'intermediaryId',i.intermediary_id,'bankName',i.bank_name,'bankAddress',i.bank_address,
       'accountName',i.account_name,'aba',i.aba,'reference',i.reference,
@@ -376,6 +493,8 @@ export class PaymentServer extends SovereignCore {
     JOIN avis_core_v2.ledger_journals j USING(journal_id)
     LEFT JOIN avis_core_v2.nostro_manual_mirrors m ON m.journal_id=e.journal_id
     ORDER BY e.entry_id DESC LIMIT 300`,
+   custodytickets:`SELECT ${TICKET_COLUMNS} FROM avis_core_v2.custody_trade_tickets t
+    JOIN avis_core_v2.external_cash_accounts c USING(cash_account_id) ORDER BY t.created_at DESC,t.ticket_number DESC LIMIT 300`,
    nostrogateways:`SELECT gateway_code,display_name,gateway_category,is_active,clearing_account_id
     FROM avis_core_v2.payment_gateway_bridges ORDER BY gateway_code`,
    bankprofiles:`SELECT p.profile_id,c.display_name,p.protocol,p.local_bic,p.peer_bic,p.cash_account_id,a.currency_code,c.endpoint_url FROM avis_core_v2.bank_connector_profiles p JOIN avis_core_v2.platform_connectors c ON c.connector_code=p.profile_id JOIN avis_core_v2.external_cash_accounts a USING(cash_account_id) ORDER BY profile_id`,
