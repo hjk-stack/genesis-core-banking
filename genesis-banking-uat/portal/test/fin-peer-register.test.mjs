@@ -124,7 +124,7 @@ test('a peer server registered with its certificate login: its login only in Key
  assert.ok(asked.every(call=>!call.url.startsWith('https://elsewhere.example.test')));
 });
 
-test('a peer server over HTTPS with the user name and password its bank gave: sent with them (HTTP Basic), never over IP-to-IP',async()=>{
+test('a peer server over HTTPS with the user name and password its bank gave: sent with them (HTTP Basic); taken for IP-to-IP too',async()=>{
  const peers=new FinPeers(pool,{vault:vault()});received.length=0;
  const login={kind:'password',user:'example-user',password:'example-first-login',ca:certs.peer.cert};
  // The BIC as written, in small letters and with spaces, is kept as a BIC is written.
@@ -135,10 +135,22 @@ test('a peer server over HTTPS with the user name and password its bank gave: se
  assert.equal(sent.link.state,'READY');
  // The user name and password went as HTTP Basic authentication, and no signature without a shared secret.
  assert.deepEqual(received.map(item=>[item.peer,item.authorization,item.signature]),[['HTTPS','Basic '+Buffer.from('example-user:example-first-login').toString('base64'),null]]);
- // Over TLS the bank shows its certificate: a user name and password are refused there, and nothing is kept.
- const before=await counts(),stored=secrets.size;
- await assert.rejects(peers.register(admin,{name:'Example Peer Bank',bic:PEER_BIC,protocol:'IP_TO_IP',address:'127.0.0.1:'+tlsServer.address().port,login}),refused('FIN_REGISTER_LOGIN','login'));
- assert.deepEqual([await counts(),secrets.size],[before,stored]);
+ // A user name and password are free entering fields over any type (the bank owner): taken for IP-to-IP too, kept in Key Vault.
+ const stored=secrets.size,tlsPeer=await peers.register(admin,{name:'Example Peer Bank',bic:PEER_BIC,protocol:'IP_TO_IP',address:'127.0.0.1:'+tlsServer.address().port,login});
+ assert.deepEqual([tlsPeer.peers.find(item=>item.profileId===tlsPeer.profileId).transport,secrets.size],['TLS',stored+1]);
+});
+
+test('a peer server without a BIC or a login is registered and known by its IP address alone (the bank owner: "not all the banks having BIC", logins "free entering fields")',async()=>{
+ const peers=new FinPeers(pool,{vault:vault()}),stored=secrets.size;
+ const result=await peers.register(admin,{name:'Example Open Bank',protocol:'IP_TO_IP',address:'127.0.0.9:8443',login:{kind:'none'}});
+ const peer=result.peers.find(item=>item.profileId===result.profileId);
+ assert.deepEqual([peer.peerBic,peer.addresses,secrets.size],[null,['127.0.0.9'],stored]);
+ assert.equal((await pool.query('SELECT credential_reference FROM avis_core_v2.platform_connectors WHERE connector_code=$1',[result.profileId])).rows[0].credential_reference,'NONE');
+ // No login given at all, and a user name without a password: taken.
+ const without=await peers.register(admin,{name:'Example Plain Bank',bic:'',protocol:'BANK_API',address:'127.0.0.10:443'});
+ assert.equal(without.peers.find(item=>item.profileId===without.profileId).peerBic,null);
+ const userOnly=await peers.register(admin,{name:'Example User Bank',protocol:'BANK_API',address:'127.0.0.11:443',login:{kind:'password',user:'example-user',password:''}});
+ assert.equal(secrets.size,stored+1,userOnly.profileId);
 });
 
 test('nothing is registered or kept with a field wrong, a BIC that is none, or Key Vault out of reach - and only for a bank administrator',async()=>{
@@ -148,11 +160,11 @@ test('nothing is registered or kept with a field wrong, a BIC that is none, or K
  for(const [changes,code,field] of [[{name:' '},'INVALID_FIELD','name'],[{name:'x'.repeat(101)},'INVALID_FIELD','name'],[{protocol:'SFTP'},'INVALID_FIELD','protocol'],
   [{address:'bank.example.test:8443'},'INVALID_FIELD','address'],[{address:'127.0.0.1'},'INVALID_FIELD','address'],[{address:'127.0.0.1:70000'},'INVALID_FIELD','address'],
   [{address:'127.0.0.1:8443/path'},'INVALID_FIELD','address'],[{address:'999.1.1.1:8443'},'INVALID_FIELD','address'],
-  [{bic:undefined},'FIN_REGISTER_BIC','bic'],[{bic:''},'FIN_REGISTER_BIC','bic'],[{bic:'SMPLFRP'},'FIN_REGISTER_BIC','bic'],[{bic:'SMPLFRPPXX'},'FIN_REGISTER_BIC','bic'],
+  [{bic:'SMPLFRP'},'FIN_REGISTER_BIC','bic'],[{bic:'SMPLFRPPXX'},'FIN_REGISTER_BIC','bic'],
   [{bic:'SMPLFRPPXXXX'},'FIN_REGISTER_BIC','bic'],[{bic:'5MPLFRPPXXX'},'FIN_REGISTER_BIC','bic'],[{bic:'SMPL-FRPP'},'FIN_REGISTER_BIC','bic'],[{bic:42},'FIN_REGISTER_BIC','bic'],
-  [{login:{...certificateLogin(),ca:'not a certificate'}},'INVALID_FIELD','ca'],[{login:{...certificateLogin(),ca:''}},'INVALID_FIELD','ca'],
+  [{login:{...certificateLogin(),ca:'not a certificate'}},'INVALID_FIELD','ca'],
   [{login:{...certificateLogin(),key:certs.peer.key}},'INVALID_FIELD','cert'],[{login:{...certificateLogin(),secret:'short'}},'INVALID_FIELD','secret'],
-  [{protocol:'BANK_API',login:{kind:'password',user:'example:user',password:'x'}},'INVALID_FIELD','user'],[{protocol:'BANK_API',login:{kind:'password',user:'example-user',password:''}},'INVALID_FIELD','password'],
+  [{protocol:'BANK_API',login:{kind:'password',user:'example:user',password:'x'}},'INVALID_FIELD','user'],[{protocol:'BANK_API',login:{kind:'password',user:'example-user',password:'x\u0001'}},'INVALID_FIELD','password'],
   [{login:{kind:'token'}},'INVALID_FIELD','login']])
   await assert.rejects(peers.register(admin,body(changes)),refused(code,field),code+' '+JSON.stringify(changes).slice(0,80));
  await assert.rejects(peers.register(guest,body()),refused('FORBIDDEN',undefined,403));
@@ -173,8 +185,11 @@ test('a login in Key Vault is a connector\'s credentials: a certificate or a use
  for(const missing of ['KEYVAULT:fin-peer-unknown','KEYVAULT:other-app-secret','KEYVAULT:'])assert.throws(()=>connectorCredentials(missing),refused('CONNECTOR_CONFIGURATION',undefined,503));
  // A connector without a shared secret signs nothing: a message signed to the bank in its name is not taken.
  await assert.rejects(authenticateMessage(pool,'EXAMPLE',"POST",'/network/EXAMPLE/iso20022','<x/>',{},undefined),refused('MESSAGE_AUTHENTICATION',undefined,401));
- // Over TLS a user name and password never go.
- await assert.rejects(sendBankMessage({endpoint_url:'tls://127.0.0.1:'+tlsServer.address().port},'<x/>',{kind:'password',user:'u',password:'p'}),refused('CONNECTOR_CONFIGURATION'));
+ // Over TLS a user name and password never go in the frames: the bank connects without a certificate of its own, and a peer asking for
+ // one refuses the connection (the bank owner: logins are "free entering fields", over any type).
+ const framesBefore=received.length;
+ await assert.rejects(sendBankMessage({endpoint_url:'tls://127.0.0.1:'+tlsServer.address().port},'<x/>',{kind:'password',user:'u',password:'p'}));
+ assert.equal(received.length,framesBefore);
 });
 
 test('a refresh read to its end is what the bank holds: a login deleted, disabled, unreadable or broken in Key Vault goes; a failed refresh or a login written meanwhile changes nothing (review finding)',async()=>{
@@ -210,10 +225,11 @@ test('over HTTP: a signed-in bank administrator with FinTerminal access register
   const made=await post(body,{'x-csrf-token':csrf});assert.equal(made.status,200);
   const {profileId,peers}=await made.json();
   assert.deepEqual(peers.find(item=>item.profileId===profileId).addresses,['127.0.0.2']);
-  const refusedLogin=await post({...body,login:{kind:'password',user:'example-user',password:'example'}},{'x-csrf-token':csrf});
-  assert.equal(refusedLogin.status,422);assert.deepEqual(await refusedLogin.json().then(item=>[item.code,item.message,item.field]),['FIN_REGISTER_LOGIN','IP-to-IP takes the certificate login.','login']);
+  // A user name and password over IP-to-IP, and no BIC at all, are taken (the bank owner); a BIC written wrong is not.
+  const passwordLogin=await post({...body,bic:'',address:'127.0.0.3:8443',login:{kind:'password',user:'example-user',password:'example'}},{'x-csrf-token':csrf});
+  assert.equal(passwordLogin.status,200);
   const refusedBic=await post({...body,bic:'SMPLFRPP-X'},{'x-csrf-token':csrf});
-  assert.equal(refusedBic.status,422);assert.deepEqual(await refusedBic.json().then(item=>[item.code,item.message,item.field]),['FIN_REGISTER_BIC','Enter the bank\'s BIC: 8 or 11 letters and digits.','bic']);
+  assert.equal(refusedBic.status,422);assert.deepEqual(await refusedBic.json().then(item=>[item.code,item.message,item.field]),['FIN_REGISTER_BIC','A BIC has 8 or 11 letters and digits.','bic']);
  }finally{await new Promise(resolve=>server.close(resolve));}
 });
 
@@ -246,15 +262,17 @@ test('the register\'s popup: "+" beside the Peer Server opens it; registered, th
    ['name','bic','protocol','address','kind','ca','cert','key','secret','user','password']);
   assert.equal(field('bic').closest('label').querySelector('span').textContent,'Bank BIC');
   assert.deepEqual([...field('protocol').options].map(option=>option.textContent),['IP-to-IP','API','ISO 20022']);
-  // The login as the peer bank gave it: its certificate login, or its user name and password.
-  assert.deepEqual([...dialog.querySelectorAll('[data-fin-peer-register-login]')].map(part=>part.hidden),[false,true]);
+  // No login first (the bank owner: logins are "free entering fields"); the login as the peer bank gave it: its certificate login,
+  // or its user name and password.
+  assert.deepEqual([field('kind').value,...[...dialog.querySelectorAll('[data-fin-peer-register-login]')].map(part=>part.hidden)],['none',true,true]);
+  type('kind','certificate');assert.deepEqual([...dialog.querySelectorAll('[data-fin-peer-register-login]')].map(part=>part.hidden),[false,true]);
   type('kind','password');assert.deepEqual([...dialog.querySelectorAll('[data-fin-peer-register-login]')].map(part=>part.hidden),[true,false]);
   type('kind','certificate');
   // Refused: the reason in the popup, its field marked, what was written kept for the correction.
   type('name','Example Popup Bank');type('bic','SMPL');type('address','127.0.0.3');type('ca',certs.peer.cert);type('cert',certs.bank.cert);type('key',certs.bank.key);
   dialog.querySelector('[data-fin-peer-register-save]').click();
   await until(()=>!dialog.querySelector('[data-fin-peer-register-problem]').hidden,'the refusal');
-  assert.equal(dialog.querySelector('[data-fin-peer-register-problem]').textContent,'Enter the bank\'s BIC: 8 or 11 letters and digits.');
+  assert.equal(dialog.querySelector('[data-fin-peer-register-problem]').textContent,'A BIC has 8 or 11 letters and digits.');
   assert.equal(field('bic').getAttribute('aria-invalid'),'true');
   type('bic',PEER_BIC);dialog.querySelector('[data-fin-peer-register-save]').click();
   await until(()=>dialog.querySelector('[data-fin-peer-register-problem]').textContent==='Check this field.','the next refusal');

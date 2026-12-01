@@ -161,12 +161,11 @@ test('a message the bank does not take is refused with a message reject naming i
  await peers.addAddress(admin,'EXAMPLE_PEER_A',{address:'127.0.0.1'});await listener.open(admin,{minutes:15});
  const other=fromPeer('INIT',{id:'PEERMSGOTHER'}).replace('<EvtCd>INIT</EvtCd>','<EvtCd>XYZ</EvtCd>');
  // A credit transfer is taken (step 1c) when it comes from the peer to the bank: this one is the bank's own, to the peer. A payment
- // status is not taken.
+ // status is a gpi status, taken (below) - the bank owner: "must be accepting receiving GPI".
  const ours=exampleForm(),status=buildPaymentStatus({localBic:PEER_A,peerBic:BANK,businessMessageId:'PEERSTATUS0001',at:new Date(),original:'PEERMSG0001',
   endToEndId:'NOTPROVIDED',uetr:randomUUID(),status:'ACSC'});
  for(const [message,reason,reference] of [['HELLO','NOT_ISO20022','NONE'],[fromPeer('INIT',{from:'OTHRDEFFXXX',id:'PEERMSGHEADER'}),'HEADER','PEERMSGHEADER'],
-  [fromPeer('INIT').replace('<EvtCd>INIT</EvtCd>','<EvtCd>TOOLONG</EvtCd>'),'SCHEMA','NONE'],[other,'OTHER_EVENT','PEERMSGOTHER'],[buildFinMessage(ours),'HEADER',ours.businessMessageId],
-  [status,'NOT_SUPPORTED','NONE']]){
+  [fromPeer('INIT').replace('<EvtCd>INIT</EvtCd>','<EvtCd>TOOLONG</EvtCd>'),'SCHEMA','NONE'],[other,'OTHER_EVENT','PEERMSGOTHER'],[buildFinMessage(ours),'HEADER',ours.businessMessageId]]){
   const {answers}=await exchange([message]);
   const read=await readPeerAnswer(answers[0],{localBic:PEER_A,peerBic:BANK,event:'INIT',businessMessageId:reference});
   assert.deepEqual([read.status,read.type,read.code],['NAK','admi.002.001.01',reason],reason);
@@ -175,6 +174,11 @@ test('a message the bank does not take is refused with a message reject naming i
   assert.deepEqual([answer.direction,answer.status,answer.message_type,answer.event_code,answer.event_parameters],['OUT','DELIVERED','admi.002.001.01',reason,[reference]]);
   assert.equal((await peers.messages(admin,'EXAMPLE_PEER_A')).link.state,'NO_SESSION');
  }
+ // The peer's payment status: taken, kept with its status, and acknowledged.
+ {const {answers}=await exchange([status]);
+  assert.match(answers[0],/<EvtCd>ACKN<\/EvtCd>/);
+  await delivered();const [kept,answer]=(await rows()).slice(-2);
+  assert.deepEqual([kept.direction,kept.status,kept.message_type,kept.event_code,answer.message_type,answer.event_code],['IN','RECEIVED','pacs.002.001.10','ACSC','admi.004.001.02','ACKN']);}
  assert.deepEqual((await rows()).slice(-4).filter(row=>row.direction==='IN').map(row=>row.message_type),['pacs.008.001.08','pacs.002.001.10']);
  await listener.close(admin);
 });

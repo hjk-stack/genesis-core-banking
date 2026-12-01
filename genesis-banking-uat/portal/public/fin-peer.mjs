@@ -74,8 +74,8 @@ export function streamLine(message){
  return ['<<<',when,'PEER ANSWER NOT READ:',REASONS[message.error]||message.error||''].join(' ');
 }
 // The message each event starts with, for the chosen peer, as the specification writes it; changed by hand, it stays as written.
-const suggestion=(event,peer)=>!peer?'':{INIT:'HELLO '+peer.name+' // SESSION INIT '+peer.localBic+' -> '+peer.peerBic+' // READY FOR MANUAL PACS.008 DISPATCH',
- HEARTBEAT:'HEARTBEAT '+peer.localBic+' -> '+peer.peerBic,END:'END OF SESSION '+peer.localBic+' -> '+peer.peerBic}[event]||'';
+const suggestion=(event,peer)=>!peer?'':{INIT:'HELLO '+peer.name+' // SESSION INIT '+peer.localBic+' -> '+(peer.peerBic||peer.name)+' // READY FOR MANUAL PACS.008 DISPATCH',
+ HEARTBEAT:'HEARTBEAT '+peer.localBic+' -> '+(peer.peerBic||peer.name),END:'END OF SESSION '+peer.localBic+' -> '+(peer.peerBic||peer.name)}[event]||'';
 
 // onChosen: the Peer Server chosen, whenever it changes - Screen 1's Transact goes to it (fin-composer.mjs).
 export function createFinPeer({root=document,request,view=root.defaultView||globalThis,onRegistered=()=>{},onChosen=()=>{}}){
@@ -198,7 +198,7 @@ export function createFinPeer({root=document,request,view=root.defaultView||glob
    submitted.preventDefault();if(save.disabled)return;
    const value=name=>field(name).value,kind=value('kind');
    const body={name:value('name'),protocol:value('protocol'),bic:value('bic'),address:value('address'),
-    login:kind==='password'?{kind,user:value('user'),password:value('password'),ca:value('ca')}:{kind,ca:value('ca'),cert:value('cert'),key:value('key'),secret:value('secret')}};
+    login:kind==='none'?{kind,ca:value('ca')}:kind==='password'?{kind,user:value('user'),password:value('password'),ca:value('ca')}:{kind,ca:value('ca'),cert:value('cert'),key:value('key'),secret:value('secret')}};
    save.disabled=true;save.setAttribute('aria-busy','true');tell('');
    try{
     const result=await request('POST','/api/fin-terminal/peers',body);
