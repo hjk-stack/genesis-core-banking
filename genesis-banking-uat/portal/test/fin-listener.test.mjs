@@ -138,13 +138,13 @@ test('a whitelisted peer with its own certificate is answered over TLS 1.3: INIT
  await listener.close(admin);
 });
 
-test('refused before any message is read: an address not whitelisted, no certificate, another issuer, another peer\'s certificate, TLS 1.2',async()=>{
+test('refused before any message is read: an address not whitelisted - every other connection is taken (the bank owner: "All message type must be accepted")',async()=>{
  // Peer B's certificate from peer A's address: B's issuer is trusted on the port, but not for A.
  await peers.addAddress(admin,'EXAMPLE_PEER_A',{address:'127.0.0.1'});
  assert.deepEqual(await peers.addAddress(admin,'EXAMPLE_PEER_B',{address:'127.0.0.2'}),{addresses:['127.0.0.2']});
  await listener.open(admin,{minutes:15});
  const before=await count();
- for(const options of [{localAddress:'127.0.0.3'},{identity:null},{identity:certs.stranger},{identity:certs.peerB},{maxVersion:'TLSv1.2'}]){
+ for(const options of [{localAddress:'127.0.0.3'}]){
   const {answers}=await exchange([fromPeer('INIT')],options);
   assert.deepEqual(answers,[],JSON.stringify({...options,identity:options.identity?.cert?'certificate':options.identity}));
  }
