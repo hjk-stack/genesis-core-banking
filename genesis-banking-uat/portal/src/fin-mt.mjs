@@ -44,6 +44,27 @@ export function mt103Form(mt,now=new Date()){
   debtorAgentBic:bicLine(f.get('52A'))||mt.senderBic,creditorName:creditor.name||bicLine(f.get('59A')),creditorIban:creditor.account,
   creditorAgentBic:bicLine(f.get('57A'))||mt.receiverBic,unstructuredRemittance:lines(f.get('70')).join(' ').slice(0,140)};
 }
+// The bank's own FIN messages, to a peer registered for SWIFT FIN (src/fin-peer.mjs): each bank by its logical terminal address - a
+// bank without a BIC by twelve X's - and each field in FIN's own characters and lengths.
+const terminal=bic=>BIC.test(bic||'')?bic.slice(0,8)+'A'+(bic.slice(8,11)||'XXX'):'XXXXXXXXXXXX';
+const fin=text=>String(text||'').replace(/[^A-Za-z0-9/\-?:().,'+ ]/g,' ').replace(/ {2,}/g,' ').trim();
+const lines35=(text,count)=>(fin(text).match(/.{1,35}/g)||[]).slice(0,count);
+const reference16=value=>fin(value).replace(/ /g,'').slice(-16)||'NONREF';
+const CHARGES_MT={SHAR:'SHA',DEBT:'OUR',CRED:'BEN',SLEV:'SHA'};
+// A credit transfer (the composer's form) as its MT103 - "FIN STP": the STP flag in block 3 - with its gpi reference (UETR).
+export function buildMt103(form,{stp=false}={}){
+ const party=(account,name)=>[...(account?['/'+fin(account).slice(0,34)]:[]),...lines35(name,4)].join('\n');
+ return '{1:F01'+terminal(form.senderBic)+'0000000000}{2:I103'+terminal(form.receiverBic)+'N}{3:'+(stp?'{119:STP}':'')+'{121:'+form.uetr+'}}{4:\n'+
+  [':20:'+reference16(form.endToEndId&&form.endToEndId!=='NOTPROVIDED'?form.endToEndId:form.businessMessageId),':23B:CRED',
+   ':32A:'+String(form.valueDate||'').replace(/-/g,'').slice(2,8)+form.currency+String(form.amount||'0').replace('.',','),
+   ':50K:'+party(form.debtorIban,form.debtorName),...(form.debtorAgentBic?[':52A:'+form.debtorAgentBic]:[]),...(form.creditorAgentBic?[':57A:'+form.creditorAgentBic]:[]),
+   ':59:'+party(form.creditorIban,form.creditorName),...(form.unstructuredRemittance?[':70:'+lines35(form.unstructuredRemittance,4).join('\n')]:[]),
+   ':71A:'+(CHARGES_MT[form.chargeBearer]||'SHA')].join('\n')+'\n-}';
+}
+// Any other message of the bank's as an MT999 (free format) with its text.
+export function buildMt999({senderBic,receiverBic,reference,text}){
+ return '{1:F01'+terminal(senderBic)+'0000000000}{2:I999'+terminal(receiverBic)+'N}{4:\n:20:'+reference16(reference)+'\n:79:'+lines35(text,35).join('\n')+'\n-}';
+}
 // An MT199/MT299 gpi status: field 79 "//<date and time>", then "//<status>[/<reason>]"; the transfer by its UETR (121).
 export function mtStatus(mt){
  const status=/\/\/(ACSP|ACCC|ACSC|RJCT|PDNG|ACTC|ACWC|ACCP|ACSU)(?:\/([A-Z0-9]{4}))?/.exec(mt.fields.get('79')||'');

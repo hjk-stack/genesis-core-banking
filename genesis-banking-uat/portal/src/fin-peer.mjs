@@ -7,7 +7,7 @@ import {XMLParser} from 'fast-xml-parser';
 import {fault} from './core.mjs';
 import {sendPeerMessage,connectorCredentials,NO_LOGIN} from './payment-transport.mjs';
 import {HEAD,PACS008,PACS003,LIMITS,newMessageId,readFinMessage,normalizeForm,tolerantXml,buildFinMessage} from '../public/fin-message.mjs';
-import {isFinMessage,readMt,mt103Form,mtStatus} from './fin-mt.mjs';
+import {isFinMessage,readMt,mt103Form,mtStatus,buildMt103,buildMt999} from './fin-mt.mjs';
 import {ABIQ_ISSUER} from './avispay-core-accounts.mjs';
 import {ServerDOMParser} from './fin-xml.mjs';
 import {FinTerminal} from './fin-terminal.mjs';
@@ -231,7 +231,23 @@ const PEERS=`SELECT p.profile_id,p.protocol,c.display_name,c.endpoint_url,c.cred
  WHERE p.protocol IN ('IP_TO_IP','BANK_API','SWIFT_ISO20022') AND c.is_enabled AND (p.cash_account_id IS NULL OR a.is_active)`;
 const PROFILE=/^[A-Z0-9_]{1,35}$/;
 // A peer server registered in the FinTerminal: one of the three types, its bank named by its BIC.
-const REGISTER_PROTOCOLS=['IP_TO_IP','BANK_API','SWIFT_ISO20022'];
+// What a peer is registered as (the bank owner: "show as a selector in the registration and automated as accept all formattings"):
+// its kind, the connection the bank takes to it - found by itself, or the one chosen - and the format the bank writes to it. Whatever
+// a peer sends is taken in any format (src/fin-listener.mjs).
+const REGISTER_TYPES=Object.freeze({AUTO:['IP_TO_IP','tls'],IP_TO_IP:['IP_TO_IP','tls'],BANK_API:['BANK_API','https'],SWIFT_ISO20022:['SWIFT_ISO20022','https'],
+ FIN:['IP_TO_IP','fin'],FIN_STP:['IP_TO_IP','fin-stp'],SSH:['IP_TO_IP','ssh'],HTTPS:['BANK_API','https'],PLAIN:['IP_TO_IP','tcp']});
+const TRANSPORTS={'tls:':'TLS','https:':'HTTPS','ssh:':'SSH','tcp:':'PLAIN','fin:':'FIN','fin-stp:':'FIN STP'};
+// To a peer registered for SWIFT FIN the bank writes FIN (src/fin-mt.mjs): a credit transfer as its MT103 - STP where so registered -
+// a session message as an MT999 with its text; any other as it is.
+function asWritten(peer,xml){
+ const format=/^(fin|fin-stp):/.exec(peer.endpoint_url||'')?.[1];if(!format)return xml;
+ try{
+  if(xml.includes(NAMESPACE+PACS008))return buildMt103(readFinMessage(xml,ServerDOMParser).form,{stp:format==='fin-stp'});
+  if(xml.includes(NAMESPACE+ADMI004)){const pick=name=>new RegExp('<'+name+'>([^<]*)</'+name+'>').exec(xml)?.[1]||'';
+   return buildMt999({senderBic:peer.local_bic,receiverBic:peer.peer_bic,reference:pick('BizMsgIdr'),text:pick('EvtCd')+' '+pick('EvtDesc')});}
+ }catch{}
+ return xml;
+}
 const BIC=/^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/;
 // The X.509 certificates of a PEM bundle that read as certificates.
 const certificateBlocks=bundle=>(String(bundle||'').match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g)||[])
@@ -243,7 +259,7 @@ const OWN_ABIQ=`SELECT i.abiq_code FROM avis_core_v2.abiq_issuers i JOIN avis_co
 // The peer's address as it was written: a port only where one was given - the bank owner: "You can't Mount a port form a sender
 // server as you dont know what they have".
 const peerOf=(row,addresses=[])=>{let url=null;try{url=new URL(row.endpoint_url);}catch{}return {profileId:row.profile_id,name:row.display_name,protocol:row.protocol,address:url?url.hostname+(url.port?':'+url.port:''):'',
- transport:url?.protocol==='tls:'?'TLS':'HTTPS',localBic:row.local_bic,peerBic:row.peer_bic,currency:row.currency_code,addresses};};
+ transport:TRANSPORTS[url?.protocol]||'TLS',localBic:row.local_bic,peerBic:row.peer_bic,currency:row.currency_code,addresses};};
 // A message still being sent a minute on (the transport gives up after 15 seconds) was never finished: its result is unknown.
 const stale=alias=>`${alias}.status='SENDING' AND ${alias}.updated_at<now()-interval '1 minute'`;
 const MESSAGES=`SELECT m.*,${stale('m')} AS stale,EXISTS(SELECT 1 FROM avis_core_v2.fin_terminal_peer_messages a WHERE a.answer_to=m.message_id) AS answered
@@ -350,8 +366,8 @@ export class FinPeers{
   const text=value=>typeof value==='string'?value.replace(/[\x00-\x1f\x7f]+/g,' ').trim():'';
   // DOMESTIC there names a domestic server, which has none ("This is not needed as a BIC as it is a domestic server").
   const written=text(body?.bic).replace(/\s+/g,'').toUpperCase(),bic=BIC.test(written)&&written!=='DOMESTIC'?written:'';
-  const protocol=REGISTER_PROTOCOLS.includes(body?.protocol)?body.protocol:'IP_TO_IP';
-  const endpoint=this.#endpoint(protocol,body?.address),login=this.#login(body?.login);
+  const [protocol,scheme]=REGISTER_TYPES[body?.protocol]||REGISTER_TYPES.AUTO;
+  const endpoint=this.#endpoint(scheme,body?.address),login=this.#login(body?.login);
   const name=[...(text(body?.name)||text(body?.address)||written||'Peer Server')].slice(0,100).join('');
   const slug=name.toUpperCase().replace(/[^A-Z0-9]+/g,'_').replace(/^_+|_+$/g,'').slice(0,20).replace(/_+$/,'')||'PEER';
   const profileId='FIN_'+slug+'_'+randomBytes(3).toString('hex').toUpperCase(),secret='fin-peer-'+profileId.toLowerCase().replaceAll('_','-');
@@ -373,14 +389,15 @@ export class FinPeers{
   return {profileId,peers:await this.list(actor)};
  }
  // The peer server's address as it was written - an IP address or a name, its port where it is known (the bank owner: "I dont know
- // the port"), a path where it has one: over TLS for IP-to-IP, over HTTPS for API and ISO 20022. Without a port the bank finds it when
- // it connects (src/payment-transport.mjs); an IP address is whitelisted for the listening port; what cannot be read is no address.
- #endpoint(protocol,value){
+ // the port"), a path where it has one, with the scheme of the connection it is registered for (REGISTER_TYPES). Without a port the bank
+ // finds it when it connects (src/payment-transport.mjs); an IP address is whitelisted for the listening port; what cannot be read is
+ // no address.
+ #endpoint(scheme,value){
   const written=typeof value==='string'?value.trim().replace(/^[A-Za-z][A-Za-z0-9+.-]*:\/\//,''):'';
   const match=isIP(written)?[written,written]:/^(\[[^\]\s\/]+\]|[^\s:\/\[\]@?#]+)(?::(\d{1,5}))?(\/\S*)?$/.exec(written);
   const host=match?match[1].replace(/^\[|\]$/g,''):'',port=Number(match?.[2]),address=isIP(host)?plainAddress(host):null;
   if(!host)return {url:null,address:null};
-  try{return {url:new URL((protocol==='IP_TO_IP'?'tls://':'https://')+(isIP(host)===6?'['+host+']':host)+(port>=1&&port<=65535?':'+port:'')+(match[3]||'')).href,address};}
+  try{return {url:new URL(scheme+'://'+(isIP(host)===6?'['+host+']':host)+(port>=1&&port<=65535?':'+port:'')+(match[3]||'')).href,address};}
   catch{return {url:null,address};}
  }
  // The login the peer bank gave - the bank owner chose "Both": a certificate login (the peer's own issuer, the certificate and key
@@ -427,7 +444,7 @@ export class FinPeers{
     VALUES($1,$2,'OUT',$3,$4,$5,$6,$7,'SENDING',$8,$9)`,[messageId,peer.profile_id,ADMI004,businessMessageId,code,parameters,text||null,xml,String(actor.id)]);
   });
   let answer=null,error=null;
-  try{answer=await this.transmit(peer,xml,credentials,{minVersion:'TLSv1.3'});}catch(failure){error=diagnostic(failure);}
+  try{answer=await this.transmit(peer,asWritten(peer,xml),credentials,{minVersion:'TLSv1.3'});}catch(failure){error=diagnostic(failure);}
   // An answer is kept as it came; text cannot hold a zero byte.
   const received=typeof answer==='string'&&answer.length?answer.replaceAll('\0',''):null;
   const read=received&&await readPeerAnswer(received,{localBic:peer.local_bic,peerBic:peer.peer_bic,event:body.event,businessMessageId,own:await this.#own()});
@@ -517,7 +534,7 @@ export class FinPeers{
  // Over TLS 1.3, as the specification's connector; an answer as it came - text cannot hold a zero byte - or why none came.
  async #deliver(peer,xml,credentials){
   let answer=null,error=null;
-  try{answer=await this.transmit(peer,xml,credentials,{minVersion:'TLSv1.3'});}catch(failure){error=diagnostic(failure);}
+  try{answer=await this.transmit(peer,asWritten(peer,xml),credentials,{minVersion:'TLSv1.3'});}catch(failure){error=diagnostic(failure);}
   return {received:typeof answer==='string'&&answer.length?answer.replaceAll('\0',''):null,error};
  }
  // Screen 1's Debit: the composer's direct debit (pacs.003) under the debtor's mandate, sent to their bank's Peer Server with the
