@@ -5,7 +5,7 @@ import {readFile} from 'node:fs/promises';
 import {validateXML} from 'xmllint-wasm';
 import {XMLParser} from 'fast-xml-parser';
 import {fault} from './core.mjs';
-import {sendBankMessage,connectorCredentials,NO_LOGIN} from './payment-transport.mjs';
+import {sendPeerMessage,connectorCredentials,NO_LOGIN} from './payment-transport.mjs';
 import {HEAD,PACS008,PACS003,LIMITS,newMessageId,readFinMessage,normalizeForm,tolerantXml,buildFinMessage} from '../public/fin-message.mjs';
 import {isFinMessage,readMt,mt103Form,mtStatus} from './fin-mt.mjs';
 import {ABIQ_ISSUER} from './avispay-core-accounts.mjs';
@@ -282,7 +282,7 @@ const debitOf=row=>({uetr:row.uetr,status:row.status,peerStatus:row.peer_status,
  debtorName:row.debtor_name,debtorAccount:row.debtor_account,mandateId:row.mandate_id,wallet:row.token_wallet_account_id!==null,fourEyes:row.four_eyes,checkers:row.checkers});
 
 export class FinPeers{
- constructor(pool,{send=sendBankMessage,credentials=connectorCredentials,terminal=new FinTerminal(pool),access=new FinAccess(pool),vault=new PeerVault()}={}){
+ constructor(pool,{send=sendPeerMessage,credentials=connectorCredentials,terminal=new FinTerminal(pool),access=new FinAccess(pool),vault=new PeerVault()}={}){
   this.pool=pool;this.transmit=send;this.credentials=credentials;this.terminal=terminal;this.access=access;this.vault=vault;
  }
  #administrator(actor){if(!actor?.admin)fault('FORBIDDEN',null,403);}

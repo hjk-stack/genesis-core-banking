@@ -1,6 +1,7 @@
 import https from 'node:https';
 import tls from 'node:tls';
-import {isIP} from 'node:net';
+import net,{isIP} from 'node:net';
+import {Client as SshClient} from 'ssh2';
 import {createHash,createHmac,randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import {fault} from './core.mjs';
 import {VAULT_REFERENCE,peerLogin} from './peer-vault.mjs';
@@ -59,13 +60,74 @@ export async function sendBankMessage(profile,body,credentials,{minVersion='TLSv
  });
  // Over TLS the bank shows its certificate where it has one for the peer; a user name and password have no place in the frames.
  if(url.protocol!=='tls:')fault('CONNECTOR_CONFIGURATION');
+ return exchangeFrames(tls.connect({...tlsOptions,host,port:Number(url.port||443)}),'secureConnect',body);
+}
+// One framed message out and its framed answer back (two bytes of length, then the message), over TLS or - plain IP - without it. A
+// server answering with HTTP is an HTTPS server, not a framed one (PEER_SPEAKS_HTTP): what it took was never a message.
+function exchangeFrames(socket,ready,body){
  return new Promise((resolve,reject)=>{
-  const socket=tls.connect({...tlsOptions,host,port:Number(url.port||443)});let received=Buffer.alloc(0),finished=false;
+  let received=Buffer.alloc(0),finished=false;
   const deadline=setTimeout(()=>socket.destroy(new Error('BANK_TIMEOUT')),15000);socket.once('close',()=>clearTimeout(deadline));
   socket.setTimeout(15000,()=>socket.destroy(new Error('BANK_TIMEOUT')));
-  socket.on('secureConnect',()=>socket.write(frame(body)));
-  socket.on('data',chunk=>{received=Buffer.concat([received,chunk]);if(received.length>65537)return socket.destroy(new Error('RESPONSE_TOO_LARGE'));if(received.length<2)return;const size=received.readUInt16BE();if(!size||received.length>size+2)return socket.destroy(new Error('INVALID_FRAME'));if(received.length===size+2){finished=true;resolve(received.subarray(2).toString('utf8'));socket.end();}});
+  socket.on(ready,()=>socket.write(frame(body)));
+  socket.on('data',chunk=>{received=Buffer.concat([received,chunk]);
+   if(received.length>=5&&received.subarray(0,5).toString('latin1')==='HTTP/')return socket.destroy(Object.assign(new Error('PEER_SPEAKS_HTTP'),{code:'PEER_SPEAKS_HTTP'}));
+   if(received.length>65537)return socket.destroy(new Error('RESPONSE_TOO_LARGE'));if(received.length<2)return;const size=received.readUInt16BE();if(!size||received.length>size+2)return socket.destroy(new Error('INVALID_FRAME'));if(received.length===size+2){finished=true;resolve(received.subarray(2).toString('utf8'));socket.end();}});
   socket.on('error',reject);socket.on('end',()=>{if(!finished)reject(new Error('INCOMPLETE_BANK_RESPONSE'));});
+ });
+}
+// The bank owner: "when there is a IP address then the system must find the way supporting the connection" - "Yes SSH". What a peer's
+// address answers, found before anything is sent: an SSH server speaks first ("SSH-"); a TLS server answers a TLS hello (its alert
+// too: it speaks TLS); anything else - quiet, or plain bytes back - takes plain IP.
+export function probePeer(host,port,{banner=400,timeout=3000}={}){
+ return new Promise(resolve=>{
+  const socket=net.connect({host,port});let settled=false,wait=null;
+  const done=kind=>{if(settled)return;settled=true;clearTimeout(wait);socket.destroy();resolve(kind);};
+  socket.setTimeout(timeout,()=>done('UNREACHABLE'));socket.once('error',()=>done('UNREACHABLE'));
+  socket.once('data',chunk=>done(chunk.toString('latin1').startsWith('SSH-')?'SSH':'PLAIN'));
+  socket.once('connect',()=>{wait=setTimeout(()=>{if(settled)return;settled=true;socket.destroy();tlsHello(host,port,timeout).then(resolve);},banner);});
+ });
+}
+function tlsHello(host,port,timeout){
+ return new Promise(resolve=>{
+  const socket=tls.connect({host,port,rejectUnauthorized:false,...(isIP(host)?{}:{servername:host})});let settled=false;
+  const done=kind=>{if(!settled){settled=true;socket.destroy();resolve(kind);}};
+  socket.setTimeout(timeout,()=>done('PLAIN'));socket.once('secureConnect',()=>done('TLS'));
+  socket.once('error',error=>done(/^ERR_SSL_(?!WRONG_VERSION_NUMBER)/.test(error?.code||'')||/alert/i.test(error?.message||'')?'TLS':'PLAIN'));
+ });
+}
+// A FinTerminal peer's message over the way its address answers: SSH (SFTP); its registered TLS or HTTPS - an HTTP server reached as a
+// framed one is reached again over HTTPS; or plain IP, never for a peer registered with its issuer or a certificate login (no way down
+// from TLS for a peer known by its certificate).
+export async function sendPeerMessage(profile,body,credentials,options={},{probe=probePeer,send=sendBankMessage,sftp=sendOverSftp,plain=sendPlain}={}){
+ const url=new URL(profile.endpoint_url),host=url.hostname.replace(/^\[|\]$/g,''),port=Number(url.port||443);
+ const found=await probe(host,port);
+ if(found==='SSH')return sftp(url,body,credentials);
+ if(found==='PLAIN'&&!credentials.ca&&!credentials.cert)return plain(host,port,body);
+ try{return await send(profile,body,credentials,options);}
+ catch(error){
+  if(error?.code!=='PEER_SPEAKS_HTTP')throw error;
+  return send({...profile,endpoint_url:'https://'+url.host+'/'},body,credentials,options);
+ }
+}
+export function sendPlain(host,port,body){return exchangeFrames(net.connect({host,port}),'connect',body);}
+// Over SSH the message is put as a file on the peer's server (SFTP): in the folder its address names, its business message id the
+// file's name, with the user name and password the peer gave. SFTP has no answer of its own: the peer's status comes on the listening
+// port. The peer's host key is taken as it is shown.
+export function sendOverSftp(url,body,credentials,{timeout=15000}={}){
+ const host=url.hostname.replace(/^\[|\]$/g,''),port=Number(url.port||22),folder=decodeURIComponent(url.pathname||'').replace(/\/+$/,'');
+ const name=(/<BizMsgIdr>([A-Za-z0-9._-]{1,35})<\/BizMsgIdr>/.exec(body)?.[1]||'message-'+Date.now())+'.xml';
+ return new Promise((resolve,reject)=>{
+  const client=new SshClient();let settled=false;
+  const finish=(error,value)=>{if(settled)return;settled=true;clearTimeout(deadline);client.end();error?reject(error):resolve(value);};
+  const deadline=setTimeout(()=>finish(Object.assign(new Error('BANK_TIMEOUT'),{code:'BANK_TIMEOUT'})),timeout);
+  client.on('ready',()=>client.sftp((error,sftp)=>{
+   if(error)return finish(error);
+   const stream=sftp.createWriteStream((folder?folder+'/':'')+name);
+   stream.on('error',finish);stream.on('close',()=>finish(null,null));stream.end(body);
+  }));
+  client.on('error',finish);
+  client.connect({host,port,username:credentials.user||'anonymous',...(credentials.password?{password:credentials.password}:{}),readyTimeout:timeout,hostVerifier:()=>true});
  });
 }
 const recoverable = "o.status<>'ACKNOWLEDGED' AND (t.iso_status IN ('ACCC','RJCT') OR (o.status='SENDING' AND (o.lease_until IS NULL OR o.lease_until<=now())))";
