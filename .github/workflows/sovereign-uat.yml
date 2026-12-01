@@ -15,18 +15,12 @@ permissions:
   contents: read
 jobs:
   verify:
-    runs-on: ubuntu-24.04
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: avispay_ci
-          POSTGRES_PASSWORD: avispay_ci
-          POSTGRES_DB: avispay_ci
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd "pg_isready -U avispay_ci"
-          --health-interval 5s --health-timeout 5s --health-retries 12
+    # The owner: "Remove all testing from GitHub" and "You dont need an extra test engine for the bank": this test runs only on
+    # the AVIS Azure test engines that also test avis.land - avis-test-cloud for main, claude/* and cloud/* branches,
+    # avis-test-gptchat for every other branch. GitHub only switches it on and off: this repository's variable
+    # AVIS_CLOUD_TEST_RUNNER or AVIS_GPTCHAT_TEST_RUNNER set to offline switches that channel off. Fork PRs never run on AVIS hardware.
+    if: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association))) && ((github.ref_name == 'main' || startsWith(github.head_ref || github.ref_name, 'claude/') || startsWith(github.head_ref || github.ref_name, 'cloud/')) && vars.AVIS_CLOUD_TEST_RUNNER != 'offline' || !(github.ref_name == 'main' || startsWith(github.head_ref || github.ref_name, 'claude/') || startsWith(github.head_ref || github.ref_name, 'cloud/')) && vars.AVIS_GPTCHAT_TEST_RUNNER != 'offline') }}
+    runs-on: ${{ (github.ref_name == 'main' || startsWith(github.head_ref || github.ref_name, 'claude/') || startsWith(github.head_ref || github.ref_name, 'cloud/')) && 'avis-test-cloud' || 'avis-test-gptchat' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -63,6 +57,16 @@ jobs:
           node --check public/crypto-workspace.mjs
           python3 -m py_compile ../azure/deploy-sovereign.py ../azure/verify-existing-crypto.py
           python3 -m unittest discover -s ../azure -p 'test_*.py'
+      # No extra container (the owner: "with not extra container installation"): the engines' image carries PostgreSQL 17,
+      # and this job starts its own private database as the job's user. It ends with the job.
+      - name: Start this job's own PostgreSQL 17
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PGDATA="$RUNNER_TEMP/postgres"
+          initdb -D "$PGDATA" -U avispay_ci -A trust --no-instructions >/dev/null
+          pg_ctl -D "$PGDATA" -l "$RUNNER_TEMP/postgres.log" -o "-c listen_addresses=localhost -c port=5432 -c unix_socket_directories=$RUNNER_TEMP" -w start
+          createdb -h localhost -p 5432 -U avispay_ci avispay_ci
       - name: Verify sovereign banking on PostgreSQL
         working-directory: genesis-banking-uat/portal
         env:
@@ -71,12 +75,11 @@ jobs:
           export AVIS_TRADING_TEST_PYTHON="$(command -v python)"
           env -i PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 TZ=UTC "$AVIS_TRADING_TEST_PYTHON" -I -c 'import nautilus_trader; print(nautilus_trader.__version__)'
           npm test
-      - name: Build banking application container
-        run: docker build -t avispay-sovereign:ci genesis-banking-uat/portal
+      # The container image is built by the deploy job below, on GitHub's machine: the test engines run no Docker.
       - name: Verify payment popup layout in Chromium
         working-directory: genesis-banking-uat/portal
         run: |
-          npx playwright install --with-deps chromium
+          npx playwright install chromium
           node --test test-browser/*.mjs
       - name: Save trading test layout evidence
         if: always()
@@ -96,7 +99,8 @@ jobs:
           retention-days: 7
   deploy:
     needs: verify
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.deploy_existing_uat)
+    # Runs when the test passed or was switched off, never after a failed test.
+    if: ${{ !cancelled() && (needs.verify.result == 'success' || needs.verify.result == 'skipped') && (github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.deploy_existing_uat)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     concurrency:

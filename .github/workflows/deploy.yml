@@ -18,14 +18,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-and-deploy:
-    runs-on: ubuntu-24.04
-    permissions:
-      id-token: write
-      contents: read
+  test:
+    # The owner: "Remove all testing from GitHub": this test runs only on the AVIS Azure test engine avis-test-cloud, which
+    # also tests avis.land. GitHub only switches it on and off: this repository's variable AVIS_CLOUD_TEST_RUNNER set to
+    # offline switches it off. Its deployment, below, stays on GitHub's machine: it holds the Azure sign-in, which the test
+    # engines never get.
+    if: ${{ vars.AVIS_CLOUD_TEST_RUNNER != 'offline' }}
+    runs-on: avis-test-cloud
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -56,6 +60,26 @@ jobs:
           done
           cat /tmp/genesis-start.log
           exit 1
+
+  build-and-deploy:
+    needs: test
+    # Deploys when the test passed or was switched off, never after a failed test.
+    if: ${{ !cancelled() && (needs.test.result == 'success' || needs.test.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+
+      - name: Install application dependencies
+        run: npm install --omit=dev --no-audit --no-fund
 
       - name: Authenticate to Azure with GitHub OIDC
         uses: azure/login@v2
