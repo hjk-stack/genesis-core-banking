@@ -5,8 +5,8 @@ import {readFile} from 'node:fs/promises';
 import {validateXML} from 'xmllint-wasm';
 import {XMLParser} from 'fast-xml-parser';
 import {fault} from './core.mjs';
-import {sendBankMessage,connectorCredentials} from './payment-transport.mjs';
-import {HEAD,PACS008,PACS003,LIMITS,newMessageId,readFinMessage,normalizeForm} from '../public/fin-message.mjs';
+import {sendBankMessage,connectorCredentials,NO_LOGIN} from './payment-transport.mjs';
+import {HEAD,PACS008,PACS003,LIMITS,newMessageId,readFinMessage,normalizeForm,tolerantXml} from '../public/fin-message.mjs';
 import {ABIQ_ISSUER} from './avispay-core-accounts.mjs';
 import {ServerDOMParser} from './fin-xml.mjs';
 import {FinTerminal} from './fin-terminal.mjs';
@@ -50,11 +50,12 @@ async function passes(xml,type){
 }
 
 const esc=value=>String(value).replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&apos;'}[c]));
-const institution=bic=>'<FIId><FinInstnId><BICFI>'+esc(bic)+'</BICFI></FinInstnId></FIId>';
+// A bank by its BIC, or - a peer registered without one (the bank owner: "not all the banks having BIC") - by its name.
+const institution=(bic,name)=>'<FIId><FinInstnId>'+(bic?'<BICFI>'+esc(bic)+'</BICFI>':name?'<Nm>'+esc([...String(name)].slice(0,140).join(''))+'</Nm>':'')+'</FinInstnId></FIId>';
 const stamp=at=>at.toISOString().slice(0,19)+'Z';
 // The bank's message to the peer in its envelope: the business application header from this bank to the peer, then the document.
-const enveloped=({localBic,peerBic,businessMessageId,at},type,document)=>['<?xml version="1.0" encoding="UTF-8"?>','<Envelope>',
- '  <AppHdr xmlns="'+NAMESPACE+HEAD+'">','    <Fr>'+institution(localBic)+'</Fr>','    <To>'+institution(peerBic)+'</To>',
+const enveloped=({localBic,peerBic,peerName,businessMessageId,at},type,document)=>['<?xml version="1.0" encoding="UTF-8"?>','<Envelope>',
+ '  <AppHdr xmlns="'+NAMESPACE+HEAD+'">','    <Fr>'+institution(localBic)+'</Fr>','    <To>'+institution(peerBic,peerName)+'</To>',
  '    <BizMsgIdr>'+esc(businessMessageId)+'</BizMsgIdr>','    <MsgDefIdr>'+type+'</MsgDefIdr>','    <CreDt>'+stamp(at)+'</CreDt>','  </AppHdr>',
  '  <Document xmlns="'+NAMESPACE+type+'">',...document.map(line=>'    '+line),'  </Document>','</Envelope>',''].join('\n');
 export function buildSessionMessage({event,text,...head}){
@@ -85,14 +86,16 @@ const sameBank=(one,two)=>typeof one==='string'&&typeof two==='string'&&(one.len
 // A message is to this bank when it names the connector's own BIC, or the bank's own ABIQ code - AVIS Bank Intelligence, the
 // bank's IBAN system, which a peer may know the bank by (the bank owner: "Yes, accept messages to our ABIQ code too"). The bank
 // as the message names it, or null.
-const namedBank=(header,localBic,own)=>{const to=header.To?.FIId?.FinInstnId?.BICFI;return sameBank(to,localBic)?localBic:own.find(code=>sameBank(to,code))||null;};
+// A message naming no bank by BIC came on the bank's own connection: it is to this bank.
+const namedBank=(header,localBic,own)=>{const to=header.To?.FIId?.FinInstnId?.BICFI;if(!to)return localBic;return sameBank(to,localBic)?localBic:own.find(code=>sameBank(to,code))||null;};
 export async function readPeerAnswer(xml,{localBic,peerBic,event,businessMessageId,own=[]}){
  if(/<!DOCTYPE|<!ENTITY|<\?xml-stylesheet/i.test(xml))return {status:'UNREAD',reason:'NOT_ISO20022'};
+ xml=tolerantXml(xml);
  const type=[ADMI004,ADMI002].find(type=>xml.includes(NAMESPACE+type));
  if(!type)return {status:'UNREAD',reason:'NOT_ISO20022'};
  if(!(await passes(xml,type)))return {status:'UNREAD',type,reason:'SCHEMA'};
  const parsed=parser.parse(xml),message=parsed.Envelope||parsed,header=message.AppHdr,document=message.Document;
- if(header&&(!sameBank(header.Fr?.FIId?.FinInstnId?.BICFI,peerBic)||!namedBank(header,localBic,own)||header.MsgDefIdr!==type))return {status:'UNREAD',type,reason:'HEADER'};
+ if(header&&(peerBic&&!sameBank(header.Fr?.FIId?.FinInstnId?.BICFI,peerBic)||!namedBank(header,localBic,own)||header.MsgDefIdr!==type))return {status:'UNREAD',type,reason:'HEADER'};
  const said={type,businessMessageId:header?.BizMsgIdr||null};
  if(type===ADMI004){
   const notified=document.SysEvtNtfctn.EvtInf,sent=SESSION_EVENTS[event],answer={...said,code:notified.EvtCd,parameters:notified.EvtParam||[],text:notified.EvtDesc||null};
@@ -108,11 +111,12 @@ export async function readPeerAnswer(xml,{localBic,peerBic,event,businessMessage
 // original: the kind of message sent, where its report must name it so (review finding: a Debit's status names a direct debit).
 export async function readPeerStatus(xml,{localBic,peerBic,businessMessageId,uetr,own=[],original=null}){
  if(/<!DOCTYPE|<!ENTITY|<\?xml-stylesheet/i.test(xml))return {status:'UNREAD',reason:'NOT_ISO20022'};
+ xml=tolerantXml(xml);
  const type=[PACS002,ADMI002].find(type=>xml.includes(NAMESPACE+type));
  if(!type)return {status:'UNREAD',reason:'NOT_ISO20022'};
  if(!(await passes(xml,type)))return {status:'UNREAD',type,reason:'SCHEMA'};
  const parsed=parser.parse(xml),message=parsed.Envelope||parsed,header=message.AppHdr,document=message.Document;
- if(header&&(!sameBank(header.Fr?.FIId?.FinInstnId?.BICFI,peerBic)||!namedBank(header,localBic,own)||header.MsgDefIdr!==type))return {status:'UNREAD',type,reason:'HEADER'};
+ if(header&&(peerBic&&!sameBank(header.Fr?.FIId?.FinInstnId?.BICFI,peerBic)||!namedBank(header,localBic,own)||header.MsgDefIdr!==type))return {status:'UNREAD',type,reason:'HEADER'};
  const said={type,businessMessageId:header?.BizMsgIdr||null};
  if(type===ADMI002){
   const reject=document[ADMI002],named=reject.RltdRef.Ref===businessMessageId;
@@ -136,6 +140,7 @@ export async function readPeerStatus(xml,{localBic,peerBic,businessMessageId,uet
 const EVENT_OF=Object.fromEntries(Object.entries(SESSION_EVENTS).map(([event,{code}])=>[code,event]));
 export async function readPeerMessage(xml,{localBic,peerBic,own=[]}){
  if(/<!DOCTYPE|<!ENTITY|<\?xml-stylesheet/i.test(xml))return {status:'UNREAD',reason:'NOT_ISO20022'};
+ xml=tolerantXml(xml);
  const type=[ADMI004,PACS008].find(type=>xml.includes(NAMESPACE+type));
  if(!type){
   const other=[...xml.matchAll(/urn:iso:std:iso:20022:tech:xsd:([a-z]{4}\.\d{3}\.\d{3}\.\d{2})/g)].map(match=>match[1]).find(type=>type!==HEAD);
@@ -146,7 +151,7 @@ export async function readPeerMessage(xml,{localBic,peerBic,own=[]}){
  const bank=header?namedBank(header,localBic,own):null;
  // A message to the bank refused for its header is refused by the bank as the message named it (review finding); a transfer comes
  // with its header.
- if(header?!sameBank(header.Fr?.FIId?.FinInstnId?.BICFI,peerBic)||!bank||header.MsgDefIdr!==type:type===PACS008)
+ if(header?peerBic&&!sameBank(header.Fr?.FIId?.FinInstnId?.BICFI,peerBic)||!bank||header.MsgDefIdr!==type:type===PACS008)
   return {status:'UNREAD',type,businessMessageId:header?.BizMsgIdr||null,reason:'HEADER',to:bank};
  if(type===PACS008){
   // One credit transfer per message (review finding: a batch's other transfers would go unanswered).
@@ -310,20 +315,23 @@ export class FinPeers{
   this.#administrator(actor);
   const name=typeof body?.name==='string'?body.name.trim():'';
   if(!name||[...name].length>100||/[\x00-\x1f\x7f]/.test(name))fault('INVALID_FIELD','name');
+  // The BIC where the bank has one - the bank owner: "not all the banks having BIC, remove that check. Must be optional".
   const bic=typeof body?.bic==='string'?body.bic.replace(/\s+/g,'').toUpperCase():'';
-  if(!BIC.test(bic))fault('FIN_REGISTER_BIC','bic');
+  if(bic&&!BIC.test(bic)||body?.bic!==undefined&&body?.bic!==null&&typeof body.bic!=='string')fault('FIN_REGISTER_BIC','bic');
   if(!REGISTER_PROTOCOLS.includes(body?.protocol))fault('INVALID_FIELD','protocol');
-  const endpoint=this.#endpoint(body.protocol,body.address),login=this.#login(body.protocol,body.login);
+  const endpoint=this.#endpoint(body.protocol,body.address),login=this.#login(body.login);
   const slug=name.toUpperCase().replace(/[^A-Z0-9]+/g,'_').replace(/^_+|_+$/g,'').slice(0,20).replace(/_+$/,'')||'PEER';
   const profileId='FIN_'+slug+'_'+randomBytes(3).toString('hex').toUpperCase(),secret='fin-peer-'+profileId.toLowerCase().replaceAll('_','-');
-  await this.vault.put(secret,login);
+  // A login only where the peer bank gave one (the bank owner: "when we are in listening there is no logon Name or passwords. All these
+  // must be free entering fields"): without one, nothing goes to Key Vault and the peer is known by its IP address.
+  if(login)await this.vault.put(secret,login);
   const client=await this.pool.connect();
   try{
    await client.query('BEGIN');
    await client.query('INSERT INTO avis_core_v2.platform_connectors(connector_code,display_name,is_enabled,endpoint_url,credential_reference) VALUES($1,$2,true,$3,$4)',
-    [profileId,name,endpoint.url,'KEYVAULT:'+secret]);
+    [profileId,name,endpoint.url,login?'KEYVAULT:'+secret:NO_LOGIN]);
    await client.query("INSERT INTO avis_core_v2.bank_connector_profiles(profile_id,cash_account_id,protocol,local_bic,peer_bic,operations) VALUES($1,NULL,$2,$3,$4,'{}')",
-    [profileId,body.protocol,ABIQ_ISSUER.abiqCode,bic]);
+    [profileId,body.protocol,ABIQ_ISSUER.abiqCode,bic||null]);
    await client.query('INSERT INTO avis_core_v2.fin_terminal_peer_addresses(profile_id,address,created_by) VALUES($1,$2,$3)',[profileId,endpoint.address,String(actor.id)]);
    await client.query('INSERT INTO avis_core_v2.operation_audit(actor_id,operation,resource_id) VALUES($1,$2,$3)',[String(actor.id),'FIN_PEER_REGISTERED',profileId]);
    await client.query('COMMIT');
@@ -342,26 +350,30 @@ export class FinPeers{
  // The login the peer bank gave - the bank owner chose "Both": a certificate login (the peer's own issuer, the certificate and key
  // the bank shows, a shared secret where requests are signed), or a user name and password, which a server over HTTPS takes (its
  // issuer where the peer has its own). Over TLS (IP-to-IP) the bank shows its certificate.
- #login(protocol,value){
+ #login(value){
+  if(value===undefined||value===null)return null;
   const pem=field=>typeof value?.[field]==='string'&&value[field].length<=20000?value[field].trim():'';
-  const issuers=certificateBlocks(pem('ca'));
+  const issuers=certificateBlocks(pem('ca')),ca=issuers.length?{ca:issuers.join('\n')}:{};
   if(pem('ca')&&!issuers.length)fault('INVALID_FIELD','ca');
+  // None given: the peer's own issuer alone, where it gave one, or nothing.
+  const none=()=>issuers.length?{kind:'none',...ca}:null;
+  if(value?.kind==='none')return none();
   if(value?.kind==='certificate'){
    const cert=pem('cert'),key=pem('key'),secret=typeof value.secret==='string'?value.secret:'';
-   if(!issuers.length)fault('INVALID_FIELD','ca');
+   if(!cert&&!key&&!secret)return none();
    if(!cert||!key)fault('INVALID_FIELD','cert');
    try{tls.createSecureContext({cert,key});}catch{fault('INVALID_FIELD','cert');}
    if(secret&&(Buffer.byteLength(secret)<32||Buffer.byteLength(secret)>1024||/[\x00-\x1f\x7f]/.test(secret)))fault('INVALID_FIELD','secret');
-   return {kind:'certificate',ca:issuers.join('\n'),cert,key,...(secret?{hmacSecret:secret}:{})};
+   return {kind:'certificate',...ca,cert,key,...(secret?{hmacSecret:secret}:{})};
   }
+  // A user name, a password or both, over any of the three types.
   if(value?.kind==='password'){
-   if(protocol==='IP_TO_IP')fault('FIN_REGISTER_LOGIN','login');
    const user=typeof value.user==='string'?value.user.trim():'',password=typeof value.password==='string'?value.password:'';
-   if(!user||[...user].length>256||/[:\x00-\x1f\x7f]/.test(user))fault('INVALID_FIELD','user');
-   if(!password||[...password].length>256||/[\x00-\x1f\x7f]/.test(password))fault('INVALID_FIELD','password');
-   return {kind:'password',user,password,...(issuers.length?{ca:issuers.join('\n')}:{})};
+   if([...user].length>256||/[:\x00-\x1f\x7f]/.test(user))fault('INVALID_FIELD','user');
+   if([...password].length>256||/[\x00-\x1f\x7f]/.test(password))fault('INVALID_FIELD','password');
+   return user||password?{kind:'password',user,password,...ca}:none();
   }
-  fault('INVALID_FIELD','login');
+ fault('INVALID_FIELD','login');
  }
  async messages(actor,profileId){
   this.#administrator(actor);
@@ -376,7 +388,7 @@ export class FinPeers{
   if(typeof body?.event!=='string'||!Object.hasOwn(SESSION_EVENTS,body.event))fault('INVALID_FIELD','event');
   const text=this.#text(body.text),peer=await this.#peer(profileId),credentials=this.credentials(peer.credential_reference);
   const at=new Date(),businessMessageId=newMessageId(at),{code,parameters}=SESSION_EVENTS[body.event];
-  const xml=buildSessionMessage({localBic:peer.local_bic,peerBic:peer.peer_bic,businessMessageId,event:body.event,text,at});
+  const xml=buildSessionMessage({localBic:peer.local_bic,peerBic:peer.peer_bic,peerName:peer.display_name,businessMessageId,event:body.event,text,at});
   if(!(await passes(xml,ADMI004)))fault('INVALID_FIELD','text');
   const messageId=randomUUID();
   await underConnectorLock(this.pool,async db=>{
@@ -437,7 +449,7 @@ export class FinPeers{
   this.#administrator(actor);
   const peer=await this.#peer(profileId),credentials=this.credentials(peer.credential_reference),message=await this.terminal.transactable(actor,body);
   if(message.form.senderBic!==peer.local_bic)fault('FIN_TRANSACT_SENDER','senderBic',409);
-  if(message.form.receiverBic!==peer.peer_bic)fault('FIN_TRANSACT_RECEIVER','receiverBic',409);
+  if(peer.peer_bic&&message.form.receiverBic!==peer.peer_bic)fault('FIN_TRANSACT_RECEIVER','receiverBic',409);
   await this.#recover();
   const check=await this.access.check(person,body);
   if(message.direction==='DEBIT')return this.#debit(actor,person,peer,credentials,check,message);
@@ -582,7 +594,7 @@ export class FinPeers{
  async receive(profileId,xml){
   const peer=await this.#peer(profileId),received=String(xml).replaceAll('\0','');
   const read=await readPeerMessage(received,{localBic:peer.local_bic,peerBic:peer.peer_bic,own:await this.#own()});
-  const at=new Date(),head={localBic:read.to||peer.local_bic,peerBic:peer.peer_bic,businessMessageId:newMessageId(at),at};
+  const at=new Date(),head={localBic:read.to||peer.local_bic,peerBic:peer.peer_bic,peerName:peer.display_name,businessMessageId:newMessageId(at),at};
   const transfer=read.status==='RECEIVED'&&read.type===PACS008?read.transfer:null;
   const messageId=randomUUID(),answerId=randomUUID();
   let answer;

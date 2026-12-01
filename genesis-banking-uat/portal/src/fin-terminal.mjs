@@ -8,7 +8,7 @@ import {cryptoLedgerAccount} from './crypto/rolling-ledger.mjs';
 import {SUSPENSE_PREFIX,suspenseAccount,suspenseWalletOf,bookSuspense} from './crypto-suspense.mjs';
 import {MetaMaskPricing} from './metamask-pricing.mjs';
 import {CheckoutTender} from './checkout-crypto-tender.mjs';
-import {FIELDS,LIMITS,HEAD,PACS008,PACS003,blankForm,buildFinMessage,normalizeForm,fieldProblems,defaultNostro} from '../public/fin-message.mjs';
+import {FIELDS,LIMITS,HEAD,PACS008,PACS003,blankForm,buildFinMessage,normalizeForm,fieldProblems,defaultNostro,tolerantXml} from '../public/fin-message.mjs';
 
 // The FinTerminal's composer on the server: requested by the bank owner with the FinTerminal ISO 20022 specification,
 // screen 1 "FIN - ISO 20022 Composer". A message is checked against the official schemas (schemas/head.001.001.02.xsd from
@@ -232,7 +232,8 @@ export class FinTerminal{
    // A Debit collects into the chosen account, as an incoming transfer arrives there. Incoming, the chosen account's bank is also the
    // message's receiver (AppHdr To, InstdAgt) - review finding.
    const [iban,bic]=incoming||debit?['creditorIban','creditorAgentBic']:['debtorIban','debtorAgentBic'];
-   if(form[iban]!==row.abiq_iban||form[bic]!==row.abiq_bic||incoming&&form.receiverBic!==row.abiq_bic)
+   // A BIC is compared where the message gives one: not all banks have one (the bank owner).
+   if(form[iban]!==row.abiq_iban||form[bic]&&form[bic]!==row.abiq_bic||incoming&&form.receiverBic&&form.receiverBic!==row.abiq_bic)
     fault(incoming?'FIN_CREDITOR_MISMATCH':debit?'FIN_DEBIT_CREDITOR_MISMATCH':'FIN_BOOKING_MISMATCH','bookingAccountId',409);
   }
   if(selection.nostroAccountId){
@@ -292,7 +293,7 @@ export class FinTerminal{
  }
  async validate(actor,body){
   this.#administrator(actor);
-  const form=this.#form(body?.form),checked=await validateFinMessage(body?.xml,form.messageType);
+  const form=this.#form(body?.form),checked=await validateFinMessage(typeof body?.xml==='string'?tolerantXml(body.xml):body?.xml,form.messageType);
   const problems=fieldProblems(form).map(problem=>problem.field+': '+problem.message);
   if(await this.#uetrTaken(this.pool,form.uetr,typeof body?.draftId==='string'&&UETR.test(body.draftId)?body.draftId:null))problems.push('uetr: already used by another payment or draft.');
   return {valid:checked.valid&&!problems.length,errors:[...problems,...checked.errors]};
@@ -552,7 +553,7 @@ export class FinTerminal{
   const account=(await this.pool.query(BOOKING+' AND a.account_id=$2 AND a.currency_code=$3',[RECEIVING_OWNERS,bookingAccountId,'EUR'])).rows[0];
   if(!account)fault('FIN_BOOKING_ACCOUNT','bookingAccountId',409);
   const nostro=(await this.pool.query(NOSTRO+' WHERE cash_account_id=$1 AND currency_code=$2 AND is_active',[peer.cash_account_id,'EUR'])).rows[0];
-  if(!nostro||!fitsSettlement(nostro)||nostro.bic_code&&nostro.bic_code.toUpperCase()!==peer.peer_bic)fault('FIN_WIRE_NOSTRO','profileId',409);
+  if(!nostro||!fitsSettlement(nostro)||nostro.bic_code&&peer.peer_bic&&nostro.bic_code.toUpperCase()!==peer.peer_bic)fault('FIN_WIRE_NOSTRO','profileId',409);
   const form=normalizeForm({...blankForm(at),uetr,senderBic:peer.local_bic,receiverBic:peer.peer_bic,currency:'EUR',amount,settlement:'INDA',
    settlementAccount:settlementNumber(nostro.iban_or_account_no),debtorName:account.institution_name,debtorIban:account.abiq_iban,debtorAgentBic:account.abiq_bic,
    creditorName,creditorIban,creditorAgentBic:peer.peer_bic,unstructuredRemittance:'INTERBANK-IP-DISPATCH'});

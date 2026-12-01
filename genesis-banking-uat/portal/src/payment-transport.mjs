@@ -10,12 +10,16 @@ const canonical=(method,path,time,nonce,body)=>[method,path,time,nonce,hash(body
 // server registered in the FinTerminal has its login in Azure Key Vault (src/peer-vault.mjs) - the bank owner chose "Both": a
 // certificate login (the certificate and key the bank shows, the peer's own issuer, a shared secret where requests are signed), or
 // the user name and password the peer bank gave.
+// A peer server registered without a login (the bank owner: logins are "free entering fields"): known by its IP address alone.
+export const NO_LOGIN='NONE';
 export function connectorCredentials(reference,env=process.env){
+ if(reference===NO_LOGIN)return {kind:'none'};
  const vaulted=VAULT_REFERENCE.exec(reference||'');
  if(vaulted){
   const login=peerLogin(vaulted[1]);
   if(login?.kind==='certificate'&&typeof login.cert==='string'&&typeof login.key==='string'&&(login.hmacSecret===undefined||typeof login.hmacSecret==='string'&&Buffer.byteLength(login.hmacSecret)>=32))return login;
-  if(login?.kind==='password'&&typeof login.user==='string'&&login.user&&typeof login.password==='string'&&login.password)return login;
+  if(login?.kind==='password'&&typeof login.user==='string'&&typeof login.password==='string'&&(login.user||login.password))return login;
+  if(login?.kind==='none')return login;
   fault('CONNECTOR_CONFIGURATION',null,503);
  }
  if(!/^AVIS_CONNECTOR_[A-Z0-9_]+$/.test(reference||''))fault('CONNECTOR_CONFIGURATION',null,503);
@@ -42,7 +46,7 @@ export function frame(payload){const data=Buffer.from(payload);if(!data.length||
 export async function sendBankMessage(profile,body,credentials,{minVersion='TLSv1.2'}={}){
  const url=new URL(profile.endpoint_url),host=url.hostname.replace(/^\[|\]$/g,''),password=credentials.kind==='password';
  // A server known by its IP address is checked against that address: RFC 6066 gives a server name to a host name only.
- const tlsOptions={...(password?{}:{cert:credentials.cert,key:credentials.key}),ca:credentials.ca||undefined,minVersion,rejectUnauthorized:true,...(isIP(host)?{}:{servername:host})};
+ const tlsOptions={...(credentials.cert&&credentials.key?{cert:credentials.cert,key:credentials.key}:{}),ca:credentials.ca||undefined,minVersion,rejectUnauthorized:true,...(isIP(host)?{}:{servername:host})};
  if(url.protocol==='https:')return new Promise((resolve,reject)=>{
   // The user name and password a peer bank gave go as HTTP Basic authentication (RFC 7617); a shared secret signs the request.
   const headers={'content-type':'application/xml','content-length':Buffer.byteLength(body),...(credentials.hmacSecret?signRequest('POST',url.pathname+url.search,body,credentials.hmacSecret):{}),
@@ -53,8 +57,8 @@ export async function sendBankMessage(profile,body,credentials,{minVersion='TLSv
    res.on('end',()=>{if(res.statusCode<200||res.statusCode>=300)return reject(new Error('BANK_HTTP_'+res.statusCode));resolve(Buffer.concat(parts).toString('utf8'));});res.on('error',reject);
   });const deadline=setTimeout(()=>req.destroy(new Error('BANK_TIMEOUT')),15000);req.once('close',()=>clearTimeout(deadline));req.setTimeout(15000,()=>req.destroy(new Error('BANK_TIMEOUT')));req.on('error',reject);req.end(body);
  });
- // Over TLS the bank shows its certificate: a user name and password have no place there.
- if(url.protocol!=='tls:'||password)fault('CONNECTOR_CONFIGURATION');
+ // Over TLS the bank shows its certificate where it has one for the peer; a user name and password have no place in the frames.
+ if(url.protocol!=='tls:')fault('CONNECTOR_CONFIGURATION');
  return new Promise((resolve,reject)=>{
   const socket=tls.connect({...tlsOptions,host,port:Number(url.port||443)});let received=Buffer.alloc(0),finished=false;
   const deadline=setTimeout(()=>socket.destroy(new Error('BANK_TIMEOUT')),15000);socket.once('close',()=>clearTimeout(deadline));

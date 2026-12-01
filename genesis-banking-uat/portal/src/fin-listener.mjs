@@ -104,7 +104,9 @@ export class FinListener{
  }
  async #start(){
   let own,server;
-  try{own=listenerCredentials(this.env);server=tls.createServer({cert:own.cert,key:own.key,ca:this.issuers,requestCert:true,rejectUnauthorized:true,minVersion:'TLSv1.3'});}
+  try{own=listenerCredentials(this.env);// A peer registered without a login connects without a certificate (the bank owner: "when we are in listening there is no logon
+  // Name or passwords"); one registered with its issuer still shows a certificate that issuer signed (#identify).
+  server=tls.createServer({cert:own.cert,key:own.key,ca:this.issuers,requestCert:true,rejectUnauthorized:false,minVersion:'TLSv1.3'});}
   catch{this.failure='LISTENER_CONFIGURATION';return;}
   // An address not whitelisted is let go before its TLS handshake.
   server.on('connection',socket=>{
@@ -152,8 +154,9 @@ export class FinListener{
  async #identify(socket){
   const address=plainAddress(socket.remoteAddress);if(!this.allowed.has(address))return null;
   const rows=(await this.pool.query(PEER_ADDRESSES+' AND host(w.address)=$1 ORDER BY p.profile_id',[address])).rows;
-  for(const row of rows){let ca;try{ca=this.credentials(row.credential_reference).ca;}catch{continue;}if(issuedBy(socket,ca))return row;}
-  return null;
+  // A peer with its own issuer is the one whose issuer signed the certificate shown; otherwise the peer with none, by its address alone.
+  const known=rows.flatMap(row=>{try{return [{row,ca:this.credentials(row.credential_reference).ca||null}];}catch{return [];}});
+  return known.find(item=>item.ca&&socket.authorized&&issuedBy(socket,item.ca))?.row||known.find(item=>!item.ca)?.row||null;
  }
  // The port the listener is bound to (a test asks for any free one).
  boundPort(){return this.server?.address()?.port??null;}
