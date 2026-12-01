@@ -240,8 +240,8 @@ const certificateBlocks=bundle=>(String(bundle||'').match(/-----BEGIN CERTIFICAT
 // (src/abiq-interface.mjs) - never the code of an issuer the bank licensed (review finding).
 const OWN_ABIQ=`SELECT i.abiq_code FROM avis_core_v2.abiq_issuers i JOIN avis_core_v2.abiq_network_participants p USING(participant_code)
  WHERE i.participant_code=$1 AND p.abiq_bic=i.abiq_code AND p.is_active`;
-const peerOf=(row,addresses=[])=>{const url=new URL(row.endpoint_url);return {profileId:row.profile_id,name:row.display_name,protocol:row.protocol,address:url.hostname+':'+(url.port||'443'),
- transport:url.protocol==='tls:'?'TLS':'HTTPS',localBic:row.local_bic,peerBic:row.peer_bic,currency:row.currency_code,addresses};};
+const peerOf=(row,addresses=[])=>{let url=null;try{url=new URL(row.endpoint_url);}catch{}return {profileId:row.profile_id,name:row.display_name,protocol:row.protocol,address:url?url.hostname+':'+(url.port||'443'):'',
+ transport:url?.protocol==='tls:'?'TLS':'HTTPS',localBic:row.local_bic,peerBic:row.peer_bic,currency:row.currency_code,addresses};};
 // A message still being sent a minute on (the transport gives up after 15 seconds) was never finished: its result is unknown.
 const stale=alias=>`${alias}.status='SENDING' AND ${alias}.updated_at<now()-interval '1 minute'`;
 const MESSAGES=`SELECT m.*,${stale('m')} AS stale,EXISTS(SELECT 1 FROM avis_core_v2.fin_terminal_peer_messages a WHERE a.answer_to=m.message_id) AS answered
@@ -343,13 +343,13 @@ export class FinPeers{
  // the bank's NOSTRO in its currency.
  async register(actor,body){
   this.#administrator(actor);
-  const name=typeof body?.name==='string'?body.name.trim():'';
-  if(!name||[...name].length>100||/[\x00-\x1f\x7f]/.test(name))fault('INVALID_FIELD','name');
-  // The BIC where the bank has one - the bank owner: "not all the banks having BIC, remove that check. Must be optional".
-  const bic=typeof body?.bic==='string'?body.bic.replace(/\s+/g,'').toUpperCase():'';
-  if(bic&&!BIC.test(bic)||body?.bic!==undefined&&body?.bic!==null&&typeof body.bic!=='string')fault('FIN_REGISTER_BIC','bic');
-  if(!REGISTER_PROTOCOLS.includes(body?.protocol))fault('INVALID_FIELD','protocol');
-  const endpoint=this.#endpoint(body.protocol,body.address),login=this.#login(body.login);
+  // Every field free - the bank owner: "Remove any Check from the register": what the bank cannot use it leaves aside. The BIC where
+  // the bank has one ("not all the banks having BIC"), the name as written or, without one, the address.
+  const text=value=>typeof value==='string'?value.replace(/[\x00-\x1f\x7f]+/g,' ').trim():'';
+  const written=text(body?.bic).replace(/\s+/g,'').toUpperCase(),bic=BIC.test(written)?written:'';
+  const protocol=REGISTER_PROTOCOLS.includes(body?.protocol)?body.protocol:'IP_TO_IP';
+  const endpoint=this.#endpoint(protocol,body?.address),login=this.#login(body?.login);
+  const name=[...(text(body?.name)||text(body?.address)||written||'Peer Server')].slice(0,100).join('');
   const slug=name.toUpperCase().replace(/[^A-Z0-9]+/g,'_').replace(/^_+|_+$/g,'').slice(0,20).replace(/_+$/,'')||'PEER';
   const profileId='FIN_'+slug+'_'+randomBytes(3).toString('hex').toUpperCase(),secret='fin-peer-'+profileId.toLowerCase().replaceAll('_','-');
   // A login only where the peer bank gave one (the bank owner: "when we are in listening there is no logon Name or passwords. All these
@@ -361,49 +361,46 @@ export class FinPeers{
    await client.query('INSERT INTO avis_core_v2.platform_connectors(connector_code,display_name,is_enabled,endpoint_url,credential_reference) VALUES($1,$2,true,$3,$4)',
     [profileId,name,endpoint.url,login?'KEYVAULT:'+secret:NO_LOGIN]);
    await client.query("INSERT INTO avis_core_v2.bank_connector_profiles(profile_id,cash_account_id,protocol,local_bic,peer_bic,operations) VALUES($1,NULL,$2,$3,$4,'{}')",
-    [profileId,body.protocol,ABIQ_ISSUER.abiqCode,bic||null]);
-   await client.query('INSERT INTO avis_core_v2.fin_terminal_peer_addresses(profile_id,address,created_by) VALUES($1,$2,$3)',[profileId,endpoint.address,String(actor.id)]);
+    [profileId,protocol,ABIQ_ISSUER.abiqCode,bic||null]);
+   if(endpoint.address)await client.query('INSERT INTO avis_core_v2.fin_terminal_peer_addresses(profile_id,address,created_by) VALUES($1,$2,$3)',[profileId,endpoint.address,String(actor.id)]);
    await client.query('INSERT INTO avis_core_v2.operation_audit(actor_id,operation,resource_id) VALUES($1,$2,$3)',[String(actor.id),'FIN_PEER_REGISTERED',profileId]);
    await client.query('COMMIT');
   }catch(failure){await client.query('ROLLBACK').catch(()=>{});throw failure;}
   finally{client.release?.();}
   return {profileId,peers:await this.list(actor)};
  }
- // The peer server's address as its IP address and port, as the specification writes it ("10.240.18.95:8443"): over TLS for
- // IP-to-IP, over HTTPS - with its path, where it has one - for API and ISO 20022.
+ // The peer server's address as it was written - an IP address or a name, its port where it is known (the bank owner: "I dont know
+ // the port"), a path where it has one: over TLS for IP-to-IP, over HTTPS for API and ISO 20022. Without a port the bank finds it when
+ // it connects (src/payment-transport.mjs); an IP address is whitelisted for the listening port; what cannot be read is no address.
  #endpoint(protocol,value){
-  const match=typeof value==='string'?/^(\[[0-9A-Fa-f:.]+\]|\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})(\/[A-Za-z0-9._~\/-]{0,200})?$/.exec(value.trim()):null;
-  const host=match?match[1].replace(/^\[|\]$/g,''):'',port=Number(match?.[2]);
-  if(!match||!isIP(host)||!(port>=1&&port<=65535)||protocol==='IP_TO_IP'&&match[3])fault('INVALID_FIELD','address');
-  return {url:new URL((protocol==='IP_TO_IP'?'tls://':'https://')+match[1]+':'+port+(match[3]||'')).href,address:plainAddress(host)};
+  const written=typeof value==='string'?value.trim().replace(/^[A-Za-z][A-Za-z0-9+.-]*:\/\//,''):'';
+  const match=isIP(written)?[written,written]:/^(\[[^\]\s\/]+\]|[^\s:\/\[\]@?#]+)(?::(\d{1,5}))?(\/\S*)?$/.exec(written);
+  const host=match?match[1].replace(/^\[|\]$/g,''):'',port=Number(match?.[2]),address=isIP(host)?plainAddress(host):null;
+  if(!host)return {url:null,address:null};
+  try{return {url:new URL((protocol==='IP_TO_IP'?'tls://':'https://')+(isIP(host)===6?'['+host+']':host)+(port>=1&&port<=65535?':'+port:'')+(match[3]||'')).href,address};}
+  catch{return {url:null,address};}
  }
  // The login the peer bank gave - the bank owner chose "Both": a certificate login (the peer's own issuer, the certificate and key
  // the bank shows, a shared secret where requests are signed), or a user name and password, which a server over HTTPS takes (its
  // issuer where the peer has its own). Over TLS (IP-to-IP) the bank shows its certificate.
  #login(value){
-  if(value===undefined||value===null)return null;
-  const pem=field=>typeof value?.[field]==='string'&&value[field].length<=20000?value[field].trim():'';
+  if(!value||typeof value!=='object')return null;
+  const pem=field=>typeof value[field]==='string'?value[field].trim():'';
+  // The peer's own issuer where its certificate can be read; anything else written there is left aside.
   const issuers=certificateBlocks(pem('ca')),ca=issuers.length?{ca:issuers.join('\n')}:{};
-  if(pem('ca')&&!issuers.length)fault('INVALID_FIELD','ca');
   // None given: the peer's own issuer alone, where it gave one, or nothing.
   const none=()=>issuers.length?{kind:'none',...ca}:null;
-  if(value?.kind==='none')return none();
-  if(value?.kind==='certificate'){
+  if(value.kind==='certificate'){
    const cert=pem('cert'),key=pem('key'),secret=typeof value.secret==='string'?value.secret:'';
    if(!cert&&!key&&!secret)return none();
-   if(!cert||!key)fault('INVALID_FIELD','cert');
-   try{tls.createSecureContext({cert,key});}catch{fault('INVALID_FIELD','cert');}
-   if(secret&&(Buffer.byteLength(secret)<32||Buffer.byteLength(secret)>1024||/[\x00-\x1f\x7f]/.test(secret)))fault('INVALID_FIELD','secret');
-   return {kind:'certificate',...ca,cert,key,...(secret?{hmacSecret:secret}:{})};
+   return {kind:'certificate',...ca,...(cert?{cert}:{}),...(key?{key}:{}),...(secret?{hmacSecret:secret}:{})};
   }
   // A user name, a password or both, over any of the three types.
-  if(value?.kind==='password'){
+  if(value.kind==='password'){
    const user=typeof value.user==='string'?value.user.trim():'',password=typeof value.password==='string'?value.password:'';
-   if([...user].length>256||/[:\x00-\x1f\x7f]/.test(user))fault('INVALID_FIELD','user');
-   if([...password].length>256||/[\x00-\x1f\x7f]/.test(password))fault('INVALID_FIELD','password');
    return user||password?{kind:'password',user,password,...ca}:none();
   }
- fault('INVALID_FIELD','login');
+  return none();
  }
  async messages(actor,profileId){
   this.#administrator(actor);

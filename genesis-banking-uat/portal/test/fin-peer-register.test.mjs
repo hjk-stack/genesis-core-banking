@@ -153,20 +153,10 @@ test('a peer server without a BIC or a login is registered and known by its IP a
  assert.equal(secrets.size,stored+1,userOnly.profileId);
 });
 
-test('nothing is registered or kept with a field wrong, a BIC that is none, or Key Vault out of reach - and only for a bank administrator',async()=>{
+test('nothing is registered or kept with Key Vault out of reach - and only for a bank administrator (every field is free: "Remove any Check from the register")',async()=>{
  const peers=new FinPeers(pool,{vault:vault()});
  const body=(changes={})=>({name:'Example Peer Bank',bic:PEER_BIC,protocol:'IP_TO_IP',address:'127.0.0.1:8443',login:certificateLogin(),...changes});
  const before=await counts(),stored=secrets.size;
- for(const [changes,code,field] of [[{name:' '},'INVALID_FIELD','name'],[{name:'x'.repeat(101)},'INVALID_FIELD','name'],[{protocol:'SFTP'},'INVALID_FIELD','protocol'],
-  [{address:'bank.example.test:8443'},'INVALID_FIELD','address'],[{address:'127.0.0.1'},'INVALID_FIELD','address'],[{address:'127.0.0.1:70000'},'INVALID_FIELD','address'],
-  [{address:'127.0.0.1:8443/path'},'INVALID_FIELD','address'],[{address:'999.1.1.1:8443'},'INVALID_FIELD','address'],
-  [{bic:'SMPLFRP'},'FIN_REGISTER_BIC','bic'],[{bic:'SMPLFRPPXX'},'FIN_REGISTER_BIC','bic'],
-  [{bic:'SMPLFRPPXXXX'},'FIN_REGISTER_BIC','bic'],[{bic:'5MPLFRPPXXX'},'FIN_REGISTER_BIC','bic'],[{bic:'SMPL-FRPP'},'FIN_REGISTER_BIC','bic'],[{bic:42},'FIN_REGISTER_BIC','bic'],
-  [{login:{...certificateLogin(),ca:'not a certificate'}},'INVALID_FIELD','ca'],
-  [{login:{...certificateLogin(),key:certs.peer.key}},'INVALID_FIELD','cert'],[{login:{...certificateLogin(),secret:'short'}},'INVALID_FIELD','secret'],
-  [{protocol:'BANK_API',login:{kind:'password',user:'example:user',password:'x'}},'INVALID_FIELD','user'],[{protocol:'BANK_API',login:{kind:'password',user:'example-user',password:'x\u0001'}},'INVALID_FIELD','password'],
-  [{login:{kind:'token'}},'INVALID_FIELD','login']])
-  await assert.rejects(peers.register(admin,body(changes)),refused(code,field),code+' '+JSON.stringify(changes).slice(0,80));
  await assert.rejects(peers.register(guest,body()),refused('FORBIDDEN',undefined,403));
  // Key Vault out of reach: nothing is registered without its login.
  vaultDown=true;
@@ -225,11 +215,9 @@ test('over HTTP: a signed-in bank administrator with FinTerminal access register
   const made=await post(body,{'x-csrf-token':csrf});assert.equal(made.status,200);
   const {profileId,peers}=await made.json();
   assert.deepEqual(peers.find(item=>item.profileId===profileId).addresses,['127.0.0.2']);
-  // A user name and password over IP-to-IP, and no BIC at all, are taken (the bank owner); a BIC written wrong is not.
+  // A user name and password over IP-to-IP, and no BIC at all, are taken (the bank owner).
   const passwordLogin=await post({...body,bic:'',address:'127.0.0.3:8443',login:{kind:'password',user:'example-user',password:'example'}},{'x-csrf-token':csrf});
   assert.equal(passwordLogin.status,200);
-  const refusedBic=await post({...body,bic:'SMPLFRPP-X'},{'x-csrf-token':csrf});
-  assert.equal(refusedBic.status,422);assert.deepEqual(await refusedBic.json().then(item=>[item.code,item.message,item.field]),['FIN_REGISTER_BIC','A BIC has 8 or 11 letters and digits.','bic']);
  }finally{await new Promise(resolve=>server.close(resolve));}
 });
 
@@ -268,17 +256,9 @@ test('the register\'s popup: "+" beside the Peer Server opens it; registered, th
   type('kind','certificate');assert.deepEqual([...dialog.querySelectorAll('[data-fin-peer-register-login]')].map(part=>part.hidden),[false,true]);
   type('kind','password');assert.deepEqual([...dialog.querySelectorAll('[data-fin-peer-register-login]')].map(part=>part.hidden),[true,false]);
   type('kind','certificate');
-  // Refused: the reason in the popup, its field marked, what was written kept for the correction.
-  type('name','Example Popup Bank');type('bic','SMPL');type('address','127.0.0.3');type('ca',certs.peer.cert);type('cert',certs.bank.cert);type('key',certs.bank.key);
-  dialog.querySelector('[data-fin-peer-register-save]').click();
-  await until(()=>!dialog.querySelector('[data-fin-peer-register-problem]').hidden,'the refusal');
-  assert.equal(dialog.querySelector('[data-fin-peer-register-problem]').textContent,'A BIC has 8 or 11 letters and digits.');
-  assert.equal(field('bic').getAttribute('aria-invalid'),'true');
-  type('bic',PEER_BIC);dialog.querySelector('[data-fin-peer-register-save]').click();
-  await until(()=>dialog.querySelector('[data-fin-peer-register-problem]').textContent==='Check this field.','the next refusal');
-  assert.equal(field('address').getAttribute('aria-invalid'),'true');assert.equal(field('bic').hasAttribute('aria-invalid'),false);assert.equal(field('name').value,'Example Popup Bank');assert.equal(dialog.hasAttribute('open'),true);
+  type('name','Example Popup Bank');type('bic',PEER_BIC);type('address','127.0.0.3:8443');type('ca',certs.peer.cert);type('cert',certs.bank.cert);type('key',certs.bank.key);
   // Registered: the popup closes and is emptied, the new server is chosen with its whitelisted IP address, and Screen B offers it.
-  type('address','127.0.0.3:8443');dialog.querySelector('[data-fin-peer-register-save]').click();
+  dialog.querySelector('[data-fin-peer-register-save]').click();
   await until(()=>!dialog.hasAttribute('open'),'the register');
   assert.deepEqual(posted.at(-1),{name:'Example Popup Bank',bic:PEER_BIC,protocol:'IP_TO_IP',address:'127.0.0.3:8443',
    login:{kind:'certificate',ca:certs.peer.cert,cert:certs.bank.cert,key:certs.bank.key,secret:''}});
