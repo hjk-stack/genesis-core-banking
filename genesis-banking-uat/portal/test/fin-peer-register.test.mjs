@@ -275,3 +275,14 @@ test('the register\'s popup: "+" beside the Peer Server opens it; registered, th
   assert.equal(dialog.hasAttribute('open'),false);assert.equal(field('password').value,'');
  }finally{dom.window.close();await new Promise(resolve=>server.close(resolve));}
 });
+
+// A Custodial NOSTRO's broker API key (public/custody-connections.mjs) goes into the same Key Vault under its connection's name: it is
+// written only, and never read back into the bank's memory as a peer server's login.
+test('a custody broker key is written to the same Key Vault and never held as a peer login',async()=>{
+ const name='custody-0f0e0d0c-0b0a-4908-8706-050403020100',store=vault();
+ await store.put(name,{apiKey:'example-broker-key'});
+ assert.deepEqual(JSON.parse(secrets.get(name)),{apiKey:'example-broker-key'});assert.equal(peerLogin(name),undefined);
+ await store.load();assert.equal(peerLogin(name),undefined);
+ for(const wrong of ['custody-not-a-uuid','custody','other-app-secret'])await assert.rejects(store.put(wrong,{apiKey:'example'}),refused('PEER_VAULT',undefined,503));
+ secrets.delete(name);
+});

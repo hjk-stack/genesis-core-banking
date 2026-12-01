@@ -60,7 +60,7 @@ before(async()=>{
    if(!input.active){terminal.requested_at=null;terminal.expires_at=null}
    return respond({terminalId:terminal.terminal_id,state:terminal.activation_state,requestedAt:terminal.requested_at,approvedAt:terminal.approved_at,expiresAt:terminal.expires_at,expiredAt:terminal.expired_at});
   }return respond({id:'fixture'});}
-  if(['/european-number.mjs','/wallet-trading-scroller.mjs','/wallet-trading-scroller.css','/approved-robot.mjs','/crypto-workspace.mjs','/rolling-converter-admin.mjs','/security-optic.mjs','/crypto-basket.mjs','/treasury-source.mjs','/trading-panel.mjs','/trading-testing.mjs','/trading-live.mjs','/index-advice.mjs','/crypto.css','/app.mjs','/open-account-register.mjs','/frontend-users.mjs','/abiq-generator.mjs','/abiq-number.mjs','/portfolio.mjs','/nostro-clearing.mjs','/checkout-ip.mjs','/fin-terminal-switch.mjs','/nostro-clearing.mjs','/exchange-intent.mjs','/accounts.mjs','/cards.mjs','/payment-wizard.mjs','/card-message.mjs','/styles.css'].includes(req.url.split('?')[0])){const asset=req.url.split('?')[0];res.setHeader('content-type',asset.endsWith('.css')?'text/css':'text/javascript');return res.end(await readFile(new URL('../public'+asset,import.meta.url)));}
+  if(['/european-number.mjs','/wallet-trading-scroller.mjs','/wallet-trading-scroller.css','/approved-robot.mjs','/crypto-workspace.mjs','/rolling-converter-admin.mjs','/security-optic.mjs','/crypto-basket.mjs','/treasury-source.mjs','/trading-panel.mjs','/trading-testing.mjs','/trading-live.mjs','/index-advice.mjs','/crypto.css','/app.mjs','/open-account-register.mjs','/frontend-users.mjs','/abiq-generator.mjs','/abiq-number.mjs','/portfolio.mjs','/nostro-clearing.mjs','/custody-connections.mjs','/checkout-ip.mjs','/fin-terminal-switch.mjs','/nostro-clearing.mjs','/exchange-intent.mjs','/accounts.mjs','/cards.mjs','/payment-wizard.mjs','/card-message.mjs','/styles.css'].includes(req.url.split('?')[0])){const asset=req.url.split('?')[0];res.setHeader('content-type',asset.endsWith('.css')?'text/css':'text/javascript');return res.end(await readFile(new URL('../public'+asset,import.meta.url)));}
   res.writeHead(404);res.end();
  });
  await new Promise(r=>server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+server.address().port;browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});
@@ -381,7 +381,9 @@ test('editing a registered NOSTRO manages its existing intermediary in the same 
   await main.getByRole('button',{name:'Edit NOSTRO & intermediary'}).click();
   const dialog=page.locator('#form-dialog');
   await dialog.getByLabel('Bank name',{exact:true}).waitFor();
-  assert.equal(await dialog.locator('fieldset').count(),2);
+  // The NOSTRO bank, its custody connections - shown only once "Custodial" is chosen in its currency list - and the intermediary.
+  assert.equal(await dialog.locator('fieldset').count(),3);
+  assert.equal(await dialog.locator('[data-custody]').isHidden(),true);
   assert.equal(await dialog.getByLabel('Bank name',{exact:true}).inputValue(),'Existing NOSTRO Bank');
   assert.equal(await dialog.getByLabel('Incoming intermediary selection',{exact:true}).inputValue(),'');
   assert.equal(await dialog.getByLabel('Intermediary bank name',{exact:true}).inputValue(),'');

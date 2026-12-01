@@ -180,6 +180,38 @@ textarea{box-sizing:border-box;width:100%;font:inherit;border:1px solid #d6dbe3;
 .nostro-intermediary-details{border-left:3px solid #9ca5b3;margin:12px 0 2px;padding:8px 0 8px 12px;white-space:normal}
 .nostro-intermediary-details>strong{font-size:12px}
 .nostro-intermediary-details>div{padding-top:8px}
+/* A NOSTRO marked Custodial: its custody connections typed by hand below the NOSTRO bank, + for one more, × to take one out. */
+#form-dialog .custody-connections{border:1px solid var(--line);border-radius:12px;padding:10px 18px 14px;margin:18px 0}
+#form-dialog .custody-connections>legend{font-size:15px;font-weight:700;padding:0 8px}
+.custody-connection{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px;border-bottom:1px solid var(--line);padding:6px 0 10px}
+.custody-connection>label:first-child{grid-column:1/-1}.custody-connection-fields{display:contents}
+.custody-remove,.custody-add{width:38px;height:38px;padding:0;border-radius:50%;font-size:20px;line-height:1}
+.custody-remove{grid-column:1/-1;justify-self:end}.custody-add{margin-top:10px}
+.nostro-custody-details{border-left:3px solid #9ca5b3;margin:12px 0 2px;padding:8px 0 8px 12px;white-space:normal}
+.nostro-custody-details>strong{font-size:12px}.nostro-custody-details>div{padding-top:8px}
+#form-dialog:has(.custody-ticket-fields){width:min(760px,calc(100vw - 24px));max-height:90dvh;overflow:auto}
+#form-dialog .custody-ticket-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}
+#form-dialog .custody-ticket-fields output{display:block;font-weight:700;padding:12px 0;font-variant-numeric:tabular-nums}
+@media(max-width:620px){.custody-connection,#form-dialog .custody-ticket-fields{grid-template-columns:minmax(0,1fr)}}
+/* The trade ticket: Bloomberg's fixed-width ticket lines, black on white; printed, the ticket alone. */
+.custody-ticket-dialog{width:min(640px,calc(100vw - 16px));max-height:calc(100dvh - 32px);padding:0;border:1px solid var(--line);border-radius:14px;overflow:auto;background:#fff;color:#111}
+.custody-ticket-dialog::backdrop{background:#18202e66;backdrop-filter:blur(4px)}
+.custody-ticket{font-family:"IBM Plex Mono","SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace;font-size:13px;line-height:1.45;padding:22px 24px 6px;font-variant-numeric:tabular-nums}
+.custody-ticket-head{display:flex;justify-content:space-between;gap:12px;margin:0 0 10px;padding-bottom:8px;border-bottom:2px solid #111;letter-spacing:.06em;cursor:move;touch-action:none;user-select:none}
+.custody-ticket-line{margin:0 0 10px;font-size:15px;letter-spacing:.04em}
+.custody-ticket h3{font-size:12px;letter-spacing:.08em;margin:14px 0 4px;padding-top:8px;border-top:1px dashed #9ca5b3}
+.custody-ticket-grid{display:grid;grid-template-columns:minmax(0,26ch) minmax(0,1fr);gap:2px 14px;margin:0}
+.custody-ticket-grid dt{color:#4b5360;letter-spacing:.04em}.custody-ticket-grid dd{margin:0;overflow-wrap:anywhere}
+.custody-ticket-issued{margin:12px 0 0;color:#4b5360;font-size:11px;letter-spacing:.04em}
+.custody-ticket-actions{display:flex;justify-content:flex-end;gap:8px;padding:8px 24px 18px}
+@media(max-width:520px){.custody-ticket{padding:18px 16px 6px}.custody-ticket-grid{grid-template-columns:minmax(0,1fr);gap:0}.custody-ticket-grid dd{margin-bottom:6px}.custody-ticket-actions{padding:8px 16px 16px}}
+@media print{
+ body:has(.custody-ticket-dialog[open])>:not(.custody-ticket-dialog){display:none!important}
+ /* A modal popup stays above the page when printed: placed across the whole page width - wherever it was moved to on the
+    screen - it is not shrunk to its narrowest. */
+ .custody-ticket-dialog[open]{position:absolute;inset:0 0 auto 0!important;margin:0!important;width:auto;max-width:none;height:auto;max-height:none;overflow:visible;border:0;border-radius:0}
+ .custody-ticket-dialog::backdrop{display:none}.custody-ticket-actions{display:none}.custody-ticket-head{cursor:auto}
+}
 @media(max-width:620px){#form-dialog .nostro-primary-fields,#form-dialog .incoming-intermediary-fields{grid-template-columns:minmax(0,1fr)}}
 
 #form-dialog:has(.incoming-intermediary-fields) #form-fields{display:block}

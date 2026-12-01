@@ -2,7 +2,8 @@ import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
-import {nostroRegisterTable,nostroMovementsTable,intermediaryBankTable,intermediaryFields,bindIntermediaryFields,combinedNostroInput,createNostroStatements} from '../public/nostro-clearing.mjs';
+import {nostroRegisterTable,nostroMovementsTable,intermediaryBankTable,intermediaryFields,bindIntermediaryFields,combinedNostroInput,createNostroStatements,
+ custodyFields,bindCustodyFields,custodyTicketFields,bindCustodyTicket,custodyTicketInput,custodyTicketsTable,createCustodyTickets} from '../public/nostro-clearing.mjs';
 
 const cash='11000000-0000-4000-8000-000000000001',intermediaryId='12000000-0000-4000-8000-000000000001';
 const statementId='13000000-0000-4000-8000-000000000001';
@@ -122,8 +123,144 @@ test('NOSTRO edit authorization exposes ABIQ IBAN and Currency as manually corre
  const app=readFileSync(new URL('../public/app.mjs',import.meta.url),'utf8');
  assert.match(app,/editcashaccount:\{title:'NOSTRO & incoming intermediary'/);
  assert.match(app,/name="abiqIban" aria-label="ABIQ - IBAN"/);
- assert.match(app,/currencySelect\(\)\+'<\/fieldset>'\+intermediaryFields\(true\)/);
+ // The bank owner: "in the currency selector must be "Custodial" added and when that is selected then must become below several
+ // options": the money currencies and Custodial, the custody connections right below the NOSTRO bank.
+ assert.match(app,/select\('currency','Currency',\[\.\.\.currencies\.map\(c=>\[c,c\]\),\[CUSTODIAL,'Custodial'\]\]\)\+'<\/fieldset>'\+custodyFields\(\)\+intermediaryFields\(true\)/);
+ assert.match(app,/bindCustodyFields\(form,record\);/);
  assert.match(app,/currency:record.currency_code\|\|''/);
  assert.match(app,/abiqIban:record.preferred_abiq_iban\|\|''/);
  assert.match(app,/\.placeholder=record.abiq_iban\|\|'Issued ABIQ IBAN'/);
+});
+
+// The bank owner: "in the currency selector must be "Custodial" added and when that is selected then must become below several options
+// including SSI connection and broker API or manually trading ticket creation ... Make all possible option selectionable and manually
+// fillable ... and a + for further gateways connections".
+const ssiConnection={connectionId:'14000000-0000-4000-8000-000000000001',type:'SSI',details:{pset:'TESTGB2LXXX',agentBic:'TESTGB2L',safekeepingAccount:'SAFE-001',market:'Fixture market'},apiKey:false};
+const brokerConnection={connectionId:'14000000-0000-4000-8000-000000000002',type:'BROKER_API',details:{brokerName:'Fixture Broker',apiAddress:'https://broker.invalid/api'},apiKey:true};
+const deskConnection={connectionId:'14000000-0000-4000-8000-000000000003',type:'TRADE_TICKET',details:{deskName:'Fixture desk',deliveryWay:'EMAIL',address:'desk@bank.invalid'},apiKey:false};
+function custodyFixture(record={}){
+ const dom=doc('<form><input name="cashAccountId" value="'+cash+'"><select name="currency"><option value="">Select…</option><option value="EUR">EUR</option><option value="CUSTODIAL">Custodial</option></select>'+custodyFields()+intermediaryFields(true)+'</form>');
+ const form=dom.window.document.querySelector('form'),fieldset=form.querySelector('[data-custody]');
+ form.elements.currency.value='EUR';bindIntermediaryFields(form,[]);bindCustodyFields(form,{currency_code:'EUR',...record});
+ const change=(field,value)=>{field.value=value;field.dispatchEvent(new dom.window.Event('change',{bubbles:true}));};
+ const blocks=()=>[...fieldset.querySelectorAll('[data-custody-slot]')];
+ const type=(block,value)=>change(block.querySelector('select'),value);
+ const fill=(block,key,value)=>{block.querySelector('[name$="-'+key+'"]').value=value;};
+ return {dom,form,fieldset,change,blocks,type,fill,build:()=>combinedNostroInput(new dom.window.FormData(form),form)};
+}
+
+test('Custodial in the currency list opens the custody connections below; + adds one, × takes one out, and they go as one list',()=>{
+ const h=custodyFixture();try{
+  assert.equal(h.fieldset.hidden,true);assert.equal(h.fieldset.disabled,true);
+  assert.deepEqual(h.build(),{cashAccountId:cash,currency:'EUR',custodial:false},'a money currency: no Custodial, no connections');
+  h.change(h.form.elements.currency,'CUSTODIAL');
+  assert.equal(h.fieldset.hidden,false);assert.equal(h.fieldset.disabled,false);assert.equal(h.blocks().length,1,'chosen, its first connection is there to fill');
+  assert.deepEqual([...h.blocks()[0].querySelector('select').options].map(o=>o.textContent),['Select…','SSI connection','Broker API','Manual trade ticket','Euroclear or Clearstream gateway','Host clearing gateway','Other gateway']);
+  h.type(h.blocks()[0],'SSI');
+  assert.deepEqual([...h.blocks()[0].querySelectorAll('[data-custody-fields] label')].map(l=>l.firstChild.textContent),['Place of settlement (BIC)','Custodian or agent BIC','Safekeeping account','Participant ID','Market','Notes']);
+  h.fill(h.blocks()[0],'pset','testgb2lxxx');h.fill(h.blocks()[0],'market','Fixture market');
+  h.fieldset.querySelector('[data-custody-add]').click();h.type(h.blocks()[1],'BROKER_API');
+  assert.equal(h.blocks()[1].querySelector('[name$="-apiKey"]').type,'password');
+  h.fill(h.blocks()[1],'brokerName','Fixture Broker');h.fill(h.blocks()[1],'apiAddress','https://broker.invalid/api');h.fill(h.blocks()[1],'apiKey','example-key');
+  h.fieldset.querySelector('[data-custody-add]').click();h.type(h.blocks()[2],'ICSD');
+  assert.deepEqual([...h.blocks()[2].querySelector('[name$="-icsd"]').options].map(o=>o.textContent),['Select…','Euroclear Bank','Clearstream Luxembourg','Clearstream Frankfurt']);
+  h.change(h.blocks()[2].querySelector('[name$="-icsd"]'),'EUROCLEAR_BANK');h.fill(h.blocks()[2],'memberNumber','MEMBER-1');h.change(h.blocks()[2].querySelector('[name$="-access"]'),'CORPORATE_ACTIONS');
+  h.fieldset.querySelector('[data-custody-add]').click();h.type(h.blocks()[3],'HOST_CLEARING');
+  assert.deepEqual([...h.blocks()[3].querySelectorAll('datalist option')].map(o=>o.value),['Maroclear','DTC'],'Maroclear or DTC, or any other typed in');
+  h.fill(h.blocks()[3],'clearingHouse','Iberclear');
+  h.fieldset.querySelector('[data-custody-add]').click();
+  const input=h.build();
+  assert.equal(input.currency,undefined,'the NOSTRO keeps its money currency');assert.equal(input.custodial,true);
+  assert.deepEqual(Object.keys(input).filter(name=>name.startsWith('custody-')),[],'typed fields are never sent as they are');
+  assert.deepEqual(input.custody,[
+   {type:'SSI',details:{pset:'TESTGB2LXXX',market:'Fixture market'}},
+   {type:'BROKER_API',details:{brokerName:'Fixture Broker',apiAddress:'https://broker.invalid/api',apiKey:'example-key'}},
+   {type:'ICSD',details:{icsd:'EUROCLEAR_BANK',memberNumber:'MEMBER-1',access:'CORPORATE_ACTIONS'}},
+   {type:'HOST_CLEARING',details:{clearingHouse:'Iberclear'}}],'the empty fifth connection is no connection');
+  h.blocks()[1].querySelector('[data-custody-remove]').click();
+  assert.deepEqual(h.build().custody.map(c=>c.type),['SSI','ICSD','HOST_CLEARING']);
+  h.fill(h.blocks()[0],'pset','not a bic');
+  assert.throws(()=>h.build(),e=>e.field==='custody-0-pset'&&e.message==='Enter a BIC: 8 or 11 letters and digits.');
+  h.change(h.form.elements.currency,'EUR');
+  assert.equal(h.fieldset.hidden,true);assert.deepEqual(h.build(),{cashAccountId:cash,currency:'EUR',custodial:false});
+ }finally{h.dom.window.close();}
+});
+
+test('a saved Custodial NOSTRO opens on Custodial with its connections; a saved key is never shown, left empty it stays',()=>{
+ const h=custodyFixture({custodial:true,custody_connections:[ssiConnection,brokerConnection,deskConnection]});try{
+  assert.equal(h.form.elements.currency.value,'CUSTODIAL');assert.equal(h.fieldset.hidden,false);assert.equal(h.blocks().length,3);
+  assert.equal(h.blocks()[0].querySelector('select').disabled,true,'a saved connection keeps its type');
+  const key=h.blocks()[1].querySelector('[name$="-apiKey"]');assert.equal(key.value,'');assert.equal(key.placeholder,'••••••••');
+  assert.deepEqual(h.build().custody,[{connectionId:ssiConnection.connectionId,type:'SSI',details:ssiConnection.details},
+   {connectionId:brokerConnection.connectionId,type:'BROKER_API',details:brokerConnection.details},{connectionId:deskConnection.connectionId,type:'TRADE_TICKET',details:deskConnection.details}]);
+  h.fill(h.blocks()[2],'address','no address');
+  assert.throws(()=>h.build(),e=>e.field==='custody-2-address'&&e.message==='Enter an e-mail address.');
+ }finally{h.dom.window.close();}
+});
+
+test('a Custodial NOSTRO shows Custodial, its connections and Trade ticket in the register; a key never shows',()=>{
+ const custodial={...row,custodial:true,custody_connections:[ssiConnection,brokerConnection,deskConnection]};
+ const dom=doc(nostroRegisterTable([custodial,{...row,cash_account_id:'other',custodial:false,custody_connections:[deskConnection]}]));try{
+  const d=dom.window.document,[first,second]=d.querySelectorAll('tbody tr');
+  assert.equal(first.children[2].textContent,'CustodialEUR');assert.equal(second.children[2].textContent,'EUR');
+  assert.deepEqual([...first.querySelectorAll('[data-nostro-custody]')].map(x=>x.textContent),['SSI connection · TESTGB2LXXX · TESTGB2L · SAFE-001 · Fixture market','Broker API · Fixture Broker · https://broker.invalid/api','Manual trade ticket · Fixture desk · E-mail · desk@bank.invalid']);
+  assert.equal(first.querySelector('[data-nostro-ticket]').dataset.nostroTicket,cash);
+  assert.equal(second.querySelector('[data-nostro-ticket]'),null);assert.equal(second.querySelector('.nostro-custody-details'),null);
+ }finally{dom.window.close();}
+});
+
+const issued={ticket_id:'15000000-0000-4000-8000-000000000001',ticket_number:'7',cash_account_id:cash,institution_name:'External Fixture Bank',side:'BUY',isin:'US0378331005',
+ quantity:'1000.000000000000000000',denomination:'1000.000000000000000000',price_basis:'PERCENT',price:'101.250000000000000000',total:'1012500.000000000000000000',currency_code:'EUR',
+ trade_date:'2026-12-01',settlement_date:'2026-12-03',ssi:ssiConnection.details,desk:deskConnection.details,created_at:'2026-12-01T10:15:00Z'};
+
+test('the ticket form offers the NOSTRO\'s own desk and SSI and shows the total the bank works out',()=>{
+ const dom=doc('<form>'+custodyTicketFields()+'</form>'),form=dom.window.document.querySelector('form');try{
+  bindCustodyTicket(form,{cash_account_id:cash,currency_code:'EUR',custody_connections:[ssiConnection,brokerConnection,deskConnection]},new Date('2026-12-01T10:00:00Z'));
+  assert.equal(form.elements.cashAccountId.value,cash);assert.equal(form.elements.tradeDate.value,'2026-12-01');
+  assert.equal(form.elements.deskConnectionId.value,deskConnection.connectionId);assert.equal(form.elements.ssiConnectionId.value,ssiConnection.connectionId);
+  assert.equal(form.elements.deskConnectionId.options.length,2,'only its manual trade ticket desks');assert.equal(form.elements.ssiConnectionId.options.length,2,'only its SSIs');
+  const type=(name,value)=>{form.elements[name].value=value;form.elements[name].dispatchEvent(new dom.window.Event('input',{bubbles:true}));};
+  type('quantity','1.000');type('denomination','1.000');type('price','101,25');
+  const total=form.querySelector('[data-custody-ticket-total]');assert.equal(total.textContent,'1.012.500,00 EUR');
+  assert.equal(form.elements.price.closest('label').firstChild.textContent,'Price (%)');assert.equal(form.elements.denomination.closest('label').firstChild.textContent,'Denomination (EUR)');
+  form.elements.priceBasis.value='UNIT';form.elements.priceBasis.dispatchEvent(new dom.window.Event('change',{bubbles:true}));
+  assert.equal(total.textContent,'101.250,00 EUR');assert.equal(form.elements.price.closest('label').firstChild.textContent,'Price (EUR)');
+  form.elements.isin.value=' us0378331005 ';form.elements.side.value='BUY';
+  const input=custodyTicketInput(new dom.window.FormData(form));
+  assert.equal(input.isin,'US0378331005');assert.equal(Object.hasOwn(input,'total'),false);assert.equal(input.priceBasis,'UNIT');
+ }finally{dom.window.close();}
+});
+
+test('the issued ticket opens in its own popup in Bloomberg\'s ticket lines with Qnt, denomination, total and SSI for delivery, and prints',()=>{
+ const dom=doc('<button id="origin">Open</button><p id="page">Accounts</p>'+custodyTicketsTable([issued]));
+ dom.window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};dom.window.HTMLDialogElement.prototype.close=function(){this.open=false;};
+ let printed=0;const d=dom.window.document,tickets=createCustodyTickets({root:d,print:()=>printed++});try{
+  assert.match(d.querySelector('[data-custody-tickets]').textContent,/CT 000007.*01\.12\.2026.*External Fixture Bank.*BUY.*US0378331005.*1\.000.*1\.012\.500,00 EUR.*03\.12\.2026/);
+  tickets.bind(d,()=>[issued]);const origin=d.querySelector('[data-custody-ticket-open]');origin.focus();origin.click();
+  const popup=d.querySelector('[data-custody-ticket-dialog]');assert.equal(popup.open,true);assert.equal(popup.getAttribute('aria-label'),'Trade ticket CT 000007');
+  assert.equal(popup.firstElementChild.tagName,'ARTICLE','no window header: the ticket itself is the window');
+  assert.equal(popup.querySelector('.dialog-heading'),null);
+  const lines=[...popup.querySelectorAll('.custody-ticket-grid')].map(grid=>[...grid.querySelectorAll('dt')].map(dt=>dt.textContent+' '+dt.nextElementSibling.textContent));
+  assert.deepEqual(lines[0],['SIDE BUY','ISIN US0378331005','QNT 1.000','DENOMINATION 1.000,00 EUR','PRICE 101,25 %','TOTAL 1.012.500,00 EUR','TRADE DATE 01.12.2026','SETTLE DATE 03.12.2026','NOSTRO External Fixture Bank · EUR']);
+  assert.deepEqual(lines[1],['PLACE OF SETTLEMENT (BIC) TESTGB2LXXX','CUSTODIAN OR AGENT BIC TESTGB2L','SAFEKEEPING ACCOUNT SAFE-001','MARKET Fixture market']);
+  assert.deepEqual(lines[2],['DESK NAME Fixture desk','DELIVERY WAY E-mail','ADDRESS desk@bank.invalid']);
+  assert.deepEqual([...popup.querySelectorAll('h3')].map(h=>h.textContent),['SSI FOR DELIVERY','DESK']);
+  assert.match(popup.querySelector('.custody-ticket-head').textContent,/TRADE TICKET\s*CT 000007/);assert.match(popup.textContent,/ISSUED 01\.12\.2026 10:15 UTC/);
+  assert.equal(popup.lastElementChild.className,'custody-ticket-actions','Print and Close at the foot, away from the upper corners');
+  popup.querySelector('[data-custody-ticket-print]').click();assert.equal(printed,1);
+  popup.querySelector('[data-custody-ticket-close]').click();assert.equal(d.querySelector('[data-custody-ticket-dialog]'),null);assert.equal(d.activeElement,origin);
+  tickets.open({...issued,side:'SELL',price_basis:'UNIT',price:'12.500000000000000000'});
+  assert.match(d.querySelector('[data-custody-ticket-dialog]').textContent,/PRICE12,5 EUR/);
+  const cancel=new dom.window.Event('cancel',{cancelable:true});d.querySelector('[data-custody-ticket-dialog]').dispatchEvent(cancel);
+  assert.equal(cancel.defaultPrevented,true);assert.equal(d.querySelector('[data-custody-ticket-dialog]'),null);
+  assert.equal(custodyTicketsTable([]),'','no tickets, no panel');
+ }finally{tickets.close();dom.window.close();}
+});
+
+test('printing an open trade ticket prints the ticket alone',()=>{
+ const css=readFileSync(new URL('../public/styles.css',import.meta.url),'utf8'),print=css.slice(css.indexOf('@media print{'));
+ assert.match(print,/body:has\(\.custody-ticket-dialog\[open\]\)>:not\(\.custody-ticket-dialog\)\{display:none!important\}/);
+ assert.match(print,/\.custody-ticket-dialog\[open\]\{position:absolute;inset:0 0 auto 0!important;margin:0!important;[^}]*max-height:none;overflow:visible/);
+ assert.match(print,/\.custody-ticket-actions\{display:none\}/);
+ assert.doesNotMatch(css.slice(css.indexOf('.custody-ticket-dialog{'),css.indexOf('@media print{')),/orange|#f[0-9a-f]{2}a[0-9a-f]00|blue/i);
 });

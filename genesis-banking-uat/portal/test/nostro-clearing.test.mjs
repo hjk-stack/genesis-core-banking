@@ -9,6 +9,7 @@ import {PGlite} from '@electric-sql/pglite';
 import pg from 'pg';
 import {migrate} from '../src/migrate.mjs';
 import {PaymentServer} from '../src/payments.mjs';
+import {PeerVault} from '../src/peer-vault.mjs';
 import {nostroRegisterTable,nostroMovementsTable,intermediaryBankTable} from '../public/nostro-clearing.mjs';
 
 const admin={id:'nostro-clearing-regression',admin:true},key=()=>randomUUID();
@@ -69,8 +70,9 @@ test('NOSTRO register exposes the external account directory and associations wi
 
 test('optional intermediary migration preserves existing supplied values, identities, bindings and ledger data',async()=>{
  assert.deepEqual(await intermediary(legacyIntermediary.id),upgradeSnapshot.intermediary);
- const {preferred_abiq_iban:preferred,...unchanged}=(await pool.query('SELECT * FROM avis_core_v2.external_cash_accounts WHERE cash_account_id=$1',[cash.id])).rows[0];
+ const {preferred_abiq_iban:preferred,custodial,...unchanged}=(await pool.query('SELECT * FROM avis_core_v2.external_cash_accounts WHERE cash_account_id=$1',[cash.id])).rows[0];
  assert.equal(preferred,null,'a new optional correction field starts empty');
+ assert.equal(custodial,false,'a NOSTRO is no Custodial account until it is marked so (078)');
  assert.deepEqual(unchanged,upgradeSnapshot.cash);
  assert.deepEqual(await ledgerSnapshot(),upgradeSnapshot.ledger);
  const columns=(await pool.query(`SELECT column_name,is_nullable,column_default FROM information_schema.columns
@@ -406,4 +408,103 @@ test('optional intermediary fields retain supplied routing validation, selected-
  assert.deepEqual(await intermediary(saved.id),original);
  assert.deepEqual(await intermediary(foreign.id),foreignBefore);
  assert.deepEqual(await ledgerSnapshot(),ledger);
+});
+
+// The bank owner: "in the currency selector must be "Custodial" added and when that is selected then must become below several
+// options including SSI connection and broker API or manually trading ticket creation ... and a + for further gateways connections".
+const custodyVault=()=>({puts:[],async put(name,login){this.puts.push([name,login]);}});
+const directory={bankName:'Custody Fixture Bank',bankAddress:'1 Custody Road',accountName:'Custody holder',reference:'Securities Custodial'};
+const typed=[
+ {type:'SSI',details:{pset:'testgb2lxxx',agentBic:'TESTGB2L',safekeepingAccount:'SAFE-001',participantId:'PART-1',market:'Fixture market',notes:'Delivery free of payment'}},
+ {type:'BROKER_API',details:{brokerName:'Fixture Broker',apiAddress:'https://broker.invalid/api',accountId:'BROKER-ACC-1',apiKey:'fixture-api-key-value'}},
+ {type:'TRADE_TICKET',details:{deskName:'Fixture desk',deliveryWay:'EMAIL',address:'desk@bank.invalid'}},
+ {type:'ICSD',details:{icsd:'CLEARSTREAM_LUXEMBOURG',memberNumber:'MEMBER-1',access:'BOTH'}},
+ {type:'HOST_CLEARING',details:{clearingHouse:'Maroclear',participantNumber:'HOST-1',settlementAgentBic:'TESTGB2LXXX'}},
+ {type:'OTHER',details:{name:'Fixture gateway',address:'gateway.invalid',memberNumber:'OTHER-1'}},
+ {type:'SSI',details:{pset:'',market:'  '}}
+];
+let custodyCash,custodyConnectionIds;
+const custodyRow=async id=>(await core.list(admin,'nostroclearing')).find(row=>row.cash_account_id===id);
+const requestsWith=async value=>(await pool.query(`SELECT count(*)::int AS count FROM avis_core_v2.operation_requests WHERE request::text LIKE '%'||$1||'%'`,[value])).rows[0].count;
+
+test('Custodial keeps the NOSTRO currency and ledger and saves every custody connection typed by hand, the broker key only in Key Vault',async()=>{
+ custodyCash=await core.registerCashAccount(admin,{institutionType:'CORRESPONDENT_BANK',institutionName:directory.bankName,bic:'TESTGB2LXXX',accountNumber:'CUSTODY-NOSTRO-001',currency:'EUR'},key());
+ const vault=custodyVault();core.custodyVault=vault;const ledger=await ledgerSnapshot(),requestKey=key();
+ const input={cashAccountId:custodyCash.id,...directory,custodial:true,custody:typed};
+ const saved=await core.updateCashAccountDetails(admin,input,requestKey);
+ assert.equal(saved.custodial,true);assert.equal(saved.currency,'EUR');
+ assert.deepEqual(await ledgerSnapshot(),ledger,'no money is moved or rebooked');
+ const row=await custodyRow(custodyCash.id);
+ assert.equal(row.custodial,true);assert.equal(row.currency_code,'EUR');assert.equal(row.ledger_account_id,custodyCash.accountId);
+ assert.deepEqual(row.custody_connections.map(c=>c.type),['SSI','BROKER_API','TRADE_TICKET','ICSD','HOST_CLEARING','OTHER'],'the empty new SSI is no connection');
+ const [ssi,broker,desk]=row.custody_connections;
+ assert.deepEqual(ssi.details,{...typed[0].details,pset:'TESTGB2LXXX'});
+ assert.deepEqual(broker.details,{brokerName:'Fixture Broker',apiAddress:'https://broker.invalid/api',accountId:'BROKER-ACC-1'});
+ assert.equal(broker.apiKey,true);assert.equal(ssi.apiKey,false);assert.equal(desk.details.address,'desk@bank.invalid');
+ assert.deepEqual(vault.puts,[['custody-'+broker.connectionId,{apiKey:'fixture-api-key-value'}]]);
+ assert.equal(await requestsWith('fixture-api-key-value'),0,'the request the bank records holds no key');
+ assert.equal((await pool.query(`SELECT count(*)::int AS count FROM avis_core_v2.nostro_custody_connections WHERE details::text LIKE '%fixture-api-key%' OR api_key_reference LIKE '%fixture-api-key%'`)).rows[0].count,0);
+ assert.equal((await pool.query('SELECT api_key_reference FROM avis_core_v2.nostro_custody_connections WHERE connection_id=$1',[broker.connectionId])).rows[0].api_key_reference,'KEYVAULT:custody-'+broker.connectionId);
+ // Sent again, the same request is the same change: no second set of connections, the same secret's name.
+ assert.deepEqual(await core.updateCashAccountDetails(admin,input,requestKey),saved);
+ assert.equal((await custodyRow(custodyCash.id)).custody_connections.length,6);assert.equal(vault.puts.at(-1)[0],'custody-'+broker.connectionId);
+ custodyConnectionIds=Object.fromEntries(row.custody_connections.map(c=>[c.type,c.connectionId]));
+});
+
+test('saved custody connections keep their identity and key, × takes one out, wrong fields and a missing Key Vault save nothing',async()=>{
+ const vault=custodyVault();core.custodyVault=vault;const before=await custodyRow(custodyCash.id);
+ const kept=before.custody_connections.filter(c=>c.type!=='OTHER').map(c=>({connectionId:c.connectionId,type:c.type,details:c.type==='SSI'?{...c.details,market:'Changed market'}:c.details}));
+ await core.updateCashAccountDetails(admin,{cashAccountId:custodyCash.id,...directory,custodial:true,custody:kept},key());
+ const after=await custodyRow(custodyCash.id);
+ assert.deepEqual(after.custody_connections.map(c=>c.connectionId),kept.map(c=>c.connectionId));
+ assert.equal(after.custody_connections[0].details.market,'Changed market');assert.equal(after.custody_connections[1].apiKey,true,'a key left empty stays in Key Vault');
+ assert.deepEqual(vault.puts,[]);
+ assert.equal((await pool.query('SELECT is_active FROM avis_core_v2.nostro_custody_connections WHERE connection_id=$1',[custodyConnectionIds.OTHER])).rows[0].is_active,false,'kept on record, inactive');
+ const unchanged=await custodyRow(custodyCash.id),attempt=extra=>core.updateCashAccountDetails(admin,{cashAccountId:custodyCash.id,...directory,custodial:true,custody:extra},key());
+ await assert.rejects(attempt([{type:'SSI',details:{pset:'not a bic'}}]),e=>e.code==='CUSTODY_FIELD');
+ await assert.rejects(attempt([{type:'TRADE_TICKET',details:{deliveryWay:'EMAIL',address:'no address'}}]),e=>e.code==='CUSTODY_FIELD');
+ await assert.rejects(attempt([{type:'BROKER_API',details:{apiAddress:'http://broker.invalid'}}]),e=>e.code==='CUSTODY_FIELD');
+ await assert.rejects(attempt([{type:'UNKNOWN',details:{}}]),e=>e.code==='CUSTODY_FIELD');
+ await assert.rejects(attempt([{connectionId:custodyConnectionIds.SSI,type:'BROKER_API',details:{apiKey:'other-key'}}]),e=>e.code==='CUSTODY_CONNECTION_NOT_FOUND');
+ const other=await core.registerCashAccount(admin,{institutionType:'CORRESPONDENT_BANK',institutionName:'Other custody bank',bic:'TESTGB2LXXX',accountNumber:'CUSTODY-NOSTRO-002',currency:'EUR'},key());
+ await assert.rejects(core.updateCashAccountDetails(admin,{cashAccountId:other.id,...directory,custodial:true,custody:[{connectionId:custodyConnectionIds.BROKER_API,type:'BROKER_API',details:{apiKey:'stolen-key'}}]},key()),e=>e.code==='CUSTODY_CONNECTION_NOT_FOUND');
+ assert.deepEqual(vault.puts,[],'a key for another NOSTRO\'s connection is never written');
+ core.custodyVault=new PeerVault({env:{}});
+ await assert.rejects(attempt([...kept,{type:'BROKER_API',details:{brokerName:'Second broker',apiKey:'second-key'}}]),e=>e.code==='CUSTODY_VAULT');
+ assert.deepEqual(await custodyRow(custodyCash.id),unchanged);
+ core.custodyVault=custodyVault();
+ // A money currency chosen again switches Custodial off; the connections stay on record for when it is chosen again.
+ await core.updateCashAccountDetails(admin,{cashAccountId:custodyCash.id,...directory,custodial:false,currency:'EUR'},key());
+ assert.equal((await custodyRow(custodyCash.id)).custodial,false);assert.equal((await custodyRow(custodyCash.id)).custody_connections.length,5);
+ await core.updateCashAccountDetails(admin,{cashAccountId:custodyCash.id,...directory,custodial:true},key());
+ assert.equal((await custodyRow(custodyCash.id)).custodial,true);
+});
+
+test('a trade ticket is issued only at a Custodial NOSTRO\'s own desk with its own SSI, worked out by the bank and never changed',async()=>{
+ const ticket=extra=>({cashAccountId:custodyCash.id,deskConnectionId:custodyConnectionIds.TRADE_TICKET,ssiConnectionId:custodyConnectionIds.SSI,side:'BUY',
+  isin:'us0378331005',quantity:'1000',denomination:'1000',priceBasis:'PERCENT',price:'101.25',tradeDate:'2026-12-01',settlementDate:'2026-12-03',...extra});
+ const ledger=await ledgerSnapshot(),first=await core.createCustodyTicket(admin,ticket(),key());
+ assert.equal(first.ticket.isin,'US0378331005');assert.equal(first.ticket.total,'1012500.000000000000000000');assert.equal(first.ticket.currency_code,'EUR');
+ assert.equal(first.ticket.trade_date,'2026-12-01');assert.equal(first.ticket.settlement_date,'2026-12-03');assert.equal(first.ticket.institution_name,directory.bankName);
+ assert.equal(first.ticket.ssi.market,'Changed market');assert.equal(first.ticket.desk.deskName,'Fixture desk');
+ assert.deepEqual(await ledgerSnapshot(),ledger,'a ticket books nothing');
+ const unit=await core.createCustodyTicket(admin,ticket({side:'SELL',quantity:'250',denomination:'1',priceBasis:'UNIT',price:'12.5'}),key());
+ assert.equal(unit.ticket.total,'3125.000000000000000000');assert.equal(Number(unit.ticket.ticket_number),Number(first.ticket.ticket_number)+1);
+ for(const [field,value] of [['isin','US0378331006'],['side','HOLD'],['quantity','0'],['price','1,5'],['priceBasis','YIELD'],['tradeDate','2026-02-30'],['settlementDate','2026-11-30'],['deskConnectionId','desk']])
+  await assert.rejects(core.createCustodyTicket(admin,ticket({[field]:value}),key()),e=>e.code==='INVALID_FIELD'&&e.field===field,field);
+ await assert.rejects(core.createCustodyTicket(admin,ticket({deskConnectionId:custodyConnectionIds.SSI}),key()),e=>e.code==='CUSTODY_CONNECTION_NOT_FOUND'&&e.field==='deskConnectionId');
+ await assert.rejects(core.createCustodyTicket(admin,ticket({ssiConnectionId:custodyConnectionIds.OTHER}),key()),e=>e.code==='CUSTODY_CONNECTION_NOT_FOUND'&&e.field==='ssiConnectionId');
+ await assert.rejects(core.createCustodyTicket(admin,ticket({cashAccountId:cash.id}),key()),e=>e.code==='CUSTODY_NOT_CUSTODIAL');
+ await assert.rejects(core.createCustodyTicket(admin,ticket({quantity:'0.000000000000000001',denomination:'1',priceBasis:'UNIT',price:'0.000000000000000001'}),key()),e=>e.code==='CUSTODY_TICKET_TOTAL');
+ await assert.rejects(core.createCustodyTicket({id:'customer',admin:false},ticket(),key()),/FORBIDDEN/);
+ // Issued as it was: a later change of the SSI does not change it, and it cannot be changed or deleted.
+ const row=await custodyRow(custodyCash.id);
+ await core.updateCashAccountDetails(admin,{cashAccountId:custodyCash.id,...directory,custodial:true,custody:row.custody_connections.map(c=>({connectionId:c.connectionId,type:c.type,details:c.type==='SSI'?{...c.details,market:'Later market'}:c.details}))},key());
+ const listed=(await core.list(admin,'custodytickets')).find(t=>t.ticket_id===first.id);
+ assert.equal(listed.ssi.market,'Changed market');assert.equal(listed.total,first.ticket.total);
+ await assert.rejects(pool.query("UPDATE avis_core_v2.custody_trade_tickets SET side='SELL' WHERE ticket_id=$1",[first.id]));
+ await assert.rejects(pool.query('DELETE FROM avis_core_v2.custody_trade_tickets WHERE ticket_id=$1',[first.id]));
+ await core.updateCashAccountDetails(admin,{cashAccountId:custodyCash.id,...directory,custodial:false},key());
+ await assert.rejects(core.createCustodyTicket(admin,ticket(),key()),e=>e.code==='CUSTODY_NOT_CUSTODIAL');
+ await assert.rejects(core.list({id:'customer',admin:false},'custodytickets'),/FORBIDDEN/);
 });

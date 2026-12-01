@@ -7,6 +7,9 @@ import {fault} from './core.mjs';
 // kept in the bank's memory for its connections (src/payment-transport.mjs). Never written anywhere else, shown or logged.
 export const PEER_SECRET=/^fin-peer-[a-z0-9-]{1,100}$/;
 export const VAULT_REFERENCE=/^KEYVAULT:(fin-peer-[a-z0-9-]{1,100})$/;
+// A broker's API key of a Custodial NOSTRO (public/custody-connections.mjs) goes into the same vault under its connection's name,
+// "only in Azure Key Vault" as the logins. It is written, never read into the bank's memory: no peer login.
+export const CUSTODY_SECRET=/^custody-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const API='7.4',RESOURCE='https://vault.azure.net',VAULT=/^https:\/\/[a-z][a-z0-9-]{1,22}[a-z0-9]\.vault\.azure\.net\/?$/;
 // Each login with the write it came from: one written here while a load was under way is newer than what that load read.
 const logins=new Map();let writes=0;
@@ -43,9 +46,10 @@ export class PeerVault{
   return response.json();
  }
  async put(name,login){
-  if(!PEER_SECRET.test(name))fault('PEER_VAULT',null,503);
+  const custody=CUSTODY_SECRET.test(name);
+  if(!PEER_SECRET.test(name)&&!custody)fault('PEER_VAULT',null,503);
   await this.#call('PUT',this.url+'/secrets/'+name+'?api-version='+API,{value:JSON.stringify(login),contentType:'application/json'});
-  logins.set(name,{login,write:++writes});
+  if(!custody)logins.set(name,{login,write:++writes});
  }
  // Every peer server's login read again into memory: at the bank's start and every few minutes after, as another instance of the
  // bank may have registered one. A load read to its end is what the bank holds from then: a login gone from the vault, disabled or
