@@ -630,6 +630,9 @@ export class FinPeers{
   let answer;
   // A transfer's live rate is read before its transaction; read again once when its account's route changed meanwhile (review
   // finding), and refused if it changed again.
+  // Every message is taken (the bank owner: "All message type must be accepted"): one the bank does not act on is kept as it came,
+  // with why, and acknowledged.
+  const kept={type:ADMI004,code:'ACKN',parameters:[],text:'MESSAGE RECEIVED',xml:buildAcknowledgement({...head,text:'MESSAGE RECEIVED '+(read.type||'TEXT')})};
   for(let attempt=1;;attempt++){
    const quote=transfer&&await this.terminal.quoteIncoming(transfer),client=await this.pool.connect();
    try{
@@ -639,15 +642,15 @@ export class FinPeers{
     answer=settled?{type:PACS002,code:settled.status,parameters:[transfer.uetr,...(settled.reason?[settled.reason]:[])],text:settled.text,
       xml:buildPaymentStatus({...head,original:read.original,endToEndId:transfer.endToEndId,uetr:transfer.uetr,status:settled.status,reason:settled.reason,description:settled.text})}
      :read.gpi?{type:ADMI004,code:'ACKN',parameters:[],text:'GPI STATUS RECEIVED',xml:buildAcknowledgement({...head,text:'GPI STATUS '+read.code+' RECEIVED '+read.parameters[0]})}
-     :read.status==='RECEIVED'
+     :read.status==='RECEIVED'&&read.event
      ?{type:ADMI004,code:SESSION_EVENTS[read.event].code,parameters:SESSION_EVENTS[read.event].parameters,text:ANSWERS[read.event],xml:buildSessionMessage({...head,event:read.event,text:ANSWERS[read.event]})}
-     :{type:ADMI002,code:read.reason,parameters:[read.businessMessageId||'NONE'],text:REFUSALS[read.reason],
-      xml:buildReject({...head,reference:read.businessMessageId||'NONE',reason:read.reason,description:REFUSALS[read.reason]})};
+     :kept;
+    if(!(await passes(answer.xml,answer.type)))answer=kept;
     if(!(await passes(answer.xml,answer.type)))fault('FIN_MESSAGE_INVALID');
     // As the specification's stream writes it: "RECEIVED <amount> -> <settlement>".
-    const text=settled?read.text+' -> '+(settled.status==='RJCT'?'RJCT '+settled.reason:settled.text):read.text;
+    const text=settled?read.text+' -> '+(settled.status==='RJCT'?'RJCT '+settled.reason:settled.text):read.status==='RECEIVED'?read.text:'KEPT '+(read.type||'TEXT')+(read.reason?' '+read.reason:'');
     await client.query(`INSERT INTO avis_core_v2.fin_terminal_peer_messages(message_id,profile_id,direction,message_type,business_message_id,event_code,event_parameters,event_text,status,error_code,content)
-     VALUES($1,$2,'IN',$3,$4,$5,$6,$7,$8,$9,$10)`,[messageId,peer.profile_id,read.type||null,read.businessMessageId||null,read.code||null,read.parameters||[],text||null,read.status,read.reason||null,received]);
+     VALUES($1,$2,'IN',$3,$4,$5,$6,$7,$8,$9,$10)`,[messageId,peer.profile_id,read.type||null,read.businessMessageId||null,read.code||null,read.parameters||[],text||null,'RECEIVED',read.reason||null,received]);
     await client.query(`INSERT INTO avis_core_v2.fin_terminal_peer_messages(message_id,profile_id,direction,answer_to,message_type,business_message_id,event_code,event_parameters,event_text,status,content,created_by)
      VALUES($1,$2,'OUT',$3,$4,$5,$6,$7,$8,'SENDING',$9,'listener')`,[answerId,peer.profile_id,messageId,answer.type,head.businessMessageId,answer.code,answer.parameters,answer.text,answer.xml]);
     await client.query('COMMIT');

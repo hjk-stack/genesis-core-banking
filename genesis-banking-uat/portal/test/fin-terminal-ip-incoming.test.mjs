@@ -132,30 +132,28 @@ test('a peer\'s credit transfer over IP is booked at once on the NOSTRO and AVIS
  await delivered();
 });
 
-test('a transfer the bank cannot book is answered RJCT with the reason, and nothing is booked',async()=>{
+test('a transfer the bank cannot book by itself is held for the operator and answered ACTC, nothing booked (the bank owner: "All message type must be accepted"); a UETR naming another payment is refused',async()=>{
  // Booked with any account number of the debtor's (the bank owner: "Accept all account numbers").
  const before=await balances(),booked=transfer({debtorIban:'0012-345678-90'});
  // A UETR another draft of the terminal has already.
  const taken=transfer();await fin.save(admin,{form:{...taken,senderBic:BANK,receiverBic:PEER}});
- for(const [form,reason] of [[transfer({creditorIban:exampleIban('FR','00000000000000000000999')}),'AC03'],[transfer({creditorAgentBic:PEER}),'AC03'],
-  [transfer({currency:'USD'}),'AC03'],[taken,'DUPL'],
-  [transfer({amount:'0.00'}),'NARR']]){
+ // Its account not the bank's, its bank another's, no account in its currency, or its amount nothing: held, its account chosen by hand
+ // ("Suspense or common is a manual selector or Coins it is a manual selector").
+ for(const form of [transfer({creditorIban:exampleIban('FR','00000000000000000000999')}),transfer({creditorAgentBic:PEER}),transfer({currency:'USD'}),transfer({amount:'0.00'})]){
   const [answer]=await exchange([buildFinMessage(form)]);
-  assert.deepEqual([value(answer,'TxSts'),value(answer,'Cd'),value(answer,'OrgnlUETR')],['RJCT',reason,form.uetr],reason+' '+form.uetr);
-  assert.ok(value(answer,'AddtlInf').length>0);
+  assert.deepEqual([value(answer,'TxSts'),value(answer,'OrgnlUETR')],['ACTC',form.uetr],form.uetr);
   await delivered();const [kept,sent]=(await rows()).slice(-2);
-  assert.deepEqual([kept.status,kept.event_text,sent.event_code,sent.event_parameters],['RECEIVED','RECEIVED '+form.amount+' '+form.currency+' -> RJCT '+reason,'RJCT',[form.uetr,reason]]);
-  assert.match(streamLine((await peers.messages(admin,'EXAMPLE_PEER')).messages.at(-1)),new RegExp('^>>> .* ANSWER pacs\\.002 RJCT '+reason+' SENT '));
+  assert.deepEqual([kept.status,sent.event_code],['RECEIVED','ACTC']);
  }
+ {const [answer]=await exchange([buildFinMessage(taken)]);assert.deepEqual([value(answer,'TxSts'),value(answer,'Cd')],['RJCT','DUPL']);await delivered();}
  assert.deepEqual(await balances(),before);
  // Booked once, a UETR is not booked again for another amount.
  assert.deepEqual([value((await exchange([buildFinMessage(booked)]))[0],'TxSts'),value((await exchange([buildFinMessage({...booked,amount:'5.00'})]))[0],'Cd')],['ACSC','DUPL']);
- // A batch is refused as a message: one credit transfer per message (review finding).
- const [several]=await exchange([batch(buildFinMessage(transfer()))]);
- assert.deepEqual([value(several,'MsgDefIdr'),value(several,'RjctgPtyRsn')],['admi.002.001.01','BATCH']);
- // A transfer to another bank is not the bank's: refused as a message (admi.002), not as a payment.
- const [other]=await exchange([buildFinMessage(transfer({receiverBic:'OTHRDEFFXXX'}))]);
- assert.deepEqual([value(other,'MsgDefIdr'),value(other,'RjctgPtyRsn')],['admi.002.001.01','HEADER']);
+ // A batch, and a transfer to another bank: kept as they came and acknowledged.
+ for(const message of [batch(buildFinMessage(transfer())),buildFinMessage(transfer({receiverBic:'OTHRDEFFXXX'}))]){
+  const [answer]=await exchange([message]);
+  assert.deepEqual([value(answer,'MsgDefIdr'),value(answer,'EvtCd')],['admi.004.001.02','ACKN']);
+ }
  await delivered();
 });
 
