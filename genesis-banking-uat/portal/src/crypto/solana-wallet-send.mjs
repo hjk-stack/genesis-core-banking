@@ -1,6 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {Keypair,PublicKey,Transaction,TransactionInstruction} from '@solana/web3.js';
-import {ACCOUNT_SIZE,createAssociatedTokenAccountIdempotentInstruction,createTransferCheckedInstruction,getAssociatedTokenAddressSync} from '@solana/spl-token';
+import {ACCOUNT_SIZE,ExtensionType,TOKEN_2022_PROGRAM_ID,TOKEN_PROGRAM_ID,createAssociatedTokenAccountIdempotentInstruction,createThawAccountInstruction,
+ createTransferCheckedInstruction,getAccountLen,getAssociatedTokenAddressSync,unpackAccount} from '@solana/spl-token';
 import bs58 from 'bs58';
 import {formatUnits,parseUnits} from 'ethers';
 import {decryptKey,validAddress} from './networks.mjs';
@@ -16,7 +17,7 @@ function access(actor,owner){
 }
 async function route(db,actor,accountId){
  const row=(await db.query(`SELECT l.account_id,l.user_id,l.currency_code,d.address_id,d.public_address,d.network,k.encrypted_key,
-    n.contract_address AS mint,n.decimals
+    n.contract_address AS mint,n.decimals,s.token_program,s.token_terms
   FROM avis_core_v2.ledger_accounts l JOIN avis_core_v2.crypto_assets a ON a.asset_id='rolling:'||l.currency_code AND a.source='SECURITY'
   JOIN avis_core_v2.crypto_asset_networks n ON n.asset_id=a.asset_id AND n.network=l.network AND n.approved AND n.verified_at IS NOT NULL
   JOIN avis_core_v2.solana_rolling_issuances s ON s.record_id=l.currency_code AND s.mint=n.contract_address AND s.status='BOOKED'
@@ -36,20 +37,24 @@ async function recipientOwner(db,address,currency){
  if(row?.routed&&String(row.routed)!==String(row.address_id))fault('CRYPTO_WALLET_REQUIRED','cryptoAddress');
  return row?.user_id??null;
 }
+// A converter token written as Token-2022 (solana-token-2022.mjs) moves under its own program. Where its holders' accounts start
+// frozen (the register's KYC_ALLOWLIST_ONLY), the bank - its freeze authority - thaws the receiving account in the same transaction.
+export const sendProgramOf=w=>w.token_program==='token-2022'?TOKEN_2022_PROGRAM_ID:TOKEN_PROGRAM_ID;
 async function transaction(core,w,recipient,amount,id){
  await mainnet(core.chain);
- const mint=new PublicKey(w.mint),payer=new PublicKey(w.public_address),to=new PublicKey(recipient);
- const fromAccount=getAssociatedTokenAddressSync(mint,payer),toAccount=getAssociatedTokenAddressSync(mint,to,true);
- const head=await rpc(core,'getLatestBlockhash',[finalized]);
+ const program=sendProgramOf(w),mint=new PublicKey(w.mint),payer=new PublicKey(w.public_address),to=new PublicKey(recipient);
+ const fromAccount=getAssociatedTokenAddressSync(mint,payer,false,program),toAccount=getAssociatedTokenAddressSync(mint,to,true,program);
+ const [head,dest]=await Promise.all([rpc(core,'getLatestBlockhash',[finalized]),rpc(core,'getAccountInfo',[toAccount.toBase58(),{...finalized,encoding:'base64'}])]);
  if(!Number.isSafeInteger(head.context?.slot)||!Number.isSafeInteger(head.value?.lastValidBlockHeight))fault('CRYPTO_CONNECTOR','network',502);
+ const held=dest?.value,frozen=held?unpackAccount(toAccount,{data:Buffer.from(held.data[0],'base64'),owner:program,lamports:held.lamports,executable:false},program).isFrozen:Boolean(w.token_terms?.defaultFrozen);
  const tx=new Transaction({feePayer:payer,...head.value}).add(
-  createAssociatedTokenAccountIdempotentInstruction(payer,toAccount,to,mint),
-  createTransferCheckedInstruction(fromAccount,mint,toAccount,payer,amount,Number(w.decimals)),
+  createAssociatedTokenAccountIdempotentInstruction(payer,toAccount,to,mint,program),
+  ...(frozen?[createThawAccountInstruction(toAccount,mint,payer,[],program)]:[]),
+  createTransferCheckedInstruction(fromAccount,mint,toAccount,payer,amount,Number(w.decimals),[],program),
   new TransactionInstruction({programId:new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr'),keys:[],data:Buffer.from(id)}));
- const [fee,dest,rent,balance,tokens]=await Promise.all([
+ const [fee,rent,balance,tokens]=await Promise.all([
   rpc(core,'getFeeForMessage',[tx.serializeMessage().toString('base64'),finalized]),
-  rpc(core,'getAccountInfo',[toAccount.toBase58(),{...finalized,encoding:'base64'}]),
-  rpc(core,'getMinimumBalanceForRentExemption',[ACCOUNT_SIZE]),rpc(core,'getBalance',[payer.toBase58(),finalized]),
+  rpc(core,'getMinimumBalanceForRentExemption',[program.equals(TOKEN_2022_PROGRAM_ID)?getAccountLen([ExtensionType.ImmutableOwner]):ACCOUNT_SIZE]),rpc(core,'getBalance',[payer.toBase58(),finalized]),
   rpc(core,'getTokenAccountBalance',[fromAccount.toBase58(),finalized])]);
  if(!Number.isSafeInteger(fee?.value)||fee.value<=0||!Number.isSafeInteger(rent)||rent<0)fault('CRYPTO_GAS','amount');
  const maximum=BigInt(fee.value)+BigInt(dest.value?0:rent);
@@ -64,6 +69,8 @@ export async function reviewSolanaSend(core,actor,input,key){
  return core.operation(actor,'REVIEW_SPL_WITHDRAWAL',{accountId:input.cryptoAccount,recipient,amount,reference},key,async db=>{
   const w=await route(db,actor,input.cryptoAccount),owner=await recipientOwner(db,recipient,w.currency_code);
   if(w.public_address===recipient||owner&&String(owner)===String(w.user_id))fault('SAME_ACCOUNT','cryptoAddress');
+  // A KYC-restricted token goes only to wallets the bank keeps for its own customers; an external address needs its approval first.
+  if(w.token_terms?.defaultFrozen&&!owner)fault('CRYPTO_RECIPIENT_NOT_APPROVED','cryptoAddress');
   let raw;try{raw=parseUnits(amount,Number(w.decimals));}catch{fault('CRYPTO_AMOUNT_PRECISION','amount');}
   const id=randomUUID(),actionId=randomUUID(),quote=await transaction(core,w,recipient,raw,id);
   const gas=(await db.query("SELECT account_id FROM avis_core_v2.ledger_accounts WHERE user_id=$1 AND owner_type='USER' AND network='SOLANA' AND currency_code='SOL' AND sub_account_code='CRYPTO' AND account_category='LIABILITY' AND wallet_scope='FUNDING'",[w.user_id])).rows[0];
@@ -137,9 +144,11 @@ async function expiredWithoutLanding(core,a){
  return false;
 }
 function verifiesDelivery(tx,meta,details,destination){
- const ix=tx.instructions[1],keys=tx.compileMessage().accountKeys;
+ // The transfer (TransferChecked, 12) follows the receiving account and, for a frozen Token-2022 account, its thaw.
+ const ix=tx.instructions.find(i=>(i.programId.equals(TOKEN_PROGRAM_ID)||i.programId.equals(TOKEN_2022_PROGRAM_ID))&&i.data[0]===12),keys=tx.compileMessage().accountKeys;
+ if(!ix)return false;
  const source=ix.keys[0].pubkey,mint=ix.keys[1].pubkey,target=ix.keys[2].pubkey;
- if(!target.equals(getAssociatedTokenAddressSync(mint,new PublicKey(destination),true)))return false;
+ if(!target.equals(getAssociatedTokenAddressSync(mint,new PublicKey(destination),true,ix.programId)))return false;
  function balance(rows,account,owner,mayBeMissing){
   const index=keys.findIndex(k=>k.equals(account)),entry=rows?.find(r=>r.accountIndex===index);
   if(!entry)return mayBeMissing?0n:null;

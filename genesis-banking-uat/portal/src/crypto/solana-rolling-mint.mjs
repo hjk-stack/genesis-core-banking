@@ -1,7 +1,7 @@
 import {hkdfSync} from 'node:crypto';
 import bs58 from 'bs58';
 import {Keypair,PublicKey,SystemProgram,Transaction} from '@solana/web3.js';
-import {MINT_SIZE,TOKEN_PROGRAM_ID,createInitializeMint2Instruction,createAssociatedTokenAccountInstruction,
+import {MINT_SIZE,TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID,createInitializeMint2Instruction,createAssociatedTokenAccountInstruction,
  createMintToCheckedInstruction,getAssociatedTokenAddressSync} from '@solana/spl-token';
 import {PROGRAM_ID as METADATA_PROGRAM,createCreateMetadataAccountV3Instruction} from '@metaplex-foundation/mpl-token-metadata';
 
@@ -9,10 +9,12 @@ export function issueError(message,status=422){throw Object.assign(new Error(mes
 export async function mainnet(chain){
  if(await chain.request('SOLANA','getGenesisHash')!=='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d')issueError('The configured Solana RPC must connect to mainnet-beta.');
 }
+// A Token-2022 issuance (solana-token-2022.mjs) mints with the same instruction under its own program.
+export const tokenProgramOf=attempt=>attempt.token_program==='token-2022'?TOKEN_2022_PROGRAM_ID:TOKEN_PROGRAM_ID;
 // Recover the quantity from the signed instruction, including historical one-unit issues.
 export function signedMintBaseUnits(attempt){
- const tx=Transaction.from(Buffer.from(attempt.transaction_base64,'base64'));
- const instructions=tx.instructions.filter(i=>i.programId.equals(TOKEN_PROGRAM_ID)&&i.data.length===10&&i.data[0]===14);
+ const tx=Transaction.from(Buffer.from(attempt.transaction_base64,'base64')),program=tokenProgramOf(attempt);
+ const instructions=tx.instructions.filter(i=>i.programId.equals(program)&&i.data.length===10&&i.data[0]===14);
  if(instructions.length!==1)issueError('Unexpected signed mint instruction.',409);
  const i=instructions[0];
  if(i.keys[0]?.pubkey.toBase58()!==attempt.mint||i.keys[1]?.pubkey.toBase58()!==attempt.token_account||i.data[9]!==6)issueError('Signed mint terms differ.',409);

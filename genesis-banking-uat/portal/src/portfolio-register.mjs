@@ -22,6 +22,21 @@ function terms(input){
  if(wkn&&!/^[A-Z0-9]{6}$/.test(wkn))fault('INVALID_FIELD','wkn');
  return {assetClass,dateOfIssue,wkn,issuerName:optional(input.issuerName,'issuerName',200),issuerId:optional(input.issuerId,'issuerId',40),sourceReference:optional(input.sourceReference,'sourceReference',128)};
 }
+// The bank owner's Token-2022 template for the converter ("the conversion and the final product must fit conform regulations"):
+// the registrar with its BaFin ID, the eWpG registration type, the terms document (its link and SHA-256) and the transfer
+// restriction travel from the holding onto the token. A field the editor does not send keeps its saved value.
+const REGISTRATION=['Einzeleintragung','Sammeleintragung'],RESTRICTION=['KYC_ALLOWLIST_ONLY','NONE'];
+export const TOKEN_TERMS=['registrarName','registrationType','termsUri','termsSha256','transferRestriction'];
+function tokenTerms(input,saved={}){
+ const value=k=>String(input[k]??saved[k]??'').trim();
+ const out={registrarName:optional(value('registrarName'),'registrarName',120),registrationType:value('registrationType'),
+  termsUri:value('termsUri'),termsSha256:value('termsSha256').toLowerCase(),transferRestriction:value('transferRestriction')};
+ if(out.registrationType&&!REGISTRATION.includes(out.registrationType))fault('INVALID_FIELD','registrationType');
+ if(out.transferRestriction&&!RESTRICTION.includes(out.transferRestriction))fault('INVALID_FIELD','transferRestriction');
+ if(out.termsUri&&(out.termsUri.length>200||!/^https:\/\/[^\s"'<>\\]+$/.test(out.termsUri)||!URL.canParse(out.termsUri)))fault('INVALID_FIELD','termsUri');
+ if(out.termsSha256&&!/^[0-9a-f]{64}$/.test(out.termsSha256))fault('INVALID_FIELD','termsSha256');
+ return Object.fromEntries(Object.entries(out).filter(([,v])=>v));
+}
 export async function ratifyPortfolioRegister(core,actor,input,key){
  if(!actor?.admin||actor.customerUserId)fault('FORBIDDEN',null,403);
  const {bookingId,positionId,securityId}=input;
@@ -98,10 +113,13 @@ export async function ratifyPortfolioRegister(core,actor,input,key){
    const value=optional(input[field]??p?.register_terms?.[field],field,256);
    if(value)walletTerms[field]=value;
   }
+  const token=tokenTerms(input,p?.register_terms);
   const total=securityValue(decimal(qty),meta.denomination,decimal(market),meta.quoteBasis,meta.currency);
   if(input.portfolioValue!==undefined&&number(input.portfolioValue,'portfolioValue')!==number(total,'portfolioValue'))fault('INVALID_FIELD','portfolioValue');
-  if(p&&reserved&&await one("SELECT 1 FROM avis_core_v2.solana_rolling_issuances WHERE position_id=$1 AND status IN ('SIGNED','BOOKED')",[p.position_id])){
-   if(number(p.market_price,'marketPrice')!==market||Object.keys(extra).some(k=>String(p.register_terms?.[k]??'')!==extra[k]))fault('REGISTER_IN_USE','marketPrice',409);
+  // A token on its way to Solana or written there keeps the terms it carries.
+  if(p&&reserved&&await one("SELECT 1 FROM avis_core_v2.solana_rolling_issuances WHERE position_id=$1 AND status IN ('SETUP','SIGNED','BOOKED')",[p.position_id])){
+   if(number(p.market_price,'marketPrice')!==market||Object.keys(extra).some(k=>String(p.register_terms?.[k]??'')!==extra[k])||
+    TOKEN_TERMS.some(k=>String(p.register_terms?.[k]??'')!==String(token[k]??'')))fault('REGISTER_IN_USE','marketPrice',409);
   }
   const args=[id,meta.name,meta.shortName,meta.currency,meta.isin,meta.cusip,meta.denomination,meta.quoteBasis,meta.kind];
   if(registered){
@@ -146,7 +164,7 @@ export async function ratifyPortfolioRegister(core,actor,input,key){
     await db.query("INSERT INTO avis_core_v2.treasury_opening_positions(booking_id,source_system,source_reference,owner_user_id,asset_class,asset_code,asset_name,isin,quantity,destination,booking_reference,booked_by) VALUES($1,$10,$2,$3,'SECURITY',$4,$5,$6,$7,'TREASURY_PORTFOLIO',$8,$9)",[booking,extra.sourceReference,owner,meta.isin||id,meta.name,meta.isin,decimal(qty),'TREASURY:'+booking,actor.id,'REGISTER:'+owner]);
    }
   }
-  const pid=p?.position_id||randomUUID(),values=[pid,id,owner,decimal(qty),decimal(issue),decimal(market),booking,JSON.stringify({...extra,...walletTerms}),
+  const pid=p?.position_id||randomUUID(),values=[pid,id,owner,decimal(qty),decimal(issue),decimal(market),booking,JSON.stringify({...extra,...walletTerms,...token}),
    decimal(locked+dedicated),decimal(dedicated),custodyAccount];
   if(p)await db.query('UPDATE avis_core_v2.portfolio_positions SET register_removed=false,quantity=$4,issuing_price=$5,market_price=$6,treasury_booking_id=$7,register_terms=$8,reserved_quantity=$9,converter_quantity=$10,custody_cash_account_id=$11,version=version+1,updated_at=now() WHERE position_id=$1 AND security_id=$2 AND user_id=$3',values);
   else await db.query('INSERT INTO avis_core_v2.portfolio_positions(position_id,security_id,user_id,quantity,issuing_price,market_price,treasury_booking_id,register_terms,reserved_quantity,converter_quantity,custody_cash_account_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',values);
