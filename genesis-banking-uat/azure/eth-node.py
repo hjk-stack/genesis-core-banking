@@ -13,6 +13,7 @@ with a network of its own). This job prepares that machine through Azure's run c
           and Lighthouse at fixed versions, checked before they run, and starts them. Run again, it changes only what
           differs.
   status  asks the node how far it is: caught up or still syncing, its block, its peers and its free disk.
+  prune   removes the chain's history before the Merge with Geth's own command, measured before and after.
 
 The node holds no key and no wallet: it reads the chain and checks every block itself. The secret Geth and Lighthouse
 share (their JWT) is made on the machine and never leaves it.
@@ -501,6 +502,65 @@ def status_script():
     return STATUS.replace('@@RPC_PORT@@', str(RPC_PORT)).replace('@@RESULT@@', RESULT)
 
 
+PRUNE = r'''#!/bin/bash
+# GENESIS's Ethereum node: the chain's history before the Merge removed with Geth's own command (eth-node.py prune).
+# The bank owner, of the full data disk: "No you delete all data before 2022". Geth cuts only at the Merge (15 September
+# 2022); every block from there on stays. Each part is measured before and after, Geth is stopped for the cut and
+# started again in any case, and nothing else on the disk is touched.
+set -uo pipefail
+DB=/data/geth/geth/chaindata
+size() { if [ -e "$1" ]; then du -sxB1 "$1" 2>/dev/null | cut -f1; else echo 0; fi; }
+measure() {
+  echo "{\"geth\":$(size /data/geth),\"history\":$(size $DB/ancient/chain),\"state_history\":$(size $DB/ancient/state),\"lighthouse\":$(size /data/lighthouse),\"free\":$(df -B1 --output=avail /data | tail -1 | tr -d ' ')}"
+}
+mountpoint -q /data || { echo "node: the data disk is not mounted"; exit 3; }
+[ -d "$DB" ] || { echo "node: Geth has no database"; exit 3; }
+before=$(measure)
+postmerge=$(grep -c -- '--history.chain postmerge' /etc/systemd/system/geth.service || true)
+systemctl stop geth
+if systemctl is-active --quiet geth; then echo "node: Geth did not stop"; exit 3; fi
+out=$(mktemp)
+runuser -u ethnode -- /usr/local/bin/geth prune-history --datadir /data/geth </dev/null >"$out" 2>&1
+code=$?
+said=$(tail -n 3 "$out" | tr -cd '[:print:]\n' | cut -c1-200 | python3 -c 'import json, sys; print(json.dumps(sys.stdin.read().splitlines()))')
+rm -f "$out"
+systemctl start geth
+sleep 5
+running=$(systemctl is-active geth 2>/dev/null || true)
+after=$(measure)
+echo "@@RESULT@@{\"before\":$before,\"after\":$after,\"postmerge\":${postmerge:-0},\"code\":$code,\"said\":$said,\"geth\":\"$running\"}"
+'''
+
+
+def prune_script():
+    return PRUNE.replace('@@RESULT@@', RESULT)
+
+
+def sizes(measured):
+    def gib(name):
+        return str(round((measured.get(name) or 0) / 2 ** 30))
+    return ('Geth ' + gib('geth') + ' GiB (block history ' + gib('history') + ' GiB, state history ' + gib('state_history')
+            + ' GiB), Lighthouse ' + gib('lighthouse') + ' GiB, free ' + gib('free') + ' GiB.')
+
+
+def prune_report(result):
+    """What the cut found, did and left, in plain words."""
+    lines = ['Before: ' + sizes(result['before']),
+             'Geth runs with ' + ('the chain from the Merge on.' if result.get('postmerge') else 'the whole chain history.')]
+    freed = (result['before'].get('history') or 0) - (result['after'].get('history') or 0)
+    if result.get('code') == 0 and freed >= 2 ** 30:
+        lines.append("History before the Merge (15 September 2022) removed with Geth's own command: "
+                     + str(round(freed / 2 ** 30)) + ' GiB.')
+    elif result.get('code') == 0:
+        lines.append('Geth found no history before the Merge to remove: it was never loaded.')
+    else:
+        lines.append("Geth's cut did not finish (exit " + str(result.get('code')) + '): ' + ('; '.join(result.get('said') or []) or 'no words') + '.')
+    lines.append('After: ' + sizes(result['after']))
+    if result.get('geth') != 'active':
+        lines.append('Geth did not start again (' + str(result.get('geth')) + ').')
+    return lines
+
+
 def report(status):
     """The node's status in plain words."""
     gib = 2 ** 30
@@ -531,8 +591,8 @@ def report(status):
 
 
 def main(mode):
-    if mode not in ('plan', 'apply', 'status'):
-        raise Refused('Mode must be plan, apply or status.')
+    if mode not in ('plan', 'apply', 'status', 'prune'):
+        raise Refused('Mode must be plan, apply, status or prune.')
     found = state()
     if mode == 'plan':
         for line in plan(found):
@@ -555,6 +615,9 @@ def main(mode):
         installed = run_on(vm['name'], install_script())
         print('Installed: Geth ' + installed['geth'] + ', Lighthouse ' + installed['lighthouse'] + ' (archive SHA-256 '
               + installed['lighthouse_sha256'] + '); data disk ' + str(installed['data_gib']) + ' GiB.', flush=True)
+    if mode == 'prune':
+        for line in prune_report(run_on(vm['name'], prune_script())):
+            print(line, flush=True)
     for line in report(run_on(vm['name'], status_script())):
         print(line, flush=True)
 
