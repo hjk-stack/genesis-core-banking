@@ -228,6 +228,10 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   const name=select.dataset.finChoice;if(selection[name]===select.value)return;
   const clear=name==='nostroAccountId'&&!select.value?unwritten(name,normalizeForm(form)):{};
   selection={...selection,[name]:select.value};
+  // The bank owner: "This must be an automatic, instant a purchase of AG or converted selected crypto" - the "+" wallet and the
+  // accounts beside it are kept for the peers' transfers converted at once (src/fin-terminal.mjs, rememberIncoming).
+  if(direction!=='OUTGOING')void request('POST','/api/fin-terminal/incoming-wallet',{tokenWalletId:selection.tokenWalletId||null,
+   bookingAccountId:selection.bookingAccountId||null,nostroAccountId:selection.nostroAccountId||null}).catch(()=>{});
   const fill=select.value&&fills[name](select.value);
   if(fill||Object.keys(clear).length){form={...form,...clear,...fill};paint();broken=null;write();}
   changed();

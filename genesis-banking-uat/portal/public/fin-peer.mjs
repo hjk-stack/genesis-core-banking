@@ -97,11 +97,24 @@ export function createFinPeer({root=document,request,view=root.defaultView||glob
   link.dataset.state=state;link.textContent=parts.join(' · ');
  }
  // The newest at the foot, as a terminal writes; one reading back up keeps their place.
+ // The bank owner: "i need a printout of the message in pdf in fin format" - each message of the stream as a PDF in FIN format.
+ function pdfButton(message){
+  const pdf=root.createElement('button');pdf.type='button';pdf.className='fin-peer-pdf';pdf.textContent='PDF';
+  pdf.addEventListener('click',async()=>{
+   try{
+    const response=await view.fetch('/api/fin-terminal/peers/'+encodeURIComponent(server.value)+'/messages/'+encodeURIComponent(message.messageId)+'/pdf',{credentials:'same-origin',cache:'no-store'});
+    if(!response.ok)throw new Error('PDF');
+    const url=view.URL.createObjectURL(await response.blob()),link=root.createElement('a');
+    link.href=url;link.download='FIN-'+String(message.sequence).padStart(6,'0')+'.pdf';root.body.append(link);link.click();link.remove();view.setTimeout(()=>view.URL.revokeObjectURL(url),10000);
+   }catch{say('The PDF could not be made.');}
+  });
+  return pdf;
+ }
  function paintStream(messages){
   const key=JSON.stringify(messages);if(key===shown)return;shown=key;
   const foot=stream.scrollTop+stream.clientHeight>=stream.scrollHeight-4;
   stream.replaceChildren(...messages.map(message=>{const item=root.createElement('li');item.dataset.direction=String(message.direction).toLowerCase();
-   item.dataset.status=String(message.status).toLowerCase();item.textContent=streamLine(message);return item;}));
+   item.dataset.status=String(message.status).toLowerCase();item.textContent=streamLine(message);if(message.messageId)item.append(' ',pdfButton(message));return item;}));
   if(foot)stream.scrollTop=stream.scrollHeight;
  }
  function take(result){

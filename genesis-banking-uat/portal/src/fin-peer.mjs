@@ -10,6 +10,7 @@ import {HEAD,PACS008,PACS003,LIMITS,newMessageId,readFinMessage,normalizeForm,to
 import {isFinMessage,readMt,mt103Form,mtStatus,buildMt103,buildMt999} from './fin-mt.mjs';
 import {ABIQ_ISSUER} from './avispay-core-accounts.mjs';
 import {ServerDOMParser} from './fin-xml.mjs';
+import {textPdf} from './text-pdf.mjs';
 import {FinTerminal} from './fin-terminal.mjs';
 import {FinAccess} from './fin-access.mjs';
 import {PeerVault} from './peer-vault.mjs';
@@ -263,10 +264,9 @@ const peerOf=(row,addresses=[])=>{let url=null;try{url=new URL(row.endpoint_url)
 // A message still being sent a minute on (the transport gives up after 15 seconds) was never finished: its result is unknown.
 const stale=alias=>`${alias}.status='SENDING' AND ${alias}.updated_at<now()-interval '1 minute'`;
 const MESSAGES=`SELECT m.*,${stale('m')} AS stale,EXISTS(SELECT 1 FROM avis_core_v2.fin_terminal_peer_messages a WHERE a.answer_to=m.message_id) AS answered
- FROM avis_core_v2.fin_terminal_peer_messages m WHERE m.profile_id=$1
-  AND NOT (m.direction='OUT' AND (m.status='FAILED' OR ${stale('m')})) ORDER BY m.sequence DESC LIMIT 100`;
-// The stream shows what went out or came in; a failed attempt is not there (the bank owner: "the red must be cleared not hard coded
-// there") - only in the peer link's line until the next attempt (#link), and kept in the bank's record.
+ FROM avis_core_v2.fin_terminal_peer_messages m WHERE m.profile_id=$1 ORDER BY m.sequence DESC LIMIT 100`;
+// Every message the bank sent is in the stream with what became of it (the bank owner: "The sent message must appear at the right
+// window"), in plain colour ("the red must be cleared", public/fin-terminal.css).
 const messageOf=row=>({messageId:row.message_id,sequence:Number(row.sequence),direction:row.direction,answerTo:row.answer_to,at:new Date(row.created_at).toISOString(),
  type:row.message_type,businessMessageId:row.business_message_id,event:row.event_code,parameters:row.event_parameters||[],text:row.event_text,
  status:row.stale?'UNCERTAIN':row.status,error:row.error_code,answered:row.answered===true});
@@ -429,6 +429,20 @@ export class FinPeers{
   this.#administrator(actor);
   const peer=await this.#peer(profileId),rows=(await this.pool.query(MESSAGES,[peer.profile_id])).rows.reverse();
   return {peer:peerOf(peer,await this.#addresses(peer.profile_id)),link:await this.#link(peer.profile_id),messages:rows.map(messageOf)};
+ }
+ // The bank owner: "i need a printout of the message in pdf in fin format" - a message of the stream in FIN (MT103 for a credit
+ // transfer, MT999 for any other ISO 20022 message; a FIN message as it came), as a PDF.
+ async messagePdf(actor,profileId,messageId){
+  this.#administrator(actor);
+  const peer=await this.#peer(profileId);
+  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(messageId)))fault('NOT_FOUND',null,404);
+  const row=(await this.pool.query('SELECT * FROM avis_core_v2.fin_terminal_peer_messages WHERE profile_id=$1 AND message_id=$2',[peer.profile_id,messageId])).rows[0];
+  if(!row)fault('NOT_FOUND',null,404);
+  const content=String(row.content||''),sides=row.direction==='IN'?{local_bic:peer.peer_bic,peer_bic:peer.local_bic}:{};
+  const fin=isFinMessage(content)?content:asWritten({...peer,...sides,endpoint_url:'fin://print'},content);
+  const seq=String(row.sequence).padStart(6,'0'),at=new Date(row.created_at).toISOString().slice(0,19).replace('T',' ')+' UTC';
+  const title='AVISPay FinTerminal - '+(row.direction==='IN'?'received from ':'sent to ')+peer.display_name+' - '+(row.message_type||'message')+' - Seq #'+seq;
+  return {pdf:textPdf([title,at+' - '+(row.status||''),'',...fin.split(/\r?\n/)],{title}),name:'FIN-'+seq+'.pdf'};
  }
  // The message is kept before it leaves, then with what became of it: the peer's answer, or why none came. A connector whose
  // certificate is not in place sends nothing and keeps nothing; nor does the terminal while its listening port is open (the bank
