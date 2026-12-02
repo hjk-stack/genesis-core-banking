@@ -29,11 +29,13 @@ jobs:
       - name: Install application and test dependencies
         working-directory: genesis-banking-uat/portal
         run: npm ci --no-audit --no-fund
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: pip
-          cache-dependency-path: genesis-banking-uat/portal/trading/requirements.txt
+      # Python 3.12 from the engines' own image (Ubuntu 24.04). actions/setup-python's copy is built for GitHub's machines: on the
+      # engines it finds libpython only through LD_LIBRARY_PATH, which the trading runner's clean environment never passes
+      # ("error while loading shared libraries: libpython3.12.so.1.0" in the isolated runner test).
+      - name: Python 3.12 from the engine's image
+        run: |
+          python3.12 -m venv "$RUNNER_TEMP/python"
+          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
       - name: Verify Nautilus W-effect runtime and exact contract artifacts
         working-directory: genesis-banking-uat/portal
         run: |
