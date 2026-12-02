@@ -16,9 +16,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'plan = read and report only; apply = prepare the machine and start the node; status = how far the node is'
+        description: 'plan = read and report only; apply = prepare the machine and start the node; status = how far the node is; prune = remove the history before the Merge'
         type: choice
-        options: [plan, apply, status]
+        options: [plan, apply, status, prune]
         default: plan
 permissions:
   contents: read
