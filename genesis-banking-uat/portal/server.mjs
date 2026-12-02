@@ -11,6 +11,7 @@ import {FxBankingServer} from './src/fx.mjs';
 import {TradingRobotCore,ROBOT_MESSAGES} from './src/trading-robot.mjs';
 import {TradingRuntime,engineStatus} from './src/trading/runtime.mjs';
 import {IndexServiceAuthenticator} from './src/index-service-auth.mjs';
+import {marketEvidence} from './src/trading/market-evidence.mjs';
 import {CheckoutPosAuthenticator,CheckoutIpHandlerAuthenticator,WorkstationAdmissionAuthenticator,AdminActivityAuthenticator} from './src/checkout-pos-auth.mjs';
 import {recordActivity,activityProtocol} from './src/admin-activity.mjs';
 import {createEthNodeStatus} from './src/eth-node.mjs';
@@ -348,6 +349,8 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
     }
    }
    if(req.method==='GET'&&path==='/api/crypto/trading/index-receipt')return send(res,200,engineStatus.indexReceipt||{producer:'AVIS_W_EFFECT_ROBOT',source:'AVIS_PRESS_ROBOT',sequence:null,receivedAt:null});
+   // The AVIS Greens coins' market through the bank's node, read by the press robot for the Global INDEX (the index job).
+   if(path==='/api/services/press-index/market'){if(req.method!=='GET')return send(res,405,{code:'METHOD_NOT_ALLOWED'});await indexService.authenticate(req);return send(res,200,await marketEvidence(core));}
    if(path==='/api/services/press-index/policy'||path==='/api/services/press-index/candidates'){
     if(path.endsWith('/policy')&&req.method==='GET')return send(res,200,await core.indexPolicy(await indexService.authenticate(req)));
     if(path.endsWith('/candidates')&&req.method==='POST'){

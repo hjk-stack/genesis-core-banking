@@ -149,9 +149,12 @@ test('subscription ownership, retired sockets, bounded channels and sanitized pr
   assert.equal(feed.snapshot(robot).connection.errorCode, 'TRADING_MARKET_PROVIDER');
   assert.equal(JSON.stringify(feed.snapshot(robot)).includes('private error'), false);
   time(start + 10_001); feed.sweep();
-  assert.equal(sockets.length, 2); sockets[1].emit('open');
+  // The index job: a refused CoinAPI hands the market over to Binance's free live prices, and the reason stays shown.
+  assert.equal(sockets.length, 2); assert.match(sockets[1].url, /^wss:\/\/stream\.binance\.com/); sockets[1].emit('open');
+  assert.equal(feed.snapshot(robot).provider, 'Binance'); assert.equal(feed.snapshot(robot).connection.fallback, 'TRADING_MARKET_PROVIDER');
+  assert.equal(feed.status().coinapi, 'REFUSED'); assert.deepEqual(feed.status().providers, ['Binance']);
   sockets[0].message(quote({sequence: 20, bid_price: 80}));
-  sockets[1].message(quote({sequence: 1, bid_price: 99}));
+  sockets[1].message({data: {s: 'BTCUSDT', u: 2, b: '99', a: '99.01', B: '3', A: '2'}});
   assert.equal(one.length, 1); assert.equal(two.length, 2);
   assert.equal(feed.snapshot(robot).quote.bid, '99');
   offTwo();
