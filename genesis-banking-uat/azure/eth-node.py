@@ -520,7 +520,8 @@ postmerge=$(grep -c -- '--history.chain postmerge' /etc/systemd/system/geth.serv
 systemctl stop geth
 if systemctl is-active --quiet geth; then echo "node: Geth did not stop"; exit 3; fi
 out=$(mktemp)
-runuser -u ethnode -- /usr/local/bin/geth prune-history --datadir /data/geth </dev/null >"$out" 2>&1
+# Geth's command names the history it keeps (its first run stopped with "--history.chain flag is required").
+runuser -u ethnode -- /usr/local/bin/geth prune-history --history.chain postmerge --datadir /data/geth </dev/null >"$out" 2>&1
 code=$?
 said=$(tail -n 3 "$out" | tr -cd '[:print:]\n' | cut -c1-200 | python3 -c 'import json, sys; print(json.dumps(sys.stdin.read().splitlines()))')
 rm -f "$out"
