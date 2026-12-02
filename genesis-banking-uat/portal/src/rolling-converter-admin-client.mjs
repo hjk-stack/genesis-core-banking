@@ -140,7 +140,7 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
       for(const asset of assets){
        const p=sources.get(asset.key);if(!p)continue;
        const balance=byPosition.get(p.position_id);
-       asset.wallet=balance?{currency:balance.currency,allowance:balance.allowance,spendable:balance.spendable,...(balance.external?{external:true}:{}),...(balance.visible===false?{visible:false}:{})}:null;
+       asset.wallet=balance?{currency:balance.currency,allowance:balance.allowance,spendable:balance.spendable,...(balance.holder?{holder:balance.holder}:{}),...(balance.external?{external:true}:{}),...(balance.visible===false?{visible:false}:{})}:null;
        asset.deliveryTerms=p.register_terms?.deliveryTerms||'';
        asset.sellingTerms=p.register_terms?.sellingTerms||'';
       }
