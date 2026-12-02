@@ -63,7 +63,8 @@ export class TradingLiveCore extends TradingTestingCore {
         audit: null, liquidity: null};
     }
     const liquidity = robot.venue === 'AVIS' ? await this.liveOrderBook(robot, observedAt, db) : null;
-    const market = robot.venue === 'BINANCE' ? this.liveMarkets.snapshot(robot) : this.avisMarket(robot, liquidity, observedAt);
+    const market = robot.venue === 'BINANCE' ? this.liveMarkets.snapshot(robot) :
+      robot.venue === 'UNISWAP' ? this.uniswapMarket(robot, observedAt) : this.avisMarket(robot, liquidity, observedAt);
     market.reference = false;
     market.symbol = robot.symbol;
     const rows = (await db.query(`SELECT * FROM (
@@ -87,6 +88,15 @@ export class TradingLiveCore extends TradingTestingCore {
       quote: bid && ask ? {bid: bid.price, ask: ask.price, bidSize: bid.quantity, askSize: ask.quantity,
         exchangeTime: null, providerTime: null, receivedAt: observedAt, ageMs: 0, ageBasis: 'RECEIVED', sourceDelayMs: null, stale: false} : null,
       trades: [], connection: {state: 'OPEN', lastMessageAt: observedAt, errorCode: null}, usedByStrategy: null};
+  }
+
+  // The Uniswap pool as the trading runtime last read it: its price less and plus the pool fee, and the depth of a 0.5 % move.
+  uniswapMarket(robot, observedAt) {
+    const pool = robot.engine_state?.pool, read = Date.parse(pool?.readAt), age = Number.isFinite(read) ? Math.max(0, Date.parse(observedAt) - read) : null;
+    const quote = pool && !pool.code ? {bid: String(pool.bid), ask: String(pool.ask), bidSize: String(pool.bidSize), askSize: String(pool.askSize),
+      exchangeTime: null, providerTime: null, receivedAt: pool.readAt, ageMs: age, ageBasis: 'RECEIVED', sourceDelayMs: null, stale: age === null || age > 90000} : null;
+    return {provider: 'Uniswap v' + robot.pool_version, symbolId: 'UNISWAP:' + robot.pool_ref, baseAsset: robot.base_asset, quoteAsset: robot.quote_asset,
+      quote, trades: [], connection: {state: quote ? 'OPEN' : 'ERROR', lastMessageAt: pool?.readAt || null, errorCode: pool?.code || null}, usedByStrategy: true};
   }
 
   async liveOrderBook(robot, observedAt, db = this.pool) {
