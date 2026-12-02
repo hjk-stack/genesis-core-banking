@@ -213,6 +213,8 @@ export function createFinPeer({root=document,request,view=root.defaultView||glob
  event.addEventListener('change',suggest);
  button.addEventListener('click',()=>void send());
  listenButton.addEventListener('click',()=>void listen());
+ // The bank owner: "The page must have a refresh" - the stream and the peer link read again at once.
+ $('[data-fin-peer-refresh]')?.addEventListener('click',()=>{void look();if(!listenBusy)void lookListener();});
  addressButton.addEventListener('click',()=>void pressing(addressButton,()=>whitelist(addressInput.value)));
  addressInput.addEventListener('keydown',keyed=>{if(keyed.key==='Enter'){keyed.preventDefault();void whitelist(addressInput.value);}});
  async function start(){

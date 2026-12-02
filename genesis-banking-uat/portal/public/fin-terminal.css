@@ -152,6 +152,8 @@ html,body{margin:0;min-height:100%;background:var(--fin-ground);color:var(--fin-
 .fin-peer-addresses button:hover{color:var(--fin-wrong)}
 .fin-peer-in{grid-area:in;display:flex;flex-direction:column;gap:4px;min-width:0}
 .fin-peer-in h3{margin:0;font-size:12.5px;font-weight:400;color:var(--fin-muted)}
+.fin-peer-in-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.fin-peer-in-head button{flex:0 0 auto;padding:2px 9px;border:1px solid var(--fin-orange);border-radius:7px;background:none;color:var(--fin-orange);font:inherit;font-size:14px;cursor:pointer}
 .fin-peer-stream{flex:1;min-height:110px;max-height:170px;overflow:auto;margin:0;padding:8px 10px;list-style:none;border:1px solid var(--fin-line);border-radius:6px;background:#04080f;color:var(--fin-right);font-size:11.5px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
 .fin-peer-stream [data-direction=out]{color:#cfe0f5}
 .fin-peer-stream [data-status=failed],.fin-peer-stream [data-status=uncertain],.fin-peer-stream [data-status=nak],.fin-peer-stream [data-status=unread]{color:var(--fin-wrong)}
