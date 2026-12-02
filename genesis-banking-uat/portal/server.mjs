@@ -197,7 +197,7 @@ const messages={...BASKET_MESSAGES,...ROBOT_MESSAGES,...CRYPTO_MESSAGES,...INDEX
  FIN_INCOMING_INVALID:'Register a message that passes Validate XML.',FIN_CONVERT_RATE:'No live rate for the chosen wallet\'s asset now. Try again.',
  FIN_CONVERT_QUANTITY:'The amount converts to no token at four decimals.',FIN_WALLET_ADDRESS:'The chosen wallet has no receiving address on its chain.',FIN_IVMS101:'The IVMS101 travel-rule data is not complete: debtor name and account, wallet holder.',
 FIN_DRAFT_REGISTERED:'This incoming transfer is registered and is not changed any more.',
- FIN_LISTENING:'The listening port is open: close it to connect out.',FIN_SENDING:'A session message is on its way: open the port once it has its answer.',FIN_LISTENER_NO_PEER:'Whitelist a peer bank\'s IP address before opening the port.',
+ FIN_LISTENING:'The listening port is open and the peer holds no connection to it: close the port to connect out.',FIN_SENDING:'A session message is on its way: open the port once it has its answer.',FIN_LISTENER_NO_PEER:'Whitelist a peer bank\'s IP address before opening the port.',
  LISTENER_CONFIGURATION:'The listening certificate (AVIS_CONNECTOR_LISTENER) is not in place in Azure.',
  FIN_TERMINAL_ACCESS:'You are not authorized to access this platform.',FIN_PIN:'Enter a PIN of 6 to 12 digits.',
  FIN_PIN_WRONG:'The current PIN is not correct.',FIN_PIN_LOCKED:'This PIN is locked for 15 minutes after five wrong entries.',
