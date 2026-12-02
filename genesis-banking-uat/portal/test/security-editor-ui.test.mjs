@@ -66,7 +66,7 @@ test('the holding editor picks its Portfolio Account from the Correspondent Bank
   [closed,'Example Closed Bank · Old custody · USD · EXAMPLE-002']]);
  assert.equal(e.custodyAccountId.value,closed);
  for(const gone of ['abiq','haircut','available','availableValue'])assert.equal(e.namedItem(gone),null);
- assert.deepEqual(['reserved','dedicated','dedicatedValue'].map(label),['Reserved units','Dedicated converter amount','Dedicated converter value']);
+ assert.deepEqual(['reserved','dedicated','dedicatedValue'].map(label),['Reserved units','Volume','Dedicated converter value']);
  assert.deepEqual(['quantity','reserved','dedicated','dedicatedValue','portfolioValue'].map(k=>e[k].value),['100','50','30','60,00','200,00']);
  assert.equal(e.dedicatedValue.readOnly,true);assert.equal(e.reserved.readOnly,true);
  type('dedicated','45');

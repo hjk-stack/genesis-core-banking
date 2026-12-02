@@ -28,7 +28,7 @@ import {CoinApiIndexResearch,readCoinApiIndexResearch} from './src/trading/coina
 import {scanFinalizedEthereumDeposits} from './src/crypto-deposit-monitor.mjs';
 import {CRYPTO_MESSAGES} from './src/crypto-workspace.mjs';
 import {solanaBooking,recoverSolanaBookings} from './src/rolling-converter-solana.mjs';
-import {portfolioWallet,createPortfolioWallet,portfolioWalletBalances,positionSolanaReceiver,institutionalReceiver} from './src/rolling-converter-wallet.mjs';
+import {portfolioWallet,createPortfolioWallet,portfolioWalletBalances,positionSolanaReceiver,institutionalReceiver,receiverState,registerInstitutionReceiver} from './src/rolling-converter-wallet.mjs';
 import {createRollingConverterAdminClient,BANK_CONVERTER_PREFIX,legacyConversionAction} from './src/rolling-converter-admin-client.mjs';
 import {CustomerAccess} from './src/customer-access.mjs';
 import {CryptoWithdrawals} from './src/crypto-withdrawals.mjs';
@@ -70,6 +70,9 @@ const messages={...BASKET_MESSAGES,...ROBOT_MESSAGES,...CRYPTO_MESSAGES,...INDEX
  SECURITY_NOT_FOUND:'Select a registered security.',POSITION_CHANGED:'This holding changed. Reopen it before saving.',
  TREASURY_SOURCE_ALREADY_BOOKED:'Select the existing Treasury booking rather than recording it twice.',
  TREASURY_SECURITY_SOURCE:'Select an existing institution Treasury security source.',
+ SOLANA_RECEIVER:'Enter the Solana address of the MetaMask wallet (its public address only).',
+ SOLANA_RECEIVER_IN_USE:'Tokens are already booked into the registered MetaMask wallet. It stays the receiving wallet.',
+ SOLANA_READ:'Solana did not answer. The wallet is read again shortly.',
  TREASURY_SECURITY_IDENTITY:'Select the security registered for this Treasury source.',
  TREASURY_SECURITY_LINKED:'This Portfolio position is already linked to another Treasury source.',
  TREASURY_SECURITY_QUANTITY:'The existing Portfolio quantity differs from this Treasury source. Select its matching position.',
@@ -215,7 +218,7 @@ FIN_DRAFT_REGISTERED:'This incoming transfer is registered and is not changed an
 // the owner gave them FinTerminal access; tests give their own.
 export function createBankServer({pool,authenticate,release='local',secureCookies=true,transferOptions={},finTerminalAccess=(_req,admission)=>admission?.person??null}) {
  const core=new TradingRobotCore(pool,transferOptions),customerAccess=new CustomerAccess(core),attempts=new Map(),indexService=new IndexServiceAuthenticator(pool,{env:core.secretEnv,fetcher:transferOptions.indexServiceFetcher||core.cryptoFetch});
- const rollingConverter=createRollingConverterAdminClient({booking:solanaBooking(core),readInstitution:actor=>institutionalReceiver(core,actor),readBalances:ids=>portfolioWalletBalances(core,ids),readWallet:position=>portfolioWallet(core,position),createWallet:(actor,p,key)=>createPortfolioWallet(core,actor,p,key),env:core.secretEnv,fetcher:transferOptions.rollingConverterFetcher||fetch,readPositions:actor=>core.list(actor,'securitypositions'),readTreasury:actor=>core.list(actor,'treasurypositions')});
+ const rollingConverter=createRollingConverterAdminClient({booking:solanaBooking(core),readInstitution:actor=>institutionalReceiver(core,actor),readReceiver:actor=>receiverState(core,actor),saveReceiver:(actor,address,key)=>registerInstitutionReceiver(core,actor,address,key),readBalances:ids=>portfolioWalletBalances(core,ids),readWallet:position=>portfolioWallet(core,position),createWallet:(actor,p,key)=>createPortfolioWallet(core,actor,p,key),env:core.secretEnv,fetcher:transferOptions.rollingConverterFetcher||fetch,readPositions:actor=>core.list(actor,'securitypositions'),readTreasury:actor=>core.list(actor,'treasurypositions')});
  const stripePos=transferOptions.stripePos||new StripeWebPos(pool,{env:transferOptions.secretEnv||process.env,fetcher:transferOptions.stripeFetch||fetch});
  const basket=new CryptoBasket(core,stripePos),storeWallet=new StoreWallet(basket);
  const posControl=new CheckoutPosControl(pool),ipControl=new CheckoutIpControl(pool),posAuth=new CheckoutPosAuthenticator(pool,{fetcher:transferOptions.posServiceFetcher||fetch});

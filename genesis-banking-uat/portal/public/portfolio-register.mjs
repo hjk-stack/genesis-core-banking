@@ -50,7 +50,7 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
  ${field('isin','ISIN','maxlength="12"')}${field('wkn','WKN','maxlength="6"')}${field('cusip','CUSIP','maxlength="9"')}${field('dateOfIssue','Date of issue','type="date"')}
  ${field('currency','Currency','required maxlength="3"')}${numberField('denomination','Denomination')}
  ${select('quoteBasis','Price basis',choices([['UNIT','Price per unit'],['PERCENT','% of denomination']]))}${numberField('quantity','Registered units')}
- ${field('reserved','Reserved units','readonly')}${numberField('dedicated','Dedicated converter amount')}
+ ${field('reserved','Reserved units','readonly')}${numberField('dedicated','Volume')}
  ${numberField('issuingPrice','Issuing price')}${numberField('marketPrice','Market price')}
  ${numberField('portfolioValue','Portfolio value')}${field('dedicatedValue','Dedicated converter value','readonly')}
  ${field('sourceReference','Custody / source reference','maxlength="128"')}

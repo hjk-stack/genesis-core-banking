@@ -50,7 +50,10 @@ async function preflight(chain,wire){
  const simulation=await chain.request('SOLANA','simulateTransaction',[wire,{sigVerify:true,encoding:'base64',commitment:'confirmed'}]);
  if(!simulation?.value||simulation.value.err!==null)issueError('Solana preflight declined the issuance. Check the selected wallet’s SOL for rent and transaction fees.');
 }
-export async function signToken2022Setup(chain,id,terms,wallet,secret){
+// The token account the supply goes to: the receiving wallet's own (the institution's MetaMask, "Booking into a MetaMask
+// wallet"), the signing wallet's when no other receives.
+export const tokenAccountOf=(mint,owner)=>getAssociatedTokenAddressSync(new PublicKey(mint),new PublicKey(owner),false,PROGRAM).toBase58();
+export async function signToken2022Setup(chain,id,terms,wallet,secret,receiver=null){
  const signer=signerOf(wallet,secret),payer=signer.publicKey,mintKey=mintKeyOf(signer,id),mint=mintKey.publicKey;
  const extensions=[ExtensionType.MetadataPointer,...(terms.defaultFrozen?[ExtensionType.DefaultAccountState]:[])],space=getMintLen(extensions);
  // Rent for the mint with every field, paid once: the issue's fields grow the account into it.
@@ -70,7 +73,7 @@ export async function signToken2022Setup(chain,id,terms,wallet,secret){
  tx.sign(signer,mintKey);
  const wire=tx.serialize().toString('base64');
  await preflight(chain,wire);
- return {mint:mint.toBase58(),account:getAssociatedTokenAddressSync(mint,payer,false,PROGRAM).toBase58(),signature:bs58.encode(tx.signature),wire,height:block.value.lastValidBlockHeight};
+ return {mint:mint.toBase58(),account:tokenAccountOf(mint,receiver||payer),signature:bs58.encode(tx.signature),wire,height:block.value.lastValidBlockHeight};
 }
 export function readMint2022(info,address){
  if(!info||info.owner!==PROGRAM.toBase58()||!Array.isArray(info.data))return null;
@@ -80,8 +83,11 @@ export function readMint2022(info,address){
 }
 // The issue: the fields the mint does not carry yet, the issuer's token account (thawed where accounts start frozen) and the
 // supply. It is signed only once the setup is finalized, from the mint as the chain holds it.
+// The supply goes to the token account of the wallet the issuance names (wallet_address): the receiving MetaMask wallet's,
+// or the signing wallet's own. The bank signs as before - it pays the account and thaws it as the mint's freeze authority.
 export async function signToken2022Issue(chain,row,terms,wallet,secret){
- const signer=signerOf(wallet,secret),payer=signer.publicKey,mint=new PublicKey(row.mint),account=getAssociatedTokenAddressSync(mint,payer,false,PROGRAM);
+ const signer=signerOf(wallet,secret),payer=signer.publicKey,mint=new PublicKey(row.mint),holder=row.wallet_address?new PublicKey(row.wallet_address):payer;
+ const account=getAssociatedTokenAddressSync(mint,holder,false,PROGRAM);
  if(account.toBase58()!==row.token_account)issueError('Review the Solana wallet registered for this issuance.',409);
  const read=k=>chain.request('SOLANA','getAccountInfo',[k,{commitment:'finalized',encoding:'base64'}]);
  const [mintInfo,accountInfo,block]=await Promise.all([read(row.mint),read(row.token_account),chain.request('SOLANA','getLatestBlockhash',[{commitment:'finalized'}])]);
@@ -93,7 +99,7 @@ export async function signToken2022Issue(chain,row,terms,wallet,secret){
  const frozen=held?unpackAccount(account,{data:Buffer.from(held.data[0],'base64'),owner:PROGRAM,lamports:held.lamports,executable:false},PROGRAM).isFrozen:terms.defaultFrozen;
  const tx=new Transaction({feePayer:payer,...block.value}).add(
   ...terms.fields.filter(([k,v])=>written.get(k)!==v).map(f=>update(mint,payer,f)),
-  createAssociatedTokenAccountIdempotentInstruction(payer,account,payer,mint,PROGRAM),
+  createAssociatedTokenAccountIdempotentInstruction(payer,account,holder,mint,PROGRAM),
   ...(frozen?[createThawAccountInstruction(account,mint,payer,[],PROGRAM)]:[]),
   createMintToCheckedInstruction(mint,account,payer,BigInt(terms.baseUnits),DECIMALS,[],PROGRAM));
  if(!fits(tx,1))issueError('The registered token terms are too long for a Solana transaction.');
