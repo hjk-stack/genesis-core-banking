@@ -7,7 +7,8 @@ export const INDEX_SERVICE_JWKS='https://avis.land/press/api/index-service/jwks'
 const digest=value=>createHash('sha256').update(value).digest();
 const reject=()=>fault('INDEX_SERVICE_AUTH',null,401);
 const actor=method=>({id:'service:avis-press-index',admin:true,indexService:true,indexAuthMethod:method});
-const paths=new Map([['/api/services/press-index/policy','GET'],['/api/services/press-index/candidates','POST']]);
+// The press robot also reads the AVIS Greens coins' market for the Global INDEX (src/trading/market-evidence.mjs).
+const paths=new Map([['/api/services/press-index/policy','GET'],['/api/services/press-index/candidates','POST'],['/api/services/press-index/market','GET']]);
 const decode=part=>{if(!/^[A-Za-z0-9_-]+$/.test(part))reject();const bytes=Buffer.from(part,'base64url');if(bytes.toString('base64url')!==part)reject();return bytes;};
 const json=part=>{try{const value=JSON.parse(decode(part).toString('utf8'));if(!value||typeof value!=='object'||Array.isArray(value))reject();return value;}catch{reject();}};
 

@@ -79,7 +79,7 @@ const hex=n=>'0x'+n.toString(16),latestBlock=async chain=>Number(BigInt(await ch
 // The pool's two tokens in its own order (the lower address first).
 const tokensOf=(pair,version)=>{const quote=version===4?pair.quoteV4:pair.quoteV3;return BigInt(pair.baseAddress)<BigInt(quote)?[pair.baseAddress,quote]:[quote,pair.baseAddress];};
 // Logs over a block range in steps the node accepts (a quarter of the step after a refusal).
-async function logsBetween(chain,filter,from,to,step=50000){
+export async function logsBetween(chain,filter,from,to,step=50000){
  const out=[];
  while(from<=to){const end=Math.min(to,from+step-1);let logs;
   try{logs=await chain.request('ETHEREUM','eth_getLogs',[{...filter,fromBlock:hex(from),toBlock:hex(end)}]);}catch(e){if(step>1000){step=Math.floor(step/4);continue;}throw e;}
@@ -161,6 +161,15 @@ export function swapAmounts(log,{version,ref,pair}){
  if(v4?String(log.address).toLowerCase()!==POOL_MANAGER.toLowerCase()||topics[0]!==SWAP4||String(topics[1]).toLowerCase()!==ref:String(log.address).toLowerCase()!==ref||topics[0]!==SWAP3)return null;
  const e=(v4?events4:events3).parseLog(log),sign=v4?1n:-1n,base0=tokensOf(pair,version)[0]===pair.baseAddress;
  return {base:(base0?e.args.amount0:e.args.amount1)*sign,quote:(base0?e.args.amount1:e.args.amount0)*sign};
+}
+// The coin outside traders bought from and sold into the pool over these blocks (the newest swaps up to the limit): swaps sent
+// from one of our own addresses do not count.
+export async function outsideFlow(chain,pool,own,from,to,limit=200){
+ const logs=(await logsBetween(chain,pool.version===4?{address:POOL_MANAGER,topics:[SWAP4,pool.ref]}:{address:pool.ref,topics:[SWAP3]},from,to)).slice(-limit);
+ let bought=0n,sold=0n,swaps=0;
+ for(const log of logs){const a=swapAmounts(log,pool);if(!a||!a.base)continue;
+  const tx=await chain.request('ETHEREUM','eth_getTransactionByHash',[log.transactionHash]);if(!tx||own.has(String(tx.from).toLowerCase()))continue;swaps++;if(a.base>0n)bought+=a.base;else sold-=a.base;}
+ const unit=10**pool.pair.baseDecimals;return {bought:Number(bought)/unit,sold:Number(sold)/unit,swaps};
 }
 // Coin outside traders sold into the pool over these blocks, NautilusTrader's sell volume: swaps sent from one of our own
 // addresses do not count (the newest 50 swaps of a reading at most).

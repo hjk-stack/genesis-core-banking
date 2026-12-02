@@ -51,9 +51,20 @@ export class LiveMarketFeed {
     this.now = now;
     this.markets = new Map();
     this.timer = null;
+    this.coinapiRefused = null;
   }
 
   key() { return this.env.COINAPI_MARKET_DATA_API_KEY || this.env.COINAPI_API_KEY || this.env.APIBRICKS_COINAPI_KEY || null; }
+
+  // The bank owner: "our system is not reading the coinap trading tools" - CoinAPI refused the key (403). A refused or failing
+  // CoinAPI gives way to Binance's free live prices at once, and CoinAPI is asked again after half an hour.
+  coinapiUsable() { return Boolean(this.key()) && !(this.coinapiRefused && this.now() < this.coinapiRefused.until); }
+
+  status() {
+    const channels = [...this.markets.values()], open = channels.filter(c => c.state === 'OPEN');
+    return {coinapi: !this.key() ? 'NOT_CONFIGURED' : this.coinapiUsable() ? 'CONFIGURED' : 'REFUSED', coinapiCode: this.coinapiUsable() ? null : this.coinapiRefused?.code || null,
+      coinapiRetryAt: this.coinapiUsable() || !this.coinapiRefused ? null : iso(this.coinapiRefused.until), providers: [...new Set(open.map(c => c.provider))], open: open.length, channels: channels.length};
+  }
 
   channel(robot) {
     const identity = liveMarketIdentity(robot), id = identity.symbolId + (robot.publicReference === true ? ':REFERENCE' : '');
@@ -61,7 +72,7 @@ export class LiveMarketFeed {
     let channel = this.markets.get(id);
     if (!channel) {
       if (this.markets.size >= MAX_MARKETS) fault('TRADING_LIVE_LIMIT', 'robotId', 429);
-      channel = {...identity, provider: robot.publicReference === true ? 'Binance' : this.key() ? 'CoinAPI' : 'Binance', quote: null, trades: [], seen: new Set(),
+      channel = {...identity, provider: robot.publicReference === true ? 'Binance' : this.coinapiUsable() ? 'CoinAPI' : 'Binance', fallback: null, received: false, quote: null, trades: [], seen: new Set(),
         sequences: new Map(), listeners: new Map(), state: 'CLOSED', errorCode: null, lastMessageAt: null,
         touched: this.now(), retryAt: 0, socket: null, pendingSells: []};
       this.markets.set(id, channel);
@@ -73,8 +84,11 @@ export class LiveMarketFeed {
   }
 
   connect(channel) {
+    if (channel.fallback && this.coinapiUsable()) { channel.provider = 'CoinAPI'; channel.fallback = null; }
+    channel.received = false;
     channel.state = 'CONNECTING';
-    channel.errorCode = null;
+    // A Binance stream standing in for a refused CoinAPI keeps showing why until its first price arrives.
+    channel.errorCode = channel.fallback || null;
     channel.sequences.clear();
     channel.pendingSells = [];
     channel.lastMessageAt = iso(this.now());
@@ -103,6 +117,7 @@ export class LiveMarketFeed {
       try {
         if (typeof event.data !== 'string' || Buffer.byteLength(event.data) > MAX_FRAME) return this.disconnect(channel, 'TRADING_MARKET_FRAME');
         const parsed = JSON.parse(event.data);
+        channel.received = true;
         if (channel.provider === 'CoinAPI') this.coinapi(channel, parsed);
         else this.binance(channel, parsed.data);
       } catch { channel.errorCode = 'TRADING_MARKET_FRAME'; }
@@ -110,6 +125,8 @@ export class LiveMarketFeed {
     socket.addEventListener('error', () => { if (current()) this.disconnect(channel, 'TRADING_MARKET_TRANSPORT'); });
     socket.addEventListener('close', () => {
       if (!current()) return;
+      // CoinAPI closing before it sent anything refused the connection.
+      if (channel.provider === 'CoinAPI' && !channel.received) return this.disconnect(channel, 'TRADING_MARKET_AUTH');
       channel.socket = null;
       channel.state = 'CLOSED';
       channel.retryAt = this.now() + 5000;
@@ -119,6 +136,13 @@ export class LiveMarketFeed {
   disconnect(channel, code) {
     const socket = channel.socket;
     channel.socket = null;
+    // Only CoinAPI itself failing hands over to Binance; the feed's own guards (volume, frames, time) keep their stop.
+    if (channel.provider === 'CoinAPI' && ['TRADING_MARKET_PROVIDER', 'TRADING_MARKET_AUTH', 'TRADING_MARKET_TRANSPORT', 'TRADING_MARKET_TIMEOUT'].includes(code)) {
+      this.coinapiRefused = {code, at: this.now(), until: this.now() + 1_800_000};
+      channel.provider = 'Binance'; channel.fallback = code; channel.state = 'CLOSED'; channel.errorCode = code; channel.retryAt = this.now();
+      socket?.close();
+      return;
+    }
     channel.state = code ? 'ERROR' : 'CLOSED';
     channel.errorCode = code || null;
     channel.retryAt = this.now() + 10_000;
@@ -229,7 +253,7 @@ export class LiveMarketFeed {
     }
     return {provider: channel.provider, symbolId: channel.symbolId, baseAsset: channel.baseAsset, quoteAsset: channel.quoteAsset,
       quote, trades: channel.trades.slice(-50).reverse().map(t => ({...t})),
-      connection: {state: channel.state, lastMessageAt: channel.lastMessageAt, errorCode: channel.errorCode},
+      connection: {state: channel.state, lastMessageAt: channel.lastMessageAt, errorCode: channel.errorCode, fallback: channel.fallback},
       usedByStrategy: [...channel.listeners.values()].some(id => id === robot.robot_id)};
   }
 
@@ -245,6 +269,7 @@ export class LiveMarketFeed {
         this.disconnect(channel);
         this.markets.delete(id);
       } else if (channel.socket && this.now() - Date.parse(channel.lastMessageAt) > 30_000) this.disconnect(channel, 'TRADING_MARKET_TIMEOUT');
+      else if (channel.fallback && channel.socket && this.coinapiUsable()) this.disconnect(channel);
       else if (channel.listeners.size && !channel.socket && this.now() >= channel.retryAt) this.connect(channel);
     }
   }

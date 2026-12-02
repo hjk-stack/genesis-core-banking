@@ -26,6 +26,8 @@ export class TradingRuntime {
   if(this.stopped)return;
   for(const robot of this.configs){robot.test_reviewed=await this.core.tradingTestReviewed(this.core.pool,robot);if(this.stopped)return;robot.wallet_selection_allowed=typeof this.core.robotWalletAllowance==='function'?(await this.core.robotWalletAllowance(robot)).allowed:true;if(this.stopped)return;}
   this.send({type:'CONFIG',robots:this.configs.map(r=>this.settings(r))});
+  // The trading panel's status line: which provider the prices come from (the index job).
+  if(typeof this.liveMarkets.status==='function')engineStatus.prices=this.liveMarkets.status();
   this.syncMarkets();
   await this.refreshIndex();
   if(this.stopped)return;
@@ -48,14 +50,15 @@ export class TradingRuntime {
   finally{this.auditInFlight=false;}
  }
  async refreshIndex(){
-  try{const response=await this.fetcher('https://avis.land/press/api/index',{signal:AbortSignal.timeout(5000),redirect:'error'});if(!response.ok)return;const index=await response.json(),age=Date.now()-Date.parse(index.generatedAt);
-   if(index.producer!=='AVIS_PRESS_ROBOT'||index.schemaVersion!==1||!Array.isArray(index.indices)||!/^[a-f0-9]{64}$/.test(index.sequence)||!Number.isFinite(age)||age<0||age>180000)return;
+  try{const response=await this.fetcher('https://avis.land/press/api/index',{signal:AbortSignal.timeout(5000),redirect:'error'});if(!response.ok){engineStatus.indexError='INDEX_HTTP_'+response.status;return;}const index=await response.json(),age=Date.now()-Date.parse(index.generatedAt);
+   if(index.producer!=='AVIS_PRESS_ROBOT'||index.schemaVersion!==1||!Array.isArray(index.indices)||!/^[a-f0-9]{64}$/.test(index.sequence)||!Number.isFinite(age)||age<0||age>180000){engineStatus.indexError='INDEX_STALE';return;}
+   engineStatus.indexError=null;
    engineStatus.indexReceipt={producer:'AVIS_W_EFFECT_ROBOT',source:'AVIS_PRESS_ROBOT',sequence:index.sequence,generatedAt:index.generatedAt,receivedAt:new Date().toISOString()};
    for(const r of this.configs){const row=index.indices.find(i=>i.instrumentId===r.index_id),snapshot=row&&index.collectionEnabled!==false?{...row,sequence:index.sequence,generatedAt:index.generatedAt}:null;
     await this.core.pool.query('UPDATE avis_core_v2.trading_robots SET last_index=$2 WHERE robot_id=$1',[r.robot_id,snapshot?JSON.stringify(snapshot):null]);
     this.send({type:'INDEX',robotId:r.robot_id,index:snapshot?{...snapshot,generatedAtMs:Date.parse(index.generatedAt),validUntilMs:Date.parse(row.validUntil)}:null});
    }
-  }catch{this.log('PRESS_INDEX_READ');}
+  }catch{engineStatus.indexError='PRESS_INDEX_READ';this.log('PRESS_INDEX_READ');}
  }
  async refreshCoinApiBenchmarks(){
   if(!this.configs.length||Date.now()-this.lastBenchmarkReadAt<60000)return;
