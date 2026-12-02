@@ -445,7 +445,9 @@ export class FinPeers{
   // sending messages is blocked"; with none, nothing leaves.
   let held=false;
   await underConnectorLock(this.pool,async db=>{
-   if((await db.query(LISTENING)).rows.length&&!(held=Boolean(this.listener?.holds(peer.profile_id))))fault('FIN_LISTENING',null,409);
+   // The bank owner, refused while the port was open and the peer's connection had ended: never blocked - with no connection of
+   // the peer's, the message goes out to its server.
+   held=Boolean((await db.query(LISTENING)).rows.length&&this.listener?.holds(peer.profile_id));
    await db.query(`INSERT INTO avis_core_v2.fin_terminal_peer_messages(message_id,profile_id,direction,message_type,business_message_id,event_code,event_parameters,event_text,status,content,created_by)
     VALUES($1,$2,'OUT',$3,$4,$5,$6,$7,'SENDING',$8,$9)`,[messageId,peer.profile_id,ADMI004,businessMessageId,code,parameters,text||null,xml,String(actor.id)]);
   });
@@ -534,7 +536,6 @@ export class FinPeers{
  }
  // Nothing leaves while the listening port is open, and 4-Eyes switched on since the PINs were looked at asks them first.
  async #gate(db,check){
-  if((await db.query(LISTENING)).rows.length)fault('FIN_LISTENING',null,409);
   if((await db.query('SELECT four_eyes FROM avis_core_v2.fin_terminal_mode WHERE mode_id=1 FOR SHARE')).rows[0]?.four_eyes===true&&!check.fourEyes)fault('FIN_PIN','pin1');
  }
  // Over TLS 1.3, as the specification's connector; an answer as it came - text cannot hold a zero byte - or why none came.
