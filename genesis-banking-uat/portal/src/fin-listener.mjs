@@ -31,6 +31,11 @@ const PEER_ADDRESSES=`SELECT host(w.address) AS address,p.profile_id,c.credentia
  FROM avis_core_v2.fin_terminal_peer_addresses w JOIN avis_core_v2.bank_connector_profiles p USING(profile_id)
  JOIN avis_core_v2.platform_connectors c ON c.connector_code=p.profile_id LEFT JOIN avis_core_v2.external_cash_accounts a ON a.cash_account_id=p.cash_account_id
  WHERE p.protocol IN ('IP_TO_IP','BANK_API','SWIFT_ISO20022') AND c.is_enabled AND (p.cash_account_id IS NULL OR a.is_active)`;
+// The bank owner, after a peer bank whose address is whitelisted was closed on port 8443 with no trace ("Go", 2 December): each
+// connection the port sees is kept - when, the address the bank saw, and whether it was let in, refused, or broke off in TLS -
+// the last ones shown with the port (fin-peer.mjs). The same address and outcome once in ten seconds; the newest 500 are kept.
+const RECENT='SELECT seen_at,address,outcome,detail FROM avis_core_v2.fin_terminal_listener_connections ORDER BY connection_id DESC LIMIT 5';
+const NOTE_EVERY=10000,NOTES_KEPT=500;
 const WINDOW='SELECT now() AS now,l.open_until,l.changed_at FROM (SELECT 1) one LEFT JOIN avis_core_v2.fin_terminal_listener l ON l.listener_id=1';
 // A session message on its way out (finished within the transport's 15 seconds; one older never finished).
 const SENDING=`SELECT 1 FROM avis_core_v2.fin_terminal_peer_messages WHERE direction='OUT' AND answer_to IS NULL AND status='SENDING'
@@ -86,14 +91,25 @@ export class FinListener{
  constructor(pool,peers,{env=process.env,port=Number(env.AVIS_FIN_LISTENER_PORT)||LISTEN_PORT,host=null,credentials=peers.credentials,poll=15000}={}){
   Object.assign(this,{pool,peers,env,port,host,credentials,poll});
   this.server=null;this.context=null;this.web=null;this.ssh=null;this.sockets=new Set();this.allowed=new Set();this.issuers=[];this.failure=null;this.queue=Promise.resolve();this.timer=null;this.watcher=null;this.stopped=false;
+  this.noted=new Map();this.notes=0;
  }
  #administrator(actor){if(!actor?.admin)fault('FORBIDDEN',null,403);}
+ #note(address,outcome,detail=null){
+  const key=outcome+' '+address,at=Date.now();if(at-(this.noted.get(key)||0)<NOTE_EVERY)return;this.noted.set(key,at);
+  if(this.noted.size>1000)this.noted.clear();
+  void this.pool.query('INSERT INTO avis_core_v2.fin_terminal_listener_connections(address,outcome,detail) VALUES($1,$2,$3)',
+   [String(address||'unknown').slice(0,64),outcome,detail?String(detail).slice(0,80):null])
+   .then(()=>++this.notes%50?null:this.pool.query(`DELETE FROM avis_core_v2.fin_terminal_listener_connections WHERE connection_id<=
+    (SELECT connection_id FROM avis_core_v2.fin_terminal_listener_connections ORDER BY connection_id DESC OFFSET ${NOTES_KEPT} LIMIT 1)`))
+   .catch(()=>{});
+ }
  async #window(){const row=(await this.pool.query(WINDOW)).rows[0];return {now:new Date(row.now),until:row.open_until?new Date(row.open_until):null,since:row.changed_at?new Date(row.changed_at):null,open:Boolean(row.open_until)&&new Date(row.open_until)>new Date(row.now)};}
  async status(actor){
   this.#administrator(actor);
   const window=await this.#window();
   return {open:window.open,until:window.open?window.until.toISOString():null,since:window.open&&window.since?window.since.toISOString():null,now:window.now.toISOString(),port:this.port,
-   listening:window.open&&this.server!==null,error:window.open&&!this.server?this.failure:null};
+   listening:window.open&&this.server!==null,error:window.open&&!this.server?this.failure:null,
+   recent:(await this.pool.query(RECENT)).rows.map(row=>({at:new Date(row.seen_at).toISOString(),address:row.address,outcome:row.outcome,detail:row.detail||null}))};
  }
  // Opened for a chosen time by a bank administrator, with the bank's certificate in place and a peer's address whitelisted.
  async open(actor,body){
@@ -151,9 +167,11 @@ export class FinListener{
    this.context=tls.createSecureContext({cert:own.cert,key:own.key,ca:this.issuers,...TLS_ANY});
    this.web=http.createServer((request,response)=>this.#web(request,response));
    try{const hostKey=sshHostKey(own.key);this.ssh=hostKey?new ssh2.Server({hostKeys:[hostKey]},(client,info)=>this.#ssh(client,plainAddress(info.ip))):null;}catch{this.ssh=null;}
-   // An address not whitelisted is let go before anything is read.
+   // An address not whitelisted is let go before anything is read - and noted, with the address the bank saw (#note).
    server=net.createServer({allowHalfOpen:true},socket=>{
-    if(!this.allowed.has(plainAddress(socket.remoteAddress)))return socket.destroy();
+    const seen=plainAddress(socket.remoteAddress);
+    if(!this.allowed.has(seen)){this.#note(seen,'REFUSED');return socket.destroy();}
+    this.#note(seen,'ACCEPTED');
     this.sockets.add(socket);socket.once('close',()=>this.sockets.delete(socket));socket.on('error',()=>{});
     socket.setTimeout(120000,()=>socket.destroy());
     this.#sniff(socket,plainAddress(socket.remoteAddress));
@@ -191,7 +209,7 @@ export class FinListener{
  }
  #secure(stream,address){
   const socket=new tls.TLSSocket(stream,{isServer:true,secureContext:this.context,requestCert:true,rejectUnauthorized:false});
-  socket.on('error',()=>stream.destroy());
+  socket.on('error',error=>{this.#note(address,'TLS_FAILED',error?.code||error?.message);stream.destroy();});
   socket.once('secure',()=>this.#sniff(socket,address,socket));
  }
  // Each message as the peer frames it (framing), answered the same way; one as it is ends where the peer stops sending.

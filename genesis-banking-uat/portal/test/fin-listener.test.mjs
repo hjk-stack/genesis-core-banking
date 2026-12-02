@@ -93,7 +93,7 @@ after(async()=>{
 test('the port opens for a chosen time, with the bank\'s certificate in place and a peer\'s address whitelisted; administrators only',async()=>{
  for(const work of [()=>listener.status(guest),()=>listener.open(guest,{minutes:15}),()=>listener.close(guest),()=>peers.addAddress(guest,'EXAMPLE_PEER_A',{address:'127.0.0.1'})])
   await assert.rejects(work(),refused('FORBIDDEN',403));
- assert.deepEqual({...(await listener.status(admin)),now:undefined},{open:false,until:null,since:null,now:undefined,port:0,listening:false,error:null});
+ assert.deepEqual({...(await listener.status(admin)),now:undefined},{open:false,until:null,since:null,now:undefined,port:0,listening:false,error:null,recent:[]});
  await assert.rejects(listener.open(admin,{minutes:15}),refused('FIN_LISTENER_NO_PEER',409));
  // Single IP addresses, an IPv4 one written as itself; no ranges, names or zones.
  for(const address of ['not-an-address','127.0.0.0/8','localhost','fe80::1%eth0','',42])

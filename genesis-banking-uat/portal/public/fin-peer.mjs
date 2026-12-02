@@ -129,6 +129,8 @@ export function createFinPeer({root=document,request,view=root.defaultView||glob
   listenState.dataset.state=!listening()?'CLOSED':listener.listening?'LISTENING':'NOT_LISTENING';
   listenState.textContent=!listening()?'Port'+port+' closed':listener.listening?'Listening on port'+port+' until '+clock(listener.until)+' · '+duration(left)+' left'
    :'Port'+port+' open until '+clock(listener.until)+' · not listening: '+failure(listener.error);
+  // The bank owner, with the peer bank on port 8443: the address the bank saw for the last connection, and what became of it.
+  const last=Array.isArray(listener?.recent)?listener.recent[0]:null;if(last&&listening())listenState.textContent+=' · last: '+clock(last.at)+' '+last.address+' '+last.outcome+(last.detail?' ('+last.detail+')':'');
   paintSend();
   if(listening()&&left<=0)void lookListener();
  }
