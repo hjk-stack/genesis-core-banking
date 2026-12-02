@@ -374,8 +374,10 @@ def verify_live_trading(opener, base):
         raise RuntimeError('Live reference market created a trading profile')
     market = state.get('market') or {}
     provider = market.get('provider')
-    if provider not in ('CoinAPI', 'Binance', 'AVIS'):
+    if provider not in ('CoinAPI', 'Binance', 'AVIS', 'Uniswap v3', 'Uniswap v4'):
         raise RuntimeError('Live trading market source mismatch')
+    # A Uniswap pool is read on chain every few seconds and kept with its robot at least once a minute.
+    age_limit = 90000 if provider.startswith('Uniswap') else 15000
     if provider == 'AVIS':
         book = state.get('liquidity') or {}
         if book.get('kind') != 'AVIS_ORDER_BOOK' or not isinstance(book.get('bids'), list) or not isinstance(book.get('asks'), list):
@@ -391,7 +393,7 @@ def verify_live_trading(opener, base):
                 bid, ask = Decimal(str(quote.get('bid'))), Decimal(str(quote.get('ask')))
                 fresh = (bid.is_finite() and ask.is_finite() and 0 < bid <= ask
                          and quote.get('stale') is False
-                         and isinstance(quote.get('ageMs'), (int, float)) and 0 <= quote['ageMs'] <= 15000
+                         and isinstance(quote.get('ageMs'), (int, float)) and 0 <= quote['ageMs'] <= age_limit
                          and market.get('connection', {}).get('state') == 'OPEN')
             except Exception:
                 fresh = False
