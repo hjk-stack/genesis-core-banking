@@ -250,17 +250,20 @@ test('a session message on its way keeps the port closed until it has its answer
 });
 
 test('without a host the port listens on IPv6 and IPv4 alike, or on IPv4 alone where the machine has no IPv6 (review finding)',async()=>{
- const ipv6=await new Promise(resolve=>{const probe=net.createServer();probe.once('error',()=>resolve(false));probe.listen(0,'::1',()=>probe.close(()=>resolve(true)));});
+ // The listener's own question - can this machine open an IPv6 socket ('::')? - apart from an IPv6 loopback address (::1): the
+ // AVIS test engines open '::' but have no ::1, so the port listens on IPv6 too and only an IPv4 peer can call in there.
+ const probe=host=>new Promise(resolve=>{const server=net.createServer();server.once('error',()=>resolve(false));server.listen(0,host,()=>server.close(()=>resolve(true)));});
+ const ipv6=await probe('::'),loopback6=ipv6&&await probe('::1');
  const both=new FinListener(pool,peers,{env,port:0});
  await peers.addAddress(admin,'EXAMPLE_PEER_A',{address:'127.0.0.1'});
- if(ipv6)await peers.addAddress(admin,'EXAMPLE_PEER_A',{address:'::1'});
+ if(loopback6)await peers.addAddress(admin,'EXAMPLE_PEER_A',{address:'::1'});
  try{
   assert.equal((await both.open(admin,{minutes:15})).listening,true);
   assert.equal(both.server.address().address,ipv6?'::':'0.0.0.0');
   // An IPv4 peer either way (where IPv6 listens too, its address comes as ::ffff:127.0.0.1), and an IPv6 peer by its IPv6 address.
   assert.equal((await exchange([fromPeer('HEARTBEAT')],{port:both.boundPort()})).answers.length,1);
-  if(ipv6)assert.equal((await exchange([fromPeer('HEARTBEAT')],{port:both.boundPort(),host:'::1',localAddress:'::1'})).answers.length,1);
- }finally{await both.close(admin);await both.stop();if(ipv6)await peers.removeAddress(admin,'EXAMPLE_PEER_A',{address:'::1'});}
+  if(loopback6)assert.equal((await exchange([fromPeer('HEARTBEAT')],{port:both.boundPort(),host:'::1',localAddress:'::1'})).answers.length,1);
+ }finally{await both.close(admin);await both.stop();if(loopback6)await peers.removeAddress(admin,'EXAMPLE_PEER_A',{address:'::1'});}
 });
 
 test('a broken listening certificate keeps the port from opening, and a window opened by another server says why this one does not listen (review finding)',async()=>{
