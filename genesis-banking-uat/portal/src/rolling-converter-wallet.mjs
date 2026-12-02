@@ -48,11 +48,13 @@ export async function solanaHoldings(chain,address,{tokens=true}={}){
 }
 // The converter's receiving wallet: the MetaMask address registered for AVISPay PLC (none yet: null) and the bank's own
 // signing wallet that pays the network fee and rent, each as the chain holds it now. A failed read says so and keeps the rest.
+// Both with their tokens: a booking made before a MetaMask address was entered sits in the signing wallet (the bank owner:
+// "you have the solana code mismatch to remove so the wallets takes the booking of our security solana").
 export async function receiverState(core,actor){
  if(!actor?.admin||actor.customerUserId)fault('FORBIDDEN',null,403);
  const [address,fee]=await Promise.all([institutionReceiverAddress(core.pool),institutionalReceiver(core,actor)]);
- const read=(a,options)=>a?solanaHoldings(core.chain,a,options).catch(()=>({address:a,error:'Solana did not answer. It is read again shortly.'})):null;
- const [live,feeLive]=await Promise.all([read(address),read(fee.address,{tokens:false})]);
+ const read=a=>a?solanaHoldings(core.chain,a).catch(()=>({address:a,error:'Solana did not answer. It is read again shortly.'})):null;
+ const [live,feeLive]=await Promise.all([read(address),read(fee.address)]);
  return {institution:'AVISPay PLC',network:'SOLANA',kind:'METAMASK',address,live,fee:{address:fee.address,live:feeLive},observedAt:new Date().toISOString()};
 }
 
@@ -125,8 +127,9 @@ export async function portfolioWallet(core,position){
 export async function portfolioWalletBalances(core,ids){
  if(!ids.length)return [];
  // external: booked into a wallet the bank does not sign for (the institution's MetaMask) - its sends are signed there.
+ // holder: the wallet the tokens were booked into, whose chain holdings the wallet card shows.
  return (await core.pool.query(`SELECT s.position_id,l.account_id AS "accountId",l.currency_code AS currency,l.wallet_visible AS visible,
-   s.wallet_address<>(SELECT public_address FROM avis_core_v2.user_deposit_addresses WHERE address_id=s.address_id) AS external,
+   s.wallet_address AS holder,s.wallet_address<>(SELECT public_address FROM avis_core_v2.user_deposit_addresses WHERE address_id=s.address_id) AS external,
    (l.available_balance-l.locked_balance)::text AS spendable,
    COALESCE((SELECT sum(quantity) FROM avis_core_v2.wallet_trading_delegations d WHERE d.account_id=l.account_id AND d.state='ACTIVE'),0)::text AS allowance
    FROM avis_core_v2.solana_rolling_issuances s JOIN avis_core_v2.portfolio_positions p USING(position_id)
