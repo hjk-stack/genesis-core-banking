@@ -263,7 +263,10 @@ const peerOf=(row,addresses=[])=>{let url=null;try{url=new URL(row.endpoint_url)
 // A message still being sent a minute on (the transport gives up after 15 seconds) was never finished: its result is unknown.
 const stale=alias=>`${alias}.status='SENDING' AND ${alias}.updated_at<now()-interval '1 minute'`;
 const MESSAGES=`SELECT m.*,${stale('m')} AS stale,EXISTS(SELECT 1 FROM avis_core_v2.fin_terminal_peer_messages a WHERE a.answer_to=m.message_id) AS answered
- FROM avis_core_v2.fin_terminal_peer_messages m WHERE m.profile_id=$1 ORDER BY m.sequence DESC LIMIT 100`;
+ FROM avis_core_v2.fin_terminal_peer_messages m WHERE m.profile_id=$1
+  AND NOT (m.direction='OUT' AND (m.status='FAILED' OR ${stale('m')})) ORDER BY m.sequence DESC LIMIT 100`;
+// The stream shows what went out or came in; a failed attempt is not there (the bank owner: "the red must be cleared not hard coded
+// there") - only in the peer link's line until the next attempt (#link), and kept in the bank's record.
 const messageOf=row=>({messageId:row.message_id,sequence:Number(row.sequence),direction:row.direction,answerTo:row.answer_to,at:new Date(row.created_at).toISOString(),
  type:row.message_type,businessMessageId:row.business_message_id,event:row.event_code,parameters:row.event_parameters||[],text:row.event_text,
  status:row.stale?'UNCERTAIN':row.status,error:row.error_code,answered:row.answered===true});
