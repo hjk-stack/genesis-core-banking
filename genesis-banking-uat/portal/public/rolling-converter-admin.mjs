@@ -9,8 +9,9 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function isRollingConverterHost(doc){return doc?.defaultView?.location.origin===BANK;}
 export function allowedConverterMessage(path,body){
  if(typeof path!=='string')return false;
- if(body===undefined)return path==='/assets'||/^\/wallet\/portfolio:[0-9a-f]{64}$/.test(path)||new RegExp('^/records/'+RECORD+'/nautilus\\.json$').test(path);
+ if(body===undefined)return path==='/assets'||path==='/receiver'||/^\/wallet\/portfolio:[0-9a-f]{64}$/.test(path)||new RegExp('^/records/'+RECORD+'/nautilus\\.json$').test(path);
  if(!body||typeof body!=='object'||Array.isArray(body))return false;
+ if(path==='/receiver')return Object.keys(body).length===1&&typeof body.address==='string'&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(body.address);
  const keys=path==='/records'?['asset','revision','haircut']:new RegExp('^/records/'+RECORD+'/loop$').test(path)?['legs','channels','legValue']:null;
  return !!keys&&Object.keys(body).every(k=>keys.includes(k)&&['string','number'].includes(typeof body[k])&&String(body[k]).length<=256)&&
  (path!=='/records'||typeof body.asset==='string'&&/^portfolio:[0-9a-f]{64}$/.test(body.asset)&&typeof body.revision==='string'&&/^[0-9a-f]{64}$/.test(body.revision));
@@ -72,8 +73,8 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
     dialog.querySelector('[data-terms]').textContent=result.status==='PREPARED'
      ?id+' · '+result.name+' · '+result.volume+' token on Solana mainnet · Treasury collateral: '+result.sourceQuantity+' '+result.sourceName:id;
     if(result.status==='PREPARED'){
-     receiver.querySelector('code').textContent=result.wallets[0]?.address||'—';
-     status.textContent=result.wallets.length?'The selected wallet pays the network fee and account rent in SOL.':'No signing wallet is registered for this holding on Solana.';
+     receiver.querySelector('code').textContent=result.receiver||result.wallets[0]?.address||'—';
+     status.textContent=result.wallets.length?'The bank’s institutional wallet signs and pays the network fee and account rent in SOL.':'No signing wallet is registered for this holding on Solana.';
      action.textContent='Sign and issue to wallet';action.disabled=!result.wallets.length;
     }else if(result.status==='BOOKED'){
      status.textContent='Booked to '+result.wallet+' · Mint '+result.mint+' · Signature '+result.signature+' · Journal '+result.journalId;
@@ -88,7 +89,7 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
     }
    }catch(error){if(active()){if(preview?.status!=='SIGNED'){optic('idle');reportStage(asset,'idle');}status.textContent=error.message;preview=null;action.textContent='Refresh booking';action.disabled=false;}}
   }
-  action.onclick=()=>update(preview?.status==='PREPARED'?{action:'issue',addressId:preview.wallets[0].id,revision:preview.revision}:
+  action.onclick=()=>update(preview?.status==='PREPARED'?{action:'issue',addressId:preview.wallets[0].id,revision:preview.revision,...(preview.receiver?{receiver:preview.receiver}:{})}:
    preview&&['SETUP','SIGNED','BOOKED'].includes(preview.status)?{action:'refresh'}:undefined);
   void update();
  }
@@ -108,10 +109,11 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
    if(!dialog.open||!current())return;
    const holding=portfolio.assets.find(a=>a.key===asset&&a.revision===revision);
    if(!holding||asset!==selectedAsset)throw Error('The selected holding changed. Refresh the portfolio.');
-   const address=wallet.wallets?.[0]?.address;
+   const address=wallet.receiver||wallet.wallets?.[0]?.address;
    if(!address)throw Error('Register the institutional Solana receiving wallet for this holding.');
+   if(wallet.receiverKind==='METAMASK')dialog.querySelector('code').previousSibling.previousSibling.textContent='Solana receiving wallet (MetaMask)';
    dialog.querySelector('[data-security]').textContent=holding.name+' · '+european(holding.availableQuantity)+' units · '+european(holding.amount)+' '+holding.currency+(haircut===undefined?'':' · haircut '+european(haircut)+' %');
-   dialog.querySelector('code').textContent=address;status.textContent='Issue one security token. The receiving wallet pays the Solana network fee and account rent.';
+   dialog.querySelector('code').textContent=address;status.textContent='Issue one security token into the receiving wallet. The bank’s institutional wallet pays the Solana network fee and account rent.';
    button.disabled=false;
    button.onclick=async()=>{
     if(button.disabled||!current()||asset!==selectedAsset)return;

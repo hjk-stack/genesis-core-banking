@@ -15,7 +15,7 @@ export function createFinWire({root=document,request,onDispatched=()=>{},onRefus
  const pinBox=$('[data-fin-wire-pins]'),pins=[...panel.querySelectorAll('[data-fin-wire-pin]')],button=$('[data-fin-wire-send]'),problem=$('[data-fin-wire-problem]'),stream=$('[data-fin-wire-stream]');
  const fields={profileId:peerChoice,bookingAccountId:accountChoice,amount,creditorName:name,creditorIban:iban,pin1:pins[0],pin2:pins[1]};
  // The wire's UETR, made here: Execute sent twice - a click again before the answer came - is one wire (the server refuses the UETR again).
- let peers=[],accounts=[],fourEyes=false,busy=false,uetr=newUetr();
+ let peers=[],registered=false,accounts=[],fourEyes=false,busy=false,uetr=newUetr();
  const option=(value,text)=>{const item=root.createElement('option');item.value=value;item.textContent=text;return item;};
  const euro=()=>accounts.filter(account=>account.currency==='EUR');
  function say(text,field){
@@ -65,10 +65,11 @@ export function createFinWire({root=document,request,onDispatched=()=>{},onRefus
  button.addEventListener('click',()=>void dispatch());
  async function start(){
   const [listed,owned]=await Promise.all([request('GET','/api/fin-terminal/peers').catch(()=>null),request('GET','/api/fin-terminal/accounts').catch(()=>null)]);
-  peers=Array.isArray(listed?.peers)?listed.peers:[];accounts=Array.isArray(owned?.accounts?.bookingAccounts)?owned.accounts.bookingAccounts:[];
+  // A peer server registered while the screen was loading is newer than the list it loaded (a race the bank's own test server hit).
+  if(!registered)peers=Array.isArray(listed?.peers)?listed.peers:[];accounts=Array.isArray(owned?.accounts?.bookingAccounts)?owned.accounts.bookingAccounts:[];
   paint();
  }
  // A peer server registered on Screen A (fin-peer.mjs) is offered here at once.
- function setPeers(list){peers=Array.isArray(list)?list:[];paint();}
+ function setPeers(list){peers=Array.isArray(list)?list:[];registered=true;paint();}
  return {start,access,setPeers};
 }

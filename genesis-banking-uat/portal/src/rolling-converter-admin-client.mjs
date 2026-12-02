@@ -14,7 +14,7 @@ export function haircutText(raw){
 }
 const HAIRCUT='Pick one of the standard haircuts.';
 export function legacyConversionAction(action){return ['HUB','DEPLOY','CAP','MINT'].includes(action);}
-export function createRollingConverterAdminClient({env=process.env,fetcher=fetch,booking,readInstitution,readWallet,createWallet,readBalances,readPositions=async()=>{throw Error('Portfolio source is not configured');},readTreasury=async()=>{throw Error('Treasury source is not configured');}}={}){
+export function createRollingConverterAdminClient({env=process.env,fetcher=fetch,booking,readInstitution,readWallet,createWallet,readBalances,readReceiver,saveReceiver,readPositions=async()=>{throw Error('Portfolio source is not configured');},readTreasury=async()=>{throw Error('Treasury source is not configured');}}={}){
  async function upstreamRequest({method,upstream,actor,body,idempotencyKey,timeoutMs=20000}){
   try{
    const raw=converterBody(method,body);
@@ -51,8 +51,10 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
    const haircut=haircutText(body.haircut);
    if(!haircut)return invalid(422,HAIRCUT);
    const run=(method,suffix,input)=>request({method,path:BANK_CONVERTER_PREFIX+suffix,actor,privateDesk,body:input,resume:suffix==='/records',idempotencyKey:randomUUID()});
+   // The address confirmed is the receiving wallet's: the institution's MetaMask once registered, else the signing wallet.
+   const receiving=data=>data.receiver??data.wallets?.[0]?.address;
    const source=await run('GET','/wallet/'+body.asset);
-   if(source.status!==200||source.data.wallets?.[0]?.address!==body.address)return invalid(409,'The receiving wallet changed. Review the holding.');
+   if(source.status!==200||receiving(source.data)!==body.address)return invalid(409,'The receiving wallet changed. Review the holding.');
    const prepared=await run('POST','/records',{asset:body.asset,revision:body.revision,haircut});
    if(prepared.status!==201&&prepared.status!==200)return prepared;
    const id=prepared.data.id;
@@ -62,8 +64,17 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
    const quote=await run('GET','/solana/'+id);
    if(quote.status!==200)return quote;
    if(quote.data.status!=='PREPARED')return quote;
-   if(quote.data.revision!==body.revision||quote.data.wallets?.[0]?.address!==body.address)return invalid(409,'Review the updated holding before booking.');
-   return run('POST','/solana/'+id,{action:'issue',revision:quote.data.revision,addressId:quote.data.wallets[0].id});
+   if(quote.data.revision!==body.revision||receiving(quote.data)!==body.address||!quote.data.wallets?.[0])return invalid(409,'Review the updated holding before booking.');
+   return run('POST','/solana/'+id,{action:'issue',revision:quote.data.revision,addressId:quote.data.wallets[0].id,...(quote.data.receiver?{receiver:quote.data.receiver}:{})});
+  }
+  // The bank owner: "Booking into a MetaMask wallet" - the institution's MetaMask Solana address, entered once in the
+  // converter (its public address only), and both wallets as Solana holds them now ("live and real connected").
+  if(path===BANK_CONVERTER_PREFIX+'/receiver'&&readReceiver){
+   if(method==='POST'){
+    if(!saveReceiver||!body||Object.keys(body).length!==1||typeof body.address!=='string'||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(body.address.trim()))return invalid(422,'Enter the MetaMask wallet’s Solana address.');
+    await saveReceiver(actor,body.address.trim(),idempotencyKey);
+   }else if(method!=='GET')return invalid(404,'Converter action not found.');
+   return {status:200,data:await readReceiver(actor)};
   }
   const positionRoute=/^\/position\/(portfolio:[0-9a-f]{64})$/.exec(path.slice(BANK_CONVERTER_PREFIX.length));
   if(positionRoute&&method==='GET'){
@@ -129,7 +140,7 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
       for(const asset of assets){
        const p=sources.get(asset.key);if(!p)continue;
        const balance=byPosition.get(p.position_id);
-       asset.wallet=balance?{currency:balance.currency,allowance:balance.allowance,spendable:balance.spendable,...(balance.visible===false?{visible:false}:{})}:null;
+       asset.wallet=balance?{currency:balance.currency,allowance:balance.allowance,spendable:balance.spendable,...(balance.holder?{holder:balance.holder}:{}),...(balance.external?{external:true}:{}),...(balance.visible===false?{visible:false}:{})}:null;
        asset.deliveryTerms=p.register_terms?.deliveryTerms||'';
        asset.sellingTerms=p.register_terms?.sellingTerms||'';
       }

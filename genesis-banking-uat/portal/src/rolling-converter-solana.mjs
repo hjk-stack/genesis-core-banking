@@ -2,10 +2,10 @@ import {Transaction} from '@solana/web3.js';
 import {randomUUID} from 'node:crypto';
 import {decryptKey} from './crypto/networks.mjs';
 import {cryptoLedgerAccount} from './crypto/rolling-ledger.mjs';
-import {solanaIssuanceWallet} from './rolling-converter-wallet.mjs';
+import {institutionReceiverAddress,solanaIssuanceWallet} from './rolling-converter-wallet.mjs';
 import {portfolioConverterAssets} from './rolling-converter-portfolio-source.mjs';
 import {issueError,mainnet,mintReceipt,signMint,signedMintBaseUnits} from './crypto/solana-rolling-mint.mjs';
-import {readMint2022,signToken2022Issue,signToken2022Setup,token2022Terms} from './crypto/solana-token-2022.mjs';
+import {readMint2022,signToken2022Issue,signToken2022Setup,token2022Terms,tokenAccountOf} from './crypto/solana-token-2022.mjs';
 
 const table='avis_core_v2.solana_rolling_issuances';
 const readAttempt=async(db,id,lock=false)=>(await db.query('SELECT * FROM '+table+' WHERE record_id=$1'+(lock?' FOR UPDATE':''),[id])).rows[0];
@@ -124,7 +124,8 @@ export function solanaBooking(core){
   if(method==='GET'&&r&&r.status!=='FAILED')return summary(r);
   if(method==='POST'&&(!body||typeof body!=='object'||Array.isArray(body)))issueError('Choose a booking action.');
   if(method==='GET'||body.action==='issue'){
-   if(method==='POST'&&(Object.keys(body).some(k=>!['action','addressId','revision'].includes(k))||!/^\d{1,19}$/.test(body.addressId)||!/^[0-9a-f]{64}$/.test(body.revision)))issueError('Review the selected wallet and Treasury holding.');
+   if(method==='POST'&&(Object.keys(body).some(k=>!['action','addressId','revision','receiver'].includes(k))||!/^\d{1,19}$/.test(body.addressId)||!/^[0-9a-f]{64}$/.test(body.revision)||
+    'receiver' in body&&!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(body.receiver)))issueError('Review the selected wallet and Treasury holding.');
    if(!r||r.status==='FAILED'){
     const {record,metadata,bookingId,positionId}=await readTerms();
     if(record?.id!==id||record.status!=='PREPARED'||record.solana?.mint||(!bookingId&&!positionId))issueError('Select a prepared Treasury token record.');
@@ -134,7 +135,9 @@ export function solanaBooking(core){
      if(t22)token2022Terms(asset,record);
      const target=await solanaIssuanceWallet(db,row,r?.address_id);
      const wallets=target?[{id:target.id,address:target.address}]:[];
-     return {id,status:'PREPARED',name:record.tokenName,volume:record.solana.volume,revision:asset.revision,sourceQuantity:asset.availableQuantity,sourceName:asset.name,wallets};
+     // wallets: the signer (fee, rent, authorities); receiver: where the supply is booked.
+     const receiver=t22&&await institutionReceiverAddress(db,row.user_id)||target?.address||null;
+     return {id,status:'PREPARED',name:record.tokenName,volume:record.solana.volume,revision:asset.revision,sourceQuantity:asset.availableQuantity,sourceName:asset.name,wallets,receiver};
     }
     await mainnet(chain);
     // A mint an earlier Token-2022 setup left on the chain is issued into, never written a second time.
@@ -150,13 +153,17 @@ export function solanaBooking(core){
      const secret=decryptKey(wallet.encrypted_key,'wallet:'+row.user_id+':SOLANA',core.secretEnv);
      const name=record.artId?record.tokenName:record.solana.name;
      if(t22){
-      const terms=token2022Terms(asset,record),again=minted&&prior?.token_program==='token-2022'&&prior;
-      const signed=again?await signToken2022Issue(chain,prior,terms,wallet,secret):await signToken2022Setup(chain,id,terms,wallet,secret);
+      // "Booking into a MetaMask wallet": the supply goes to the institution's registered MetaMask address, the one the
+      // operator confirmed; without one, to the signing wallet as before.
+      const receiver=await institutionReceiverAddress(tx,row.user_id)||wallet.public_address;
+      if(body.receiver!==undefined&&body.receiver!==receiver)issueError('The receiving wallet changed. Review the booking.',409);
+      const terms=token2022Terms(asset,record),again=minted&&prior?.token_program==='token-2022'&&{...prior,wallet_address:receiver,token_account:tokenAccountOf(prior.mint,receiver)};
+      const signed=again?await signToken2022Issue(chain,again,terms,wallet,secret):await signToken2022Setup(chain,id,terms,wallet,secret,receiver);
       if(prior)await tx.query('DELETE FROM '+table+" WHERE record_id=$1 AND status='FAILED'",[id]);
       await tx.query('INSERT INTO '+table+`(record_id,token_name,position_id,source_quantity,address_id,wallet_address,mint,token_account,token_program,token_terms,
         setup_signature,setup_transaction_base64,setup_last_valid_height,signature,transaction_base64,last_valid_height,status)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,'token-2022',$9,$10,$11,$12,$13,$14,$15,$16)`,[id,name,row.position_id,asset.availableQuantity,wallet.address_id,wallet.public_address,
-       again?prior.mint:signed.mint,again?prior.token_account:signed.account,JSON.stringify(terms),
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,'token-2022',$9,$10,$11,$12,$13,$14,$15,$16)`,[id,name,row.position_id,asset.availableQuantity,wallet.address_id,receiver,
+       again?prior.mint:signed.mint,again?again.token_account:signed.account,JSON.stringify(terms),
        again?prior.setup_signature:signed.signature,again?prior.setup_transaction_base64:signed.wire,again?prior.setup_last_valid_height:signed.height,
        again?signed.signature:null,again?signed.wire:null,again?signed.height:null,again?'SIGNED':'SETUP']);
      }else{

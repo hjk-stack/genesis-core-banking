@@ -83,7 +83,8 @@ function serialize(element,depth){
 // An address in lines of at most 70 characters (AdrLine is Max70Text); an account by its IBAN, any other number as the bank's own (Othr).
 const address=text=>optional('PstlAdr',detailPieces(text,70).map(line=>node('AdrLine',line)));
 const accountId=number=>node('Id',[ibanValid(number)?node('IBAN',number):node('Othr',[node('Id',number)])]);
-const agent=(name,bic,place='',isOptional=false)=>isOptional&&!bic&&!place?null:node(name,[node('FinInstnId',[isOptional?optional('BICFI',bic):node('BICFI',bic),address(place)])]);
+// A bank by its BIC where it has one - the bank owner: "not all the banks having BIC ... Must be optional" - no BIC, no BICFI.
+const agent=(name,bic,place='',isOptional=false)=>isOptional&&!bic&&!place?null:node(name,[node('FinInstnId',[optional('BICFI',bic),address(place)])]);
 const party=(name,partyName,place)=>optional(name,[optional('Nm',partyName),address(place)]);
 // The details in pieces of at most 35 characters (Inf is Max35Text) - an address in lines of 70 - broken between words where it can.
 // Counted in characters as the schema counts them, so that a character beyond the basic plane is never cut in two (review finding).
@@ -103,8 +104,8 @@ export function detailPieces(text,size=35){
 export function buildFinMessage(input){
  const f=normalizeForm(input),[priority,serviceLevel]=PRIORITIES[f.priority]||['',''],[method,clearing]=SETTLEMENTS[f.settlement]||[f.settlement,''];
  const header=node('AppHdr',[
-  node('Fr',[node('FIId',[node('FinInstnId',[node('BICFI',f.senderBic)])])]),
-  node('To',[node('FIId',[node('FinInstnId',[node('BICFI',f.receiverBic)])])]),
+  node('Fr',[node('FIId',[node('FinInstnId',[optional('BICFI',f.senderBic)])])]),
+  node('To',[node('FIId',[node('FinInstnId',[optional('BICFI',f.receiverBic)])])]),
   node('BizMsgIdr',f.businessMessageId),node('MsgDefIdr',f.messageType),node('CreDt',f.createdAt)],{attrs:{xmlns:namespace(HEAD)}});
  const identification=node('PmtId',[node('EndToEndId',f.endToEndId),node('UETR',f.uetr)]);
  const type=optional('PmtTpInf',[optional('InstrPrty',priority),optional('SvcLvl',[optional('Cd',serviceLevel)])]);
@@ -170,6 +171,14 @@ export function readFinMessage(xml,DOMParserImpl=globalThis.DOMParser){
 // bank owner: "Accept all account numbers ... no need any further check").
 const mod97=text=>[...text].reduce((rest,character)=>{const digits=/[A-Z]/.test(character)?String(character.charCodeAt(0)-55):character;return Number(String(rest)+digits)%97;},0);
 export const ibanValid=iban=>/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/.test(iban)&&mod97(iban.slice(4)+iban.slice(0,4))===1;
+// A message as other banks write it - the bank owner: "80% of the global bank dont have iban number only Account numbers" and "not all
+// the banks having BIC": an account number that is no IBAN in the IBAN element is the bank's own account number (Othr), an IBAN written
+// in groups is one IBAN, and an empty BIC is none.
+const TAG='((?:[A-Za-z_][\\w.-]*:)?)';
+export const tolerantXml=xml=>String(xml)
+ .replace(new RegExp('<'+TAG+'IBAN>\\s*([^<]*?)\\s*</\\1IBAN>','g'),(whole,prefix,value)=>{const compact=value.replace(/\s+/g,'').toUpperCase();
+  return ibanValid(compact)?'<'+prefix+'IBAN>'+compact+'</'+prefix+'IBAN>':'<'+prefix+'Othr><'+prefix+'Id>'+value+'</'+prefix+'Id></'+prefix+'Othr>';})
+ .replace(new RegExp('<'+TAG+'BICFI\\s*/>|<'+TAG+'BICFI>\\s*</\\2BICFI>','g'),'');
 // What a schema does not check: an amount above zero.
 export function fieldProblems(input){
  const f=normalizeForm(input),problems=[];

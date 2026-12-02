@@ -8,7 +8,7 @@ import {cryptoLedgerAccount} from './crypto/rolling-ledger.mjs';
 import {SUSPENSE_PREFIX,suspenseAccount,suspenseWalletOf,bookSuspense} from './crypto-suspense.mjs';
 import {MetaMaskPricing} from './metamask-pricing.mjs';
 import {CheckoutTender} from './checkout-crypto-tender.mjs';
-import {FIELDS,LIMITS,HEAD,PACS008,PACS003,blankForm,buildFinMessage,normalizeForm,fieldProblems,defaultNostro} from '../public/fin-message.mjs';
+import {FIELDS,LIMITS,HEAD,PACS008,PACS003,blankForm,buildFinMessage,normalizeForm,fieldProblems,defaultNostro,tolerantXml} from '../public/fin-message.mjs';
 
 // The FinTerminal's composer on the server: requested by the bank owner with the FinTerminal ISO 20022 specification,
 // screen 1 "FIN - ISO 20022 Composer". A message is checked against the official schemas (schemas/head.001.001.02.xsd from
@@ -113,6 +113,8 @@ const REJECTED={
 const booked=(form,converted=null)=>({status:'ACSC',reason:null,text:converted?'AUTO_CRYPTO:'+four(converted.quantity)+' '+converted.asset+' (TX:'+converted.hash.slice(0,14)+'...)'
  :'CORE_BANKING_&_NOSTRO:+'+form.amount+' '+form.currency});
 const HELD=Object.freeze({status:'ACTC',reason:null,text:'HELD FOR MANUAL INTERVENTION'});
+// A transfer the bank cannot even keep as a draft stays in the peer's messages, for the operator (src/fin-peer.mjs).
+const KEPT=Object.freeze({status:'ACTC',reason:null,text:'KEPT FOR THE OPERATOR'});
 const PAYMENT_FIELDS=FIELDS.filter(field=>!['businessMessageId','createdAt'].includes(field));
 
 // The specification v3's Direct Crypto Converter: "Interactive asset selector (EURC, USDC, BTC, ETH, SOL)". A transfer converted is
@@ -232,7 +234,8 @@ export class FinTerminal{
    // A Debit collects into the chosen account, as an incoming transfer arrives there. Incoming, the chosen account's bank is also the
    // message's receiver (AppHdr To, InstdAgt) - review finding.
    const [iban,bic]=incoming||debit?['creditorIban','creditorAgentBic']:['debtorIban','debtorAgentBic'];
-   if(form[iban]!==row.abiq_iban||form[bic]!==row.abiq_bic||incoming&&form.receiverBic!==row.abiq_bic)
+   // A BIC is compared where the message gives one: not all banks have one (the bank owner).
+   if(form[iban]!==row.abiq_iban||form[bic]&&form[bic]!==row.abiq_bic||incoming&&form.receiverBic&&form.receiverBic!==row.abiq_bic)
     fault(incoming?'FIN_CREDITOR_MISMATCH':debit?'FIN_DEBIT_CREDITOR_MISMATCH':'FIN_BOOKING_MISMATCH','bookingAccountId',409);
   }
   if(selection.nostroAccountId){
@@ -292,7 +295,7 @@ export class FinTerminal{
  }
  async validate(actor,body){
   this.#administrator(actor);
-  const form=this.#form(body?.form),checked=await validateFinMessage(body?.xml,form.messageType);
+  const form=this.#form(body?.form),checked=await validateFinMessage(typeof body?.xml==='string'?tolerantXml(body.xml):body?.xml,form.messageType);
   const problems=fieldProblems(form).map(problem=>problem.field+': '+problem.message);
   if(await this.#uetrTaken(this.pool,form.uetr,typeof body?.draftId==='string'&&UETR.test(body.draftId)?body.draftId:null))problems.push('uetr: already used by another payment or draft.');
   return {valid:checked.valid&&!problems.length,errors:[...problems,...checked.errors]};
@@ -552,7 +555,7 @@ export class FinTerminal{
   const account=(await this.pool.query(BOOKING+' AND a.account_id=$2 AND a.currency_code=$3',[RECEIVING_OWNERS,bookingAccountId,'EUR'])).rows[0];
   if(!account)fault('FIN_BOOKING_ACCOUNT','bookingAccountId',409);
   const nostro=(await this.pool.query(NOSTRO+' WHERE cash_account_id=$1 AND currency_code=$2 AND is_active',[peer.cash_account_id,'EUR'])).rows[0];
-  if(!nostro||!fitsSettlement(nostro)||nostro.bic_code&&nostro.bic_code.toUpperCase()!==peer.peer_bic)fault('FIN_WIRE_NOSTRO','profileId',409);
+  if(!nostro||!fitsSettlement(nostro)||nostro.bic_code&&peer.peer_bic&&nostro.bic_code.toUpperCase()!==peer.peer_bic)fault('FIN_WIRE_NOSTRO','profileId',409);
   const form=normalizeForm({...blankForm(at),uetr,senderBic:peer.local_bic,receiverBic:peer.peer_bic,currency:'EUR',amount,settlement:'INDA',
    settlementAccount:settlementNumber(nostro.iban_or_account_no),debtorName:account.institution_name,debtorIban:account.abiq_iban,debtorAgentBic:account.abiq_bic,
    creditorName,creditorIban,creditorAgentBic:peer.peer_bic,unstructuredRemittance:'INTERBANK-IP-DISPATCH'});
@@ -636,10 +639,10 @@ export class FinTerminal{
  // Under MANUAL INTERVENTION a peer's transfer is checked as one registered and held for the operator: kept as an incoming draft
  // on AVISPay PLC's account and the bank's NOSTRO in its currency where there is one, nothing booked; the operator registers it in
  // the composer.
- async #hold(client,actor,{form,xml,selection}){
+ async #hold(client,actor,{form,xml,selection,valid=true}){
   if(await this.#uetrTaken(client,form.uetr,null))fault('FIN_UETR_DUPLICATE','uetr',409);
   await this.#checkSelection(client,selection,form,'INCOMING');
-  const row=await this.#keep(client,actor,null,{form,xml,valid:true,selection,direction:'INCOMING'});
+  const row=await this.#keep(client,actor,null,{form,xml,valid,selection,direction:'INCOMING'});
   await client.query('INSERT INTO avis_core_v2.operation_audit(actor_id,operation,resource_id) VALUES($1,$2,$3)',[String(actor.id),'FIN_INCOMING_HELD',row.draft_id]);
   return row;
  }
@@ -670,21 +673,24 @@ export class FinTerminal{
  // bank for it, it is held for the operator, ACTC (review finding: the switch decides; the bank owner: "the nostro account is the
  // job of the incoming transfer registration"). One the bank cannot book is answered RJCT with the reason, nothing kept; the same
  // transfer again is answered as before.
+ // Every transfer is taken (the bank owner: "All message type must be accepted"): one the bank cannot book by itself - its account
+ // not the bank's, or its fields not whole - is held for the operator, who chooses its account by hand ("Suspense or common is a
+ // manual selector or Coins it is a manual selector").
  async receiveIncoming(client,peer,input,quote=null){
-  let form;try{form=this.#form(input);}catch{return {status:'RJCT',...REJECTED.FIN_INCOMING_INVALID};}
+  let form;try{form=this.#form(input);}catch{return KEPT;}
   // One delivery of a transfer at a time: the same transfer delivered twice at once is answered the second time as the first was
   // (review finding).
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended('avis_core_v2:fin-incoming:'||$1,0))",[form.uetr]);
   const before=await this.#replay(client,form);if(before)return before;
-  const xml=buildFinMessage(form);
-  if(fieldProblems(form).length||!(await validateFinMessage(xml)).valid)return {status:'RJCT',...REJECTED.FIN_INCOMING_INVALID};
-  const account=(await client.query(BOOKING+' AND b.abiq_iban=$2 AND a.currency_code=$3 ORDER BY a.account_id LIMIT 1',[RECEIVING_OWNERS,form.creditorIban,form.currency])).rows[0];
-  if(!account)return {status:'RJCT',...REJECTED.FIN_BOOKING_ACCOUNT};
+  const xml=buildFinMessage(form),valid=!fieldProblems(form).length&&(await validateFinMessage(xml)).valid;
+  const named=valid?(await client.query(BOOKING+' AND b.abiq_iban=$2 AND a.currency_code=$3 ORDER BY a.account_id LIMIT 1',[RECEIVING_OWNERS,form.creditorIban,form.currency])).rows[0]:null;
+  // The account its creditor's IBAN names, where the message's banks are that account's own (a BIC compared where one is given).
+  const account=named&&!(form.creditorAgentBic&&form.creditorAgentBic!==named.abiq_bic)&&!(form.receiverBic&&form.receiverBic!==named.abiq_bic)?named:null;
   const nostro=await this.#currencyNostro(client,form);
   // The mode and the account's route as they are now, held until the transfer is taken: a quote read before the transaction for
   // another route - or none - is read again (review finding).
   const robotic=(await client.query('SELECT robotic_stp FROM avis_core_v2.fin_terminal_mode WHERE mode_id=1 FOR SHARE')).rows[0]?.robotic_stp===true;
-  const automatic=robotic&&nostro!==null;
+  const automatic=robotic&&nostro!==null&&account!==null;
   const route=automatic?(await client.query('SELECT token_wallet_account_id FROM avis_core_v2.fin_terminal_crypto_routes WHERE booking_account_id=$1 FOR SHARE',
    [account.account_id])).rows[0]?.token_wallet_account_id??null:null;
   if(automatic&&route!==(quote?.wallet?.account_id??quote?.walletId??null))return {stale:true,status:'RJCT',...REJECTED.FIN_CONVERT_ROUTE};
@@ -692,8 +698,12 @@ export class FinTerminal{
   await client.query('SAVEPOINT fin_incoming');
   try{
    const actor={id:'listener:'+peer.profile_id},wallet=automatic?quote?.wallet??null:null;
-   const selection={bookingAccountId:account.account_id,nostroAccountId:nostro,tokenWalletId:wallet?.account_id??null};
-   if(!automatic){await this.#hold(client,actor,{form,xml,selection});await client.query('RELEASE SAVEPOINT fin_incoming');return HELD;}
+   const selection={bookingAccountId:account?.account_id??null,nostroAccountId:nostro,tokenWalletId:wallet?.account_id??null};
+   if(!automatic){
+    try{await this.#hold(client,actor,{form,xml,selection,valid});}
+    catch(error){if(valid)throw error;await client.query('ROLLBACK TO SAVEPOINT fin_incoming');return KEPT;}
+    await client.query('RELEASE SAVEPOINT fin_incoming');return HELD;
+   }
    const converted=wallet?await this.#convert(client,actor,{form,xml,selection,wallet,quote,mode:'ROBOTIC'}):(await this.#book(client,actor,{form,xml,selection}),null);
    await client.query('RELEASE SAVEPOINT fin_incoming');
    return booked(form,converted);

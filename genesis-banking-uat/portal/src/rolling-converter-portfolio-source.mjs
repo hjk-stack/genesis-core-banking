@@ -71,7 +71,7 @@ export function portfolioConverterAssets(rows,metadata=[],treasury=[]){
    dateOfIssue:text(manual.dateOfIssue??m?.dateOfIssue,10),amountOpen:false,
    // The Token-2022 fields of the bank owner's template, each from the holding's register.
    isin:text(p?p.isin:t.isin,12),wkn:text(manual.wkn,6),registrarName:text(manual.registrarName,120),registrationType:text(manual.registrationType,20),
-   termsUri:text(manual.termsUri,200),termsSha256:text(manual.termsSha256,64),transferRestriction:text(manual.transferRestriction,20),
+   termsUri:text(manual.termsUri,200),termsSha256:text(manual.termsSha256,64),transferRestriction:text(manual.transferRestriction,20)||'NONE',
    quantity:quantity(p?.quantity??t.quantity),availableQuantity:quantity(p?.converter_quantity),marketPrice:quantity(p?.market_price),
    denomination:quantity(p?.denomination),quoteBasis:text(p?.quote_basis,10),source:'Treasury / Portfolio Management',linked:Boolean(p),...(unresolved?{issuanceEligible:false}:{})};
   // "for holdings Haircut must be off from treasury ... The haircut is to be registered in the left side of the converter":
