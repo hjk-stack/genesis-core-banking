@@ -44,10 +44,12 @@ export async function authenticateMessage(pool,profileId,method,path,body,header
 }
 export function frame(payload){const data=Buffer.from(payload);if(!data.length||data.length>65535)fault('MESSAGE_LENGTH');const out=Buffer.alloc(data.length+2);out.writeUInt16BE(data.length);data.copy(out,2);return out;}
 // A connection may ask for a newer TLS than the payment server's own minimum: the FinTerminal's peers speak TLS 1.3 only.
-export async function sendBankMessage(profile,body,credentials,{minVersion='TLSv1.2'}={}){
+export async function sendBankMessage(profile,body,credentials,{minVersion='TLSv1.2',anyCertificate=false}={}){
  const url=new URL(profile.endpoint_url),host=url.hostname.replace(/^\[|\]$/g,''),password=credentials.kind==='password';
  // A server known by its IP address is checked against that address: RFC 6066 gives a server name to a host name only.
- const tlsOptions={...(credentials.cert&&credentials.key?{cert:credentials.cert,key:credentials.key}:{}),ca:credentials.ca||undefined,minVersion,rejectUnauthorized:true,...(isIP(host)?{}:{servername:host})};
+ // anyCertificate (the FinTerminal's peers): the bank owner, after a peer bank's server was refused for the name in its certificate
+ // (ERR_TLS_CERT_ALTNAME_INVALID) - "remove that": the peer's certificate is taken as it is; the connection stays encrypted.
+ const tlsOptions={...(credentials.cert&&credentials.key?{cert:credentials.cert,key:credentials.key}:{}),ca:credentials.ca||undefined,minVersion,rejectUnauthorized:!anyCertificate,...(isIP(host)?{}:{servername:host})};
  if(url.protocol==='https:')return new Promise((resolve,reject)=>{
   // The user name and password a peer bank gave go as HTTP Basic authentication (RFC 7617); a shared secret signs the request.
   const headers={'content-type':'application/xml','content-length':Buffer.byteLength(body),...(credentials.hmacSecret?signRequest('POST',url.pathname+url.search,body,credentials.hmacSecret):{}),

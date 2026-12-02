@@ -447,7 +447,7 @@ export class FinPeers{
     VALUES($1,$2,'OUT',$3,$4,$5,$6,$7,'SENDING',$8,$9)`,[messageId,peer.profile_id,ADMI004,businessMessageId,code,parameters,text||null,xml,String(actor.id)]);
   });
   let answer=null,error=null;
-  try{answer=held?await this.listener.over(peer.profile_id,asWritten(peer,xml)):await this.transmit(peer,asWritten(peer,xml),credentials,{minVersion:'TLSv1.3'});}catch(failure){error=diagnostic(failure);}
+  try{answer=held?await this.listener.over(peer.profile_id,asWritten(peer,xml)):await this.transmit(peer,asWritten(peer,xml),credentials,{minVersion:'TLSv1.3',anyCertificate:true});}catch(failure){error=diagnostic(failure);}
   // An answer is kept as it came; text cannot hold a zero byte.
   const received=typeof answer==='string'&&answer.length?answer.replaceAll('\0',''):null;
   const read=received&&await readPeerAnswer(received,{localBic:peer.local_bic,peerBic:peer.peer_bic,event:body.event,businessMessageId,own:await this.#own()});
@@ -537,7 +537,7 @@ export class FinPeers{
  // Over TLS 1.3, as the specification's connector; an answer as it came - text cannot hold a zero byte - or why none came.
  async #deliver(peer,xml,credentials){
   let answer=null,error=null;
-  try{answer=await this.transmit(peer,asWritten(peer,xml),credentials,{minVersion:'TLSv1.3'});}catch(failure){error=diagnostic(failure);}
+  try{answer=await this.transmit(peer,asWritten(peer,xml),credentials,{minVersion:'TLSv1.3',anyCertificate:true});}catch(failure){error=diagnostic(failure);}
   return {received:typeof answer==='string'&&answer.length?answer.replaceAll('\0',''):null,error};
  }
  // Screen 1's Debit: the composer's direct debit (pacs.003) under the debtor's mandate, sent to their bank's Peer Server with the
