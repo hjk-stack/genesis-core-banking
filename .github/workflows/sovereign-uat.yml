@@ -11,6 +11,10 @@ on:
         description: 'Update only the existing genesis-banking-uat application'
         type: boolean
         default: false
+      hotfix_without_test:
+        description: 'Hotfix: deploy without the test (only on the bank owner''s word)'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -19,7 +23,9 @@ jobs:
     # the AVIS Azure test engines that also test avis.land - avis-test-cloud for main, claude/* and cloud/* branches,
     # avis-test-gptchat for every other branch. GitHub only switches it on and off: this repository's variable
     # AVIS_CLOUD_TEST_RUNNER or AVIS_GPTCHAT_TEST_RUNNER set to offline switches that channel off. Fork PRs never run on AVIS hardware.
-    if: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association))) && ((github.ref_name == 'main' || startsWith(github.head_ref || github.ref_name, 'claude/') || startsWith(github.head_ref || github.ref_name, 'cloud/')) && vars.AVIS_CLOUD_TEST_RUNNER != 'offline' || !(github.ref_name == 'main' || startsWith(github.head_ref || github.ref_name, 'claude/') || startsWith(github.head_ref || github.ref_name, 'cloud/')) && vars.AVIS_GPTCHAT_TEST_RUNNER != 'offline') }}
+    # The bank owner, with a peer bank online: "Hotfix only that has nothing to do with test" - a dispatch with hotfix_without_test
+    # skips this test, and deploy (needs.verify skipped) runs at once.
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.hotfix_without_test) && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association))) && ((github.ref_name == 'main' || startsWith(github.head_ref || github.ref_name, 'claude/') || startsWith(github.head_ref || github.ref_name, 'cloud/')) && vars.AVIS_CLOUD_TEST_RUNNER != 'offline' || !(github.ref_name == 'main' || startsWith(github.head_ref || github.ref_name, 'claude/') || startsWith(github.head_ref || github.ref_name, 'cloud/')) && vars.AVIS_GPTCHAT_TEST_RUNNER != 'offline') }}
     runs-on: ${{ (github.ref_name == 'main' || startsWith(github.head_ref || github.ref_name, 'claude/') || startsWith(github.head_ref || github.ref_name, 'cloud/')) && 'avis-test-cloud' || 'avis-test-gptchat' }}
     steps:
       - uses: actions/checkout@v4
