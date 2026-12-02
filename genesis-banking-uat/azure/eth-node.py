@@ -32,8 +32,9 @@ SCALE_SET = 'genesis-eth-node'
 # The bank's apps (move-uat-network.py's network) are the only ones that may ask the node.
 BANK_VNET, BANK_SUBNET = 'genesis-banking-uat-vnet', 'container-apps'
 RPC_PORT = 8545
-# The owner: "Let's start small and scaling" - 1 TiB first, made larger later while the node runs.
-DISK = {'name': SCALE_SET + '-data', 'sku': 'PremiumV2_LRS', 'gb': 1024, 'iops': 3750, 'mbps': 125}
+# The owner: "Let's start small and scaling" - 1 TiB first, then, with the disk full: "You expand to 2" (TiB). Apply grows
+# the disk the machine has while it runs; it never makes one smaller.
+DISK = {'name': SCALE_SET + '-data', 'sku': 'PremiumV2_LRS', 'gb': 2048, 'iops': 3750, 'mbps': 125}
 MIN_DISK_GB = 900
 RPC_RULE, CLOSED_RULE, BANK_CLOSED_RULE = 'bank-rpc-only', 'no-other-inbound', 'no-way-into-bank'
 TO_BANK, FROM_BANK = 'eth-node-to-bank', 'bank-to-eth-node'
@@ -226,7 +227,8 @@ def plan(found):
     lines = ['Machine: ' + vm['name'] + ', ' + vm['hardwareProfile']['vmSize'] + ', zone ' + ','.join(vm.get('zones') or ['-'])
              + ', ' + (vm.get('powerState') or 'state unknown') + '.',
              'Data disk: ' + ('; '.join(str(disk['diskSizeGb']) + ' GiB on LUN ' + str(disk['lun']) for disk in disks)
-                              + (', kept.' if len(disks) == 1 else ' - one too many: apply stops until one is removed.') if disks else
+                              + ((' - apply grows it to ' + str(DISK['gb']) + ' GiB.' if smaller(disks[0]) else ', kept.') if len(disks) == 1
+                                 else ' - one too many: apply stops until one is removed.') if disks else
                               'none - apply adds ' + str(DISK['gb']) + ' GiB Premium SSD v2 with ' + str(DISK['iops']) + ' IOPS.'),
              'Query port ' + str(RPC_PORT) + ': ' + ('only from the bank\'s apps (' + found['bank_prefix'] + '), as wanted.' if not put
                                                      else 'apply opens it to the bank\'s apps (' + found['bank_prefix'] + ') alone and closes all else.')]
@@ -245,8 +247,20 @@ def plan(found):
     return lines
 
 
+def smaller(disk):
+    return (disk.get('diskSizeGb') or 0) < DISK['gb']
+
+
+def grow_disk(disk):
+    """The data disk made larger while the machine runs; the machine grows its file system with it (INSTALL)."""
+    disk_id = (disk.get('managedDisk') or {}).get('id')
+    if not disk_id:
+        raise Refused("The data disk's Azure name is not known; grow it in Azure.")
+    az('disk', 'update', '--ids', disk_id, '--size-gb', str(DISK['gb']))
+
+
 def add_disk(vm):
-    """The 1 TiB data disk, in the machine's own zone, where the scale set gave it none."""
+    """The data disk, in the machine's own zone, where the scale set gave it none."""
     # Never a second one: a disk of that name that the machine does not list is looked at in Azure first.
     if any(disk.get('name') == DISK['name'] for disk in az('disk', 'list', '-g', RG) or []):
         raise Refused('The disk ' + DISK['name'] + ' exists already, but the machine does not list it; check it in Azure.')
@@ -357,6 +371,8 @@ INSTALL = r'''#!/bin/bash
 set -euo pipefail
 umask 022
 fail() { echo "node: $*"; exit 3; }
+# Never while Geth's history cut (prune) still runs: Geth must stay stopped until it ends.
+if pgrep -f -- '/usr/local/bin/geth prune-history' >/dev/null; then fail "Geth's history cut is still running"; fi
 LABEL=ethdata
 # The data disk: the one empty disk of its size, formatted once under its label and never again.
 if ! blkid -L "$LABEL" >/dev/null 2>&1; then
@@ -370,8 +386,11 @@ fi
 mkdir -p /data
 grep -q "^LABEL=$LABEL " /etc/fstab || echo "LABEL=$LABEL /data ext4 defaults,noatime,nofail 0 2" >> /etc/fstab
 mountpoint -q /data || mount /data
-# A disk made larger in Azure: its file system grows with it while the node runs.
-resize2fs "$(blkid -L "$LABEL")" >/dev/null 2>&1 || true
+# A disk made larger in Azure: the machine reads its new size, and its file system grows with it while the node runs.
+device=$(readlink -f "$(blkid -L "$LABEL")")
+rescan="/sys/class/block/$(basename "$device")/device/rescan"
+if [ -w "$rescan" ]; then echo 1 > "$rescan"; fi
+resize2fs "$device" >/dev/null 2>&1 || true
 id ethnode >/dev/null 2>&1 || useradd --system --home-dir /data --no-create-home --shell /usr/sbin/nologin ethnode
 install -d -o ethnode -g ethnode -m 0750 /data/geth /data/lighthouse
 # The secret Geth and Lighthouse share: made here once, readable by the node alone, never shown.
@@ -607,6 +626,9 @@ def main(mode):
         if not data_disk(vm):
             add_disk(vm)
             print('Data disk added.', flush=True)
+        elif smaller(data_disk(vm)):
+            grow_disk(data_disk(vm))
+            print('Data disk grown to ' + str(DISK['gb']) + ' GiB.', flush=True)
         set_rules(found)
         print('Query port open to the bank\'s apps alone.', flush=True)
         connect(found)

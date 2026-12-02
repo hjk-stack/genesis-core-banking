@@ -55,9 +55,9 @@ class FakeAzure:
 
     def __init__(self, members=1, disk=True, running=True, node_prefix='172.16.0.0/24', rules=(SSH, OUTBOUND), joined=False,
                  mode='Flexible', installed=INSTALLED, status=SYNCING, install_said=(), named=False, record_ip='172.16.0.4',
-                 dns=(), size_listed=True, existing_disk=False):
+                 dns=(), size_listed=True, existing_disk=False, disk_gb=2048):
         self.members, self.disk, self.running, self.node_prefix, self.mode = members, disk, running, node_prefix, mode
-        self.size_listed, self.existing_disk = size_listed, existing_disk
+        self.size_listed, self.existing_disk, self.disk_gb = size_listed, existing_disk, disk_gb
         self.rules = [dict(rule) for rule in rules]
         self.joined, self.installed, self.status, self.install_said = joined, installed, status, install_said
         self.named, self.record_ip, self.dns = named, record_ip, list(dns)
@@ -76,7 +76,7 @@ class FakeAzure:
             return ([{'name': VM + str(index or ''), 'virtualMachineScaleSet': {'id': SCALE_SET_ID}} for index in range(self.members)]
                     + [{'name': 'another-machine', 'virtualMachineScaleSet': None}])
         if args[:2] == ('vm', 'show'):
-            disks = [{'lun': 1, 'name': 'genesis-eth-node-data', 'diskSizeGb': 1024 if self.size_listed else None,
+            disks = [{'lun': 1, 'name': 'genesis-eth-node-data', 'diskSizeGb': self.disk_gb if self.size_listed else None,
                       'managedDisk': {'storageAccountType': 'PremiumV2_LRS', 'id': DISK_ID}}] if self.disk else []
             if self.disk == 2:
                 disks.insert(0, {'lun': 0, 'name': 'genesis-eth-node_first', 'diskSizeGb': 1024,
@@ -86,10 +86,10 @@ class FakeAzure:
                     'networkProfile': {'networkInterfaces': [{'id': NIC}]}}
         if args[:2] == ('disk', 'show'):
             assert args[args.index('--ids') + 1] == DISK_ID
-            return {'id': DISK_ID, 'name': 'genesis-eth-node-data', 'diskSizeGB': 1024, 'managedBy': VM_ID}
+            return {'id': DISK_ID, 'name': 'genesis-eth-node-data', 'diskSizeGB': self.disk_gb, 'managedBy': VM_ID}
         if args[:2] == ('disk', 'list'):
             return [{'name': 'another-disk', 'diskSizeGB': 64}] + (
-                [{'id': DISK_ID, 'name': 'genesis-eth-node-data', 'diskSizeGB': 1024, 'managedBy': VM_ID}] if self.existing_disk else [])
+                [{'id': DISK_ID, 'name': 'genesis-eth-node-data', 'diskSizeGB': self.disk_gb, 'managedBy': VM_ID}] if self.existing_disk else [])
         if args[:3] == ('network', 'nic', 'show'):
             return {'id': NIC, 'networkSecurityGroup': {'id': NSG},
                     'ipConfigurations': [{'subnet': {'id': SUBNET}, 'privateIPAddress': '172.16.0.4'}]}
@@ -167,7 +167,9 @@ class EthNodeTests(unittest.TestCase):
         out = run(fake, 'plan')
         self.assertEqual(fake.writes(), [])
         self.assertIn('Machine: ' + VM + ', Standard_E2s_v6, zone 1, VM running.', out)
-        self.assertIn('Data disk: 1024 GiB on LUN 1, kept.', out)
+        self.assertIn('Data disk: 2048 GiB on LUN 1, kept.', out)
+        # The owner, of the full 1 TiB disk: "You expand to 2" - apply grows it.
+        self.assertIn('Data disk: 1024 GiB on LUN 1 - apply grows it to 2048 GiB.', run(FakeAzure(disk_gb=1024), 'plan'))
         self.assertIn("apply opens it to the bank's apps (10.60.0.0/23) alone and closes all else.", out)
         self.assertIn('Inbound rules apply takes out: SSH (22 from *).', out)
         self.assertIn('Networks: node 172.16.0.0/24, bank 10.60.0.0/16 - apply connects them.', out)
@@ -176,8 +178,8 @@ class EthNodeTests(unittest.TestCase):
         self.assertIn("Node address: http://eth-node.genesis.internal:8545 - the bank's network uses DNS servers of its own: apply stops.",
                       run(FakeAzure(dns=('10.60.0.10',)), 'plan'))
         self.assertIn('Geth 1.17.10, Lighthouse v8.3.3 (checkpoint start)', out)
-        self.assertIn('none - apply adds 1024 GiB Premium SSD v2 with 3750 IOPS.', run(FakeAzure(disk=False), 'plan'))
-        self.assertIn('Data disk: 1024 GiB on LUN 0; 1024 GiB on LUN 1 - one too many: apply stops until one is removed.',
+        self.assertIn('none - apply adds 2048 GiB Premium SSD v2 with 3750 IOPS.', run(FakeAzure(disk=False), 'plan'))
+        self.assertIn('Data disk: 1024 GiB on LUN 0; 2048 GiB on LUN 1 - one too many: apply stops until one is removed.',
                       run(FakeAzure(disk=2), 'plan'))
 
     def test_apply_lets_only_the_bank_ask_connects_the_networks_then_installs_and_says_how_far_the_node_is(self):
@@ -226,16 +228,28 @@ class EthNodeTests(unittest.TestCase):
         self.assertEqual(create[:2], ('disk', 'create'))
         self.assertEqual([fake.value(create, flag) for flag in ('-n', '--location', '--zone', '--sku', '--size-gb',
                                                                  '--disk-iops-read-write', '--disk-mbps-read-write')],
-                         ['genesis-eth-node-data', 'italynorth', '1', 'PremiumV2_LRS', '1024', '3750', '125'])
+                         ['genesis-eth-node-data', 'italynorth', '1', 'PremiumV2_LRS', '2048', '3750', '125'])
         self.assertEqual(attach[:3], ('vm', 'disk', 'attach'))
         self.assertEqual([fake.value(attach, flag) for flag in ('--vm-name', '--name', '--lun', '--caching')],
                          [VM, 'genesis-eth-node-data', '0', 'None'])
+        # The 1 TiB disk the node filled: grown in place to 2 TiB, never made again; the machine reads its new size and
+        # grows its file system, and never while Geth's history cut still runs.
+        small = FakeAzure(disk_gb=1024)
+        out = run(small, 'apply')
+        grow = small.writes()[0]
+        self.assertEqual((grow[:3], small.value(grow, '--ids'), small.value(grow, '--size-gb')), (('disk', 'update', '--ids'), DISK_ID, '2048'))
+        self.assertFalse([call for call in small.writes() if call[:2] in (('disk', 'create'), ('vm', 'disk'))])
+        self.assertIn('Data disk grown to 2048 GiB.', out)
+        install = next(script for script in small.scripts if 'systemctl restart' in script)
+        self.assertIn('/device/rescan', install)
+        self.assertLess(install.index('/device/rescan'), install.index('resize2fs'))
+        self.assertLess(install.index("pgrep -f -- '/usr/local/bin/geth prune-history'"), install.index('systemctl restart'))
 
     def test_a_disk_the_machine_lists_without_its_size_is_read_from_the_disk_and_never_made_twice(self):
         # Seen after the first apply: Azure listed the attached Premium SSD v2 disk without its size, plan said "none",
         # and a second apply would have made the disk again.
         quiet = FakeAzure(size_listed=False)
-        self.assertIn('Data disk: 1024 GiB on LUN 1, kept.', run(quiet, 'plan'))
+        self.assertIn('Data disk: 2048 GiB on LUN 1, kept.', run(quiet, 'plan'))
         self.assertEqual(quiet.writes(), [])
         bank_only = {'name': 'bank-rpc-only', 'direction': 'Inbound', 'access': 'Allow', 'priority': 100, 'protocol': 'Tcp',
                      'sourceAddressPrefix': '10.60.0.0/23', 'destinationAddressPrefix': '*', 'destinationPortRange': '8545'}
