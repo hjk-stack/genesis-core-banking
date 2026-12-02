@@ -121,7 +121,7 @@ export function createFinPeer({root=document,request,view=root.defaultView||glob
  async function pressing(pressed,work){pressed.setAttribute('aria-busy','true');try{return await work();}finally{pressed.removeAttribute('aria-busy');}}
  // Nothing goes out while the listening port is open (the bank owner: "not both working at the same time").
  const listening=()=>listener?.open===true;
- function paintSend(){button.disabled=busy||!peers.length||listening();}
+ function paintSend(){button.disabled=busy||!peers.length;}
  // The listening port: closed, or open until its end with the time left - and whether the bank's server really listens.
  function paintListener(){
   const port=listener?.port?' '+listener.port:'',left=listening()?Math.max(0,(Date.parse(listener.until)-Date.parse(listener.now))/1000-(Date.now()-listenedAt)/1000):0;

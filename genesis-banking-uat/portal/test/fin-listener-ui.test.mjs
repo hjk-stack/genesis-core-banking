@@ -90,11 +90,11 @@ test('the port opens for the chosen time to the whitelisted address, a peer\'s I
   assert.equal(page.problem().textContent,'Check this field.');assert.equal(page.$('[data-fin-peer-address]').getAttribute('aria-invalid'),'true');assert.deepEqual(page.addresses(),[]);
   page.$('[data-fin-peer-address]').value='127.0.0.1';await page.press('[data-fin-peer-address-add]');
   assert.deepEqual(page.addresses(),['127.0.0.1']);assert.equal(page.problem().hidden,true);assert.equal(page.$('[data-fin-peer-address]').value,'');
-  // Open for 15 minutes: listening, with its time left; sending out waits until it is closed.
+  // Open for 15 minutes: listening, with its time left; Send stays open - over the peer's own connection to the port.
   page.pick('[data-fin-listen-time]','15');await page.press('[data-fin-listen]');
   assert.match(page.state(),new RegExp('^Listening on port '+port+' until \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d UTC · 00:1[45]:\\d\\d left$'));
   assert.equal(page.$('[data-fin-listen-state]').dataset.state,'LISTENING');assert.equal(page.$('[data-fin-listen]').textContent,'Close Port '+port);
-  assert.equal(page.$('[data-fin-peer-send]').disabled,true);assert.equal(page.$('[data-fin-listen-time]').disabled,true);
+  assert.equal(page.$('[data-fin-peer-send]').disabled,false);assert.equal(page.$('[data-fin-listen-time]').disabled,true);
   const answer=await peerSays(buildSessionMessage({localBic:PEER,peerBic:BANK,businessMessageId:'PEERMSG0001',event:'INIT',text:'HELLO EXAMPLE BANK',at:new Date()}));
   assert.match(answer,/<EvtCd>INIT<\/EvtCd>\s*<EvtParam>READY<\/EvtParam>/);
   await until(()=>page.lines().length===2,'the peer\'s message in the stream');

@@ -438,13 +438,16 @@ export class FinPeers{
   const xml=buildSessionMessage({localBic:peer.local_bic,peerBic:peer.peer_bic,peerName:peer.display_name,businessMessageId,event:body.event,text,at});
   if(!(await passes(xml,ADMI004)))fault('INVALID_FIELD','text');
   const messageId=randomUUID();
+  // While the port is open, over the connection the peer holds open to it (src/fin-listener.mjs, over) - the bank owner: "The
+  // sending messages is blocked"; with none, nothing leaves.
+  let held=false;
   await underConnectorLock(this.pool,async db=>{
-   if((await db.query(LISTENING)).rows.length)fault('FIN_LISTENING',null,409);
+   if((await db.query(LISTENING)).rows.length&&!(held=Boolean(this.listener?.holds(peer.profile_id))))fault('FIN_LISTENING',null,409);
    await db.query(`INSERT INTO avis_core_v2.fin_terminal_peer_messages(message_id,profile_id,direction,message_type,business_message_id,event_code,event_parameters,event_text,status,content,created_by)
     VALUES($1,$2,'OUT',$3,$4,$5,$6,$7,'SENDING',$8,$9)`,[messageId,peer.profile_id,ADMI004,businessMessageId,code,parameters,text||null,xml,String(actor.id)]);
   });
   let answer=null,error=null;
-  try{answer=await this.transmit(peer,asWritten(peer,xml),credentials,{minVersion:'TLSv1.3'});}catch(failure){error=diagnostic(failure);}
+  try{answer=held?await this.listener.over(peer.profile_id,asWritten(peer,xml)):await this.transmit(peer,asWritten(peer,xml),credentials,{minVersion:'TLSv1.3'});}catch(failure){error=diagnostic(failure);}
   // An answer is kept as it came; text cannot hold a zero byte.
   const received=typeof answer==='string'&&answer.length?answer.replaceAll('\0',''):null;
   const read=received&&await readPeerAnswer(received,{localBic:peer.local_bic,peerBic:peer.peer_bic,event:body.event,businessMessageId,own:await this.#own()});

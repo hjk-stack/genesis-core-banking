@@ -31,6 +31,15 @@ const PEER_ADDRESSES=`SELECT host(w.address) AS address,p.profile_id,c.credentia
  FROM avis_core_v2.fin_terminal_peer_addresses w JOIN avis_core_v2.bank_connector_profiles p USING(profile_id)
  JOIN avis_core_v2.platform_connectors c ON c.connector_code=p.profile_id LEFT JOIN avis_core_v2.external_cash_accounts a ON a.cash_account_id=p.cash_account_id
  WHERE p.protocol IN ('IP_TO_IP','BANK_API','SWIFT_ISO20022') AND c.is_enabled AND (p.cash_account_id IS NULL OR a.is_active)`;
+// A peer told by the BIC its message comes from (head.001 Fr) - its own first, then one of the same bank. The bank owner, after a peer
+// bank's messages landed with another peer: Azure's front door hides every caller's address.
+const PEER_BY_BIC=`SELECT p.profile_id,c.credential_reference FROM avis_core_v2.bank_connector_profiles p
+ JOIN avis_core_v2.platform_connectors c ON c.connector_code=p.profile_id LEFT JOIN avis_core_v2.external_cash_accounts a ON a.cash_account_id=p.cash_account_id
+ WHERE p.protocol IN ('IP_TO_IP','BANK_API','SWIFT_ISO20022') AND c.is_enabled AND (p.cash_account_id IS NULL OR a.is_active)
+  AND left(upper(p.peer_bic),8)=left($1,8) ORDER BY upper(p.peer_bic)=$1 DESC,p.profile_id`;
+const FROM_BIC=/<Fr>[\s\S]*?<BICFI>\s*([A-Z0-9]{8}(?:[A-Z0-9]{3})?)\s*<\/BICFI>/i;
+// How long a session message sent over a peer's own connection waits for its answer.
+const ANSWER_WAIT=30000;
 // The bank owner, after a peer bank whose address is whitelisted was closed on port 8443 with no trace ("Go", 2 December): each
 // connection the port sees is kept - when, the address the bank saw, and whether it was let in, refused, or broke off in TLS -
 // the last ones shown with the port (fin-peer.mjs). The same address and outcome once in ten seconds; the newest 500 are kept.
@@ -91,7 +100,7 @@ export class FinListener{
  constructor(pool,peers,{env=process.env,port=Number(env.AVIS_FIN_LISTENER_PORT)||LISTEN_PORT,host=null,credentials=peers.credentials,poll=15000}={}){
   Object.assign(this,{pool,peers,env,port,host,credentials,poll});
   this.server=null;this.context=null;this.web=null;this.ssh=null;this.sockets=new Set();this.allowed=new Set();this.issuers=[];this.failure=null;this.queue=Promise.resolve();this.timer=null;this.watcher=null;this.stopped=false;
-  this.noted=new Map();this.notes=0;
+  this.noted=new Map();this.notes=0;this.links=new Set();peers.listener=this;
  }
  #administrator(actor){if(!actor?.admin)fault('FORBIDDEN',null,403);}
  #note(address,outcome,detail=null){
@@ -215,8 +224,14 @@ export class FinListener{
  // Each message as the peer frames it (framing), answered the same way; one as it is ends where the peer stops sending.
  #frames(stream,address,secure=null){
   let data=Buffer.alloc(0),size=null,quiet=null,ended=false,work=Promise.resolve();
-  const answer=message=>{work=work.then(async()=>{
-   const peer=await this.#identify(address,secure);if(!peer)return stream.destroy();
+  // The connection, once its peer is known, carries the bank's own session messages too (over); the next message after one is its answer.
+  const link={profileId:null,stream,size:()=>size,waiting:null};
+  stream.once('close',()=>{this.links.delete(link);link.waiting?.(null);});
+  const answer=message=>{
+   if(link.waiting){const take=link.waiting;link.waiting=null;return void take(message);}
+   work=work.then(async()=>{
+   const peer=await this.#identify(address,secure,message);if(!peer)return stream.destroy();
+   if(link.profileId!==peer.profile_id){link.profileId=peer.profile_id;this.links.add(link);}
    const {answer,delivered}=await this.peers.receive(peer.profile_id,message);
    if(stream.destroyed)return void await delivered(Object.assign(new Error('PEER_DISCONNECTED'),{code:'PEER_DISCONNECTED'}));
    stream.write(framed(answer,size),error=>void delivered(error).catch(()=>{}));
@@ -245,7 +260,7 @@ export class FinListener{
   request.on('end',async()=>{
    try{
     const message=Buffer.concat(parts).toString('utf8'),{peerAddress,peerSecure}=request.socket;
-    const peer=message.trim()?await this.#identify(peerAddress,peerSecure):null;
+    const peer=message.trim()?await this.#identify(peerAddress,peerSecure,message):null;
     if(!peer){response.writeHead(message.trim()?403:204);return void response.end();}
     const {answer,delivered}=await this.peers.receive(peer.profile_id,message);
     response.writeHead(200,{'content-type':MESSAGE_START.test(answer)?'application/xml':'text/plain'});
@@ -289,19 +304,35 @@ export class FinListener{
   for(const kind of ['FSETSTAT','SETSTAT','MKDIR','RMDIR','REMOVE','RENAME'])sftp.on(kind,id=>ok(id));
  }
  async #take(address,message){
-  const peer=await this.#identify(address);if(!peer)return null;
+  const peer=await this.#identify(address,null,message);if(!peer)return null;
   const {answer,delivered}=await this.peers.receive(peer.profile_id,message);
   await delivered();return answer;
  }
- // The peer whose whitelisted address a connection comes from - or, from an address no peer has (Azure's front door), any peer
- // with a whitelisted address: one with its own issuer when that issuer signed the certificate shown; else one with none; else -
- // every peer is taken (the bank owner) - the first.
- async #identify(address,secure=null){
-  address=plainAddress(address);
-  const rows=(this.allowed.has(address)?await this.pool.query(PEER_ADDRESSES+' AND host(w.address)=$1 ORDER BY p.profile_id',[address])
-   :await this.pool.query(PEER_ADDRESSES+' ORDER BY p.profile_id')).rows;
+ // The peer whose whitelisted address a connection comes from - or, from an address no peer has (Azure's front door), the peer whose
+ // BIC its message comes from, else any peer with a whitelisted address: one with its own issuer when that issuer signed the
+ // certificate shown; else one with none; else - every peer is taken (the bank owner) - the first.
+ async #identify(address,secure=null,message=''){
+  address=plainAddress(address);const bic=FROM_BIC.exec(String(message||''))?.[1]?.toUpperCase();
+  let rows=this.allowed.has(address)?(await this.pool.query(PEER_ADDRESSES+' AND host(w.address)=$1 ORDER BY p.profile_id',[address])).rows:[];
+  if(!rows.length&&bic)rows=(await this.pool.query(PEER_BY_BIC,[bic])).rows;
+  if(!rows.length)rows=(await this.pool.query(PEER_ADDRESSES+' ORDER BY p.profile_id')).rows;
   const known=rows.flatMap(row=>{try{return [{row,ca:this.credentials(row.credential_reference).ca||null}];}catch{return [];}});
   return known.find(item=>item.ca&&secure&&issuedBy(secure,item.ca))?.row||known.find(item=>!item.ca)?.row||rows[0]||null;
+ }
+ // The bank owner, a peer bank connected to the open port: "The sending messages is blocked". A session message goes to a peer over
+ // the connection it holds open to the port, framed as the peer frames its own; the next message on it is its answer.
+ holds(profileId){return [...this.links].some(link=>link.profileId===profileId&&!link.stream.destroyed);}
+ over(profileId,text,wait=ANSWER_WAIT){
+  const failure=code=>Object.assign(new Error(code),{code});
+  const link=[...this.links].reverse().find(link=>link.profileId===profileId&&!link.stream.destroyed&&!link.waiting);
+  if(!link)return Promise.reject(failure('PEER_DISCONNECTED'));
+  return new Promise((resolve,reject)=>{
+   let timer=null;
+   const take=message=>{clearTimeout(timer);if(message===null)reject(failure('PEER_DISCONNECTED'));else resolve(message);};
+   const fail=code=>{clearTimeout(timer);if(link.waiting===take)link.waiting=null;reject(failure(code));};
+   timer=setTimeout(()=>fail('PEER_TIMEOUT'),wait);link.waiting=take;
+   link.stream.write(framed(text,link.size()),error=>{if(error)fail('PEER_DISCONNECTED');});
+  });
  }
  // The port the listener is bound to (a test asks for any free one).
  boundPort(){return this.server?.address()?.port??null;}
