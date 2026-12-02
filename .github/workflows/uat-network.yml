@@ -42,14 +42,20 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verify:
-    runs-on: ubuntu-24.04
+    # The owner: "Remove all testing from GitHub" and "You dont need an extra test engine for the bank": this test runs only on
+    # the AVIS Azure test engines that also test avis.land - avis-test-cloud for main, claude/* and cloud/* branches,
+    # avis-test-gptchat for every other branch. GitHub only switches it on and off: this repository's variable
+    # AVIS_CLOUD_TEST_RUNNER or AVIS_GPTCHAT_TEST_RUNNER set to offline switches that channel off. Fork PRs never run on AVIS hardware.
+    if: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association))) && ((github.ref_name == 'main' || startsWith(github.head_ref || github.ref_name, 'claude/') || startsWith(github.head_ref || github.ref_name, 'cloud/')) && vars.AVIS_CLOUD_TEST_RUNNER != 'offline' || !(github.ref_name == 'main' || startsWith(github.head_ref || github.ref_name, 'claude/') || startsWith(github.head_ref || github.ref_name, 'cloud/')) && vars.AVIS_GPTCHAT_TEST_RUNNER != 'offline') }}
+    runs-on: ${{ (github.ref_name == 'main' || startsWith(github.head_ref || github.ref_name, 'claude/') || startsWith(github.head_ref || github.ref_name, 'cloud/')) && 'avis-test-cloud' || 'avis-test-gptchat' }}
     steps:
       - uses: actions/checkout@v4
       - name: Verify the move, its order, its put-back, the old environment's removal and that no secret is shown
         run: python3 -m unittest discover -s genesis-banking-uat/azure -p test_move_uat_network.py
   move:
     needs: verify
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    # Runs when the test passed or was switched off, never after a failed test.
+    if: ${{ !cancelled() && (needs.verify.result == 'success' || needs.verify.result == 'skipped') && (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     # Never while the bank app is being deployed (sovereign-uat.yml's deploy, the same group).
