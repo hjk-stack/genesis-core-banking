@@ -138,19 +138,12 @@ test('a whitelisted peer with its own certificate is answered over TLS 1.3: INIT
  await listener.close(admin);
 });
 
-test('refused before any message is read: an address not whitelisted - every other connection is taken (the bank owner: "All message type must be accepted")',async()=>{
- // Peer B's certificate from peer A's address: B's issuer is trusted on the port, but not for A.
+test('an address no peer has is taken too - Azure\'s front door shows the bank its own address (the bank owner: "Remove that not authorized blocking")',async()=>{
  await peers.addAddress(admin,'EXAMPLE_PEER_A',{address:'127.0.0.1'});
  assert.deepEqual(await peers.addAddress(admin,'EXAMPLE_PEER_B',{address:'127.0.0.2'}),{addresses:['127.0.0.2']});
  await listener.open(admin,{minutes:15});
- const before=await count();
- for(const options of [{localAddress:'127.0.0.3'}]){
-  const {answers}=await exchange([fromPeer('INIT')],options);
-  assert.deepEqual(answers,[],JSON.stringify({...options,identity:options.identity?.cert?'certificate':options.identity}));
- }
- assert.equal(await count(),before);
- // Peer B from its own whitelisted address, with its own certificate, is answered.
- const {answers}=await exchange([fromPeer('INIT',{from:PEER_B})],{identity:certs.peerB,localAddress:'127.0.0.2'});
+ // Peer B from an address no peer has, with its own certificate, is answered as peer B.
+ const {answers}=await exchange([fromPeer('INIT',{from:PEER_B})],{identity:certs.peerB,localAddress:'127.0.0.3'});
  assert.equal(value(answers[0],'EvtCd'),'INIT');assert.deepEqual(value(answers[0],'BICFI'),BANK);
  await until(async()=>(await rows('EXAMPLE_PEER_B')).every(row=>row.status!=='SENDING'),'peer B\'s answer');
  assert.deepEqual((await rows('EXAMPLE_PEER_B')).map(row=>[row.direction,row.status]),[['IN','RECEIVED'],['OUT','DELIVERED']]);
@@ -201,16 +194,12 @@ test('the port closes when closed and by itself at the end of its time; while it
  assert.equal((await listener.status(admin)).open,false);assert.deepEqual((await exchange([fromPeer('INIT')])).answers,[]);
 });
 
-test('an address taken off the whitelist ends its connection at once; an address added while the port is open is let in',async()=>{
- await peers.removeAddress(admin,'EXAMPLE_PEER_B',{address:'127.0.0.2'});
+test('taking an address off the whitelist ends no connection: every connection is let in while the port is open',async()=>{
  await listener.open(admin,{minutes:15});
- assert.deepEqual((await exchange([fromPeer('INIT',{from:PEER_B})],{identity:certs.peerB,localAddress:'127.0.0.2'})).answers,[]);
- await peers.addAddress(admin,'EXAMPLE_PEER_B',{address:'127.0.0.2'});await listener.refresh();
  const open=await exchange([fromPeer('INIT',{from:PEER_B})],{identity:certs.peerB,localAddress:'127.0.0.2',keep:true});
  assert.equal(open.answers.length,1);assert.equal(open.socket.destroyed,false);
- const ended=new Promise(resolve=>open.socket.once('close',resolve));
  await peers.removeAddress(admin,'EXAMPLE_PEER_B',{address:'127.0.0.2'});await listener.refresh();
- await ended;assert.equal(open.socket.destroyed,true);
+ assert.equal(open.socket.destroyed,false);open.socket.destroy();
  await listener.close(admin);
 });
 

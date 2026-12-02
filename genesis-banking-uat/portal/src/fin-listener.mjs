@@ -157,7 +157,6 @@ export class FinListener{
   this.allowed=new Set(rows.map(row=>plainAddress(row.address)));
   this.issuers=[...new Set(rows.flatMap(row=>{try{return certificates(this.credentials(row.credential_reference).ca);}catch{return [];}}))];
   if(this.server){const own=listenerCredentials(this.env);this.context=tls.createSecureContext({cert:own.cert,key:own.key,ca:this.issuers,...TLS_ANY});}
-  for(const socket of this.sockets)if(!this.allowed.has(plainAddress(socket.remoteAddress)))socket.destroy();
  }
  async #start(){
   let own,server;
@@ -167,10 +166,11 @@ export class FinListener{
    this.context=tls.createSecureContext({cert:own.cert,key:own.key,ca:this.issuers,...TLS_ANY});
    this.web=http.createServer((request,response)=>this.#web(request,response));
    try{const hostKey=sshHostKey(own.key);this.ssh=hostKey?new ssh2.Server({hostKeys:[hostKey]},(client,info)=>this.#ssh(client,plainAddress(info.ip))):null;}catch{this.ssh=null;}
-   // An address not whitelisted is let go before anything is read - and noted, with the address the bank saw (#note).
+   // Every connection is taken while the port is open, and noted with the address the bank saw (#note). The bank owner, after the
+   // peer bank was refused because Azure's TCP ingress shows the bank its own front-door address (100.100.0.x) instead of the
+   // caller's: "Remove that not authorized blocking".
    server=net.createServer({allowHalfOpen:true},socket=>{
     const seen=plainAddress(socket.remoteAddress);
-    if(!this.allowed.has(seen)){this.#note(seen,'REFUSED');return socket.destroy();}
     this.#note(seen,'ACCEPTED');
     this.sockets.add(socket);socket.once('close',()=>this.sockets.delete(socket));socket.on('error',()=>{});
     socket.setTimeout(120000,()=>socket.destroy());
@@ -293,11 +293,13 @@ export class FinListener{
   const {answer,delivered}=await this.peers.receive(peer.profile_id,message);
   await delivered();return answer;
  }
- // The peer whose whitelisted address a connection comes from: one with its own issuer when that issuer signed the certificate
- // shown; else one with none; else - every peer is taken (the bank owner) - the address's first.
+ // The peer whose whitelisted address a connection comes from - or, from an address no peer has (Azure's front door), any peer
+ // with a whitelisted address: one with its own issuer when that issuer signed the certificate shown; else one with none; else -
+ // every peer is taken (the bank owner) - the first.
  async #identify(address,secure=null){
-  address=plainAddress(address);if(!this.allowed.has(address))return null;
-  const rows=(await this.pool.query(PEER_ADDRESSES+' AND host(w.address)=$1 ORDER BY p.profile_id',[address])).rows;
+  address=plainAddress(address);
+  const rows=(this.allowed.has(address)?await this.pool.query(PEER_ADDRESSES+' AND host(w.address)=$1 ORDER BY p.profile_id',[address])
+   :await this.pool.query(PEER_ADDRESSES+' ORDER BY p.profile_id')).rows;
   const known=rows.flatMap(row=>{try{return [{row,ca:this.credentials(row.credential_reference).ca||null}];}catch{return [];}});
   return known.find(item=>item.ca&&secure&&issuedBy(secure,item.ca))?.row||known.find(item=>!item.ca)?.row||rows[0]||null;
  }
