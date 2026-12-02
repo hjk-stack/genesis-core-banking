@@ -647,6 +647,10 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
    if(req.method==='GET'&&finDraft)return send(res,200,finDraft[1]?{draft:await finTerminal.draft(actor,finDraft[1])}:{rows:await finTerminal.drafts(actor)});
    if(req.method==='GET'&&path==='/api/fin-terminal/accounts')return send(res,200,{accounts:await finTerminal.accounts(actor)});
    // Screen A's peer banks (src/fin-peer.mjs): the IP-to-IP connectors, and the session messages sent to each with its answers.
+   // A stream message as a PDF in FIN format (src/fin-peer.mjs, messagePdf).
+   const finPdf=/^\/api\/fin-terminal\/peers\/([A-Z0-9_]{1,35})\/messages\/([0-9a-fA-F-]{36})\/pdf$/.exec(path);
+   if(req.method==='GET'&&finPdf){const {pdf,name}=await finPeers.messagePdf(actor,finPdf[1],finPdf[2]);
+    res.writeHead(200,{'content-type':'application/pdf','content-disposition':'attachment; filename="'+name+'"','cache-control':'no-store'});return res.end(pdf);}
    const finPeer=/^\/api\/fin-terminal\/peers(?:\/([A-Z0-9_]{1,35})\/messages)?$/.exec(path);
    if(req.method==='GET'&&finPeer)return send(res,200,finPeer[1]?await finPeers.messages(actor,finPeer[1]):{peers:await finPeers.list(actor)});
    // Step 5's listening port (src/fin-listener.mjs) and the peers' whitelisted IP addresses.
@@ -677,6 +681,7 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
    if(path==='/api/fin-terminal/validate')return send(res,200,await finTerminal.validate(actor,body));
    if(path==='/api/fin-terminal/incoming')return send(res,200,{draft:await finTerminal.register(actor,body)});
    if(path==='/api/fin-terminal/mode')return send(res,200,await finTerminal.mode(actor,body));
+   if(path==='/api/fin-terminal/incoming-wallet')return send(res,200,await finTerminal.rememberIncoming(actor,body));
    if(path==='/api/fin-terminal/pins')return send(res,200,await finAccess.setPin(actor,finPerson,body));
    if(path==='/api/fin-terminal/four-eyes')return send(res,200,await finAccess.fourEyes(actor,finPerson,body));
    if(path==='/api/fin-terminal/converter')return send(res,200,await finTerminal.route(actor,body));
