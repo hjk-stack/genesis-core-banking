@@ -543,7 +543,7 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
   const el=modal('Purchase crypto',`<form class="crypto-withdraw crypto-purchase" data-purchase-window novalidate><ol class="crypto-withdraw-steps">${steps.map((s,i)=>`<li data-purchase-step="${i}"><span>${i+1}</span>${esc(s)}</li>`).join('')}</ol>
    <section data-purchase-panel><label>Currency and blockchain<select data-purchase-asset aria-label="Currency and blockchain"></select></label>
     <label data-purchase-suspense-field hidden>Suspense wallet<select data-purchase-suspense aria-label="Suspense wallet"></select></label>
-    <div class="crypto-purchase-amount"><label>Quantity<input data-purchase-quantity inputmode="decimal" pattern="${EUROPEAN_PATTERN}" autocomplete="off" maxlength="37" aria-label="Quantity"></label><label>Pay in<select data-purchase-fiat aria-label="Pay in">${['EUR','USD','GBP','CHF'].map(f=>`<option>${f}</option>`).join('')}</select></label></div>
+    <div class="crypto-purchase-amount"><label>Quantity<input data-purchase-quantity inputmode="decimal" pattern="${EUROPEAN_PATTERN}" autocomplete="off" maxlength="37" aria-label="Quantity"></label><label>Amount<input data-purchase-budget inputmode="decimal" pattern="${EUROPEAN_PATTERN}" autocomplete="off" maxlength="25" aria-label="Amount to pay"></label><label>Pay in<select data-purchase-fiat aria-label="Pay in">${['EUR','USD','GBP','CHF'].map(f=>`<option>${f}</option>`).join('')}</select></label></div>
     <p class="crypto-purchase-price" data-purchase-price></p></section>
    <section data-purchase-panel hidden><fieldset class="crypto-purchase-methods"><legend>Payment method</legend>${purchaseMethods.map(([value,label],i)=>`<label><input type="radio" name="purchase-method" value="${value}"${i?'':' checked'}>${esc(label)}</label>`).join('')}</fieldset>
     <label data-purchase-wallet-field hidden>Pay from wallet<select data-purchase-wallet aria-label="Pay from wallet"></select></label></section>
@@ -552,8 +552,16 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
    <p class="form-error" role="alert" data-purchase-error></p>
    <div class="crypto-inline-actions crypto-withdraw-actions"><button type="button" data-purchase-back>Back</button><button type="button" data-purchase-refresh hidden>Refresh quote</button><button type="submit" class="primary" data-purchase-next>Next</button></div></form>`);
   const at=s=>el.querySelector(s),panels=[...el.querySelectorAll('[data-purchase-panel]')],slot=at('[data-purchase-error]'),next=at('[data-purchase-next]');
-  const asset=at('[data-purchase-asset]'),quantity=at('[data-purchase-quantity]'),fiat=at('[data-purchase-fiat]'),wallet=at('[data-purchase-wallet]'),suspense=at('[data-purchase-suspense]');
+  const asset=at('[data-purchase-asset]'),quantity=at('[data-purchase-quantity]'),budget=at('[data-purchase-budget]'),fiat=at('[data-purchase-fiat]'),wallet=at('[data-purchase-wallet]'),suspense=at('[data-purchase-suspense]');
   const method=()=>el.querySelector('input[name=purchase-method]:checked')?.value||'ACCOUNT',selected=()=>state?.assets?.[(asset.value===''?-1:Number(asset.value))];
+  // The live unit rate (fiat per coin), kept so the card calculates between the money paid and the coin quantity (the bank owner:
+  // "the calculator of the actual change rate ... we are purchased in counter value monies and not crypto"). Typing the Amount fills
+  // the Quantity, and typing the Quantity fills the Amount.
+  let rate=0,syncing=false;
+  const num=v=>{const p=plainNumber(v);return p==null?NaN:Number(p);};
+  const money=()=>{const m=num(budget.value);return Number.isFinite(m)&&m>0?String(m):'';};
+  function fromQuantity(){if(!rate||syncing)return;const q=num(quantity.value);syncing=true;budget.value=Number.isFinite(q)&&q>0?european((q*rate).toFixed(2)):'';syncing=false;}
+  function fromBudget(){if(!rate||syncing)return;const m=num(budget.value);syncing=true;quantity.value=Number.isFinite(m)&&m>0?european((m/rate).toFixed(8).replace(/0+$/,'').replace(/\.$/,'')):'';syncing=false;}
   const amount=n=>european(String(n??'').replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,'')),valid=v=>/^\d{1,18}(\.\d{1,18})?$/.test(v)&&/[1-9]/.test(v),typed=()=>plainNumber(quantity.value)??'';
   const option=(value,text)=>{const o=document.createElement('option');o.value=value;o.textContent=text;return o;};
   const holdings=()=>{const a=selected();return (state?.wallets||[]).filter(w=>w.asset!==a?.asset||w.network!==a?.network);};
@@ -611,11 +619,14 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
   async function price(){
    const a=selected(),serial=++priceRead,input=typed();if(!a)return;
    try{
-    const p=await bridge('price',{asset:a.asset,network:a.network,fiat:fiat.value,method:method(),...(valid(input)?{quantity:input}:{})});
+    const p=await bridge('price',{asset:a.asset,network:a.network,fiat:fiat.value,method:method(),...(valid(input)?{quantity:input}:{}),...(money()?{budget:money()}:{})});
     if(serial!==priceRead||!el.isConnected)return;
+    // The live unit rate drives the Amount/Quantity calculator; the field the operator is not typing in is kept in step.
+    rate=Number(p.rate)||0;if(document.activeElement===budget)fromBudget();else fromQuantity();
     // The price's source stays inside the bank. The bank owner: "Remove MetaMask text as this is internally". Six significant
-    // digits: 1 Swiss franc in euros reads 1.06383, not 1.06382978723; the quote names the exact amount.
-    at('[data-purchase-price]').textContent=Number(p.rate).toLocaleString('de-DE',{maximumSignificantDigits:6})+' '+p.fiat+' / '+p.asset+' · '+new Date(p.observedAt).toLocaleTimeString()+(p.preview?' · Estimate '+p.fiat+' '+european(p.preview.total):'');
+    // digits: 1 Swiss franc in euros reads 1.06383, not 1.06382978723; the quote names the exact amount. The estimate names the fee
+    // and the gas it includes (the bank owner: "make sure the fees and gas is paid").
+    at('[data-purchase-price]').textContent=Number(p.rate).toLocaleString('de-DE',{maximumSignificantDigits:6})+' '+p.fiat+' / '+p.asset+' · '+new Date(p.observedAt).toLocaleTimeString()+(p.preview?' · Estimate '+p.fiat+' '+european(p.preview.total)+' · incl. fee and gas '+p.fiat+' '+european(p.preview.fee):'');
    }catch(err){if(serial===priceRead&&el.isConnected)at('[data-purchase-price]').textContent=err.code==='METAMASK_PRICE'?'Live price refresh pending.':'';}
   }
   // A treasury request (SOURCING) is asked again under its own key until it is priced; a quote is renewed under a new one.
@@ -677,7 +688,10 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
   asset.onchange=changed;fiat.onchange=changed;el.querySelectorAll('input[name=purchase-method]').forEach(input=>input.onchange=changed);
   wallet.onchange=()=>{order=null;requestKey=crypto.randomUUID();};
   suspense.onchange=()=>{pick=suspense.value;order=null;requestKey=crypto.randomUUID();};
-  quantity.oninput=()=>{order=null;requestKey=crypto.randomUUID();clearTimeout(priceTimer);priceTimer=setTimeout(()=>void price(),350);};
+  quantity.oninput=()=>{order=null;requestKey=crypto.randomUUID();fromQuantity();clearTimeout(priceTimer);priceTimer=setTimeout(()=>void price(),350);};
+  // Typing the Amount (counter-value money) fills the Quantity at the live rate, and the quote is refreshed (the bank owner buys in
+  // money, not in coin quantity).
+  budget.oninput=()=>{order=null;requestKey=crypto.randomUUID();fromBudget();clearTimeout(priceTimer);priceTimer=setTimeout(()=>void price(),350);};
   el.addEventListener('close',()=>{clearTimeout(priceTimer);clearTimeout(pollTimer);});
   at('[data-purchase-back]').onclick=()=>{if(busy)return;slot.textContent='';
    if(returned){returned=null;cancelled=false;order=null;step=0;requestKey=crypto.randomUUID();clearTimeout(pollTimer);void load();return;}
