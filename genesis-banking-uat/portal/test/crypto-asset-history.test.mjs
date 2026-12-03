@@ -87,3 +87,13 @@ test('089 re-points ETH to the AG/AGi shared address even when ETH already carri
  // The route change creates or moves no signing key.
  assert.deepEqual((await pool.query('SELECT address_id FROM avis_core_v2.crypto_wallet_keys ORDER BY address_id')).rows,keysBefore);
 });
+test('090 points ETH at the coin address even when AG receives via its primary, not an explicit route',async()=>{
+ // The institution receives AG via its primary Ethereum deposit address 0x5e30...92 (no explicit AG route), so 089
+ // had nothing to anchor ETH to. Seed that coin address and put ETH on a stray route, then apply 090.
+ const coin=(await pool.query("INSERT INTO avis_core_v2.user_deposit_addresses(user_id,network,public_address,is_primary) VALUES(1,'ETHEREUM',$1,false) RETURNING *",['0x5e30240f7a56ebc15ba28dd8e8ba94aeaa9be692'])).rows[0];
+ const stray=(await pool.query("INSERT INTO avis_core_v2.user_deposit_addresses(user_id,network,public_address,is_primary) VALUES(1,'ETHEREUM',$1,false) RETURNING *",['0x'+'4'.repeat(40)])).rows[0];
+ await pool.query("INSERT INTO avis_core_v2.crypto_asset_wallet_routes(user_id,asset_id,network,address_id) VALUES(1,'ethereum','ETHEREUM',$1) ON CONFLICT (user_id,asset_id,network) DO UPDATE SET address_id=EXCLUDED.address_id",[stray.address_id]);
+ assert.equal((await assetReceivingWallet(pool,'1','ETHEREUM','ethereum')).public_address,stray.public_address,'ETH starts on the stray address');
+ await pool.query(await readFile(new URL('../migrations/090_eth_route_to_coin_address_primary.sql',import.meta.url),'utf8'));
+ assert.equal((await assetReceivingWallet(pool,'1','ETHEREUM','ethereum')).public_address.toLowerCase(),coin.public_address.toLowerCase(),'ETH now receives at the coin address 0x5e30...92');
+});
