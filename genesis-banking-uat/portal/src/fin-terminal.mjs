@@ -8,6 +8,9 @@ import {cryptoLedgerAccount} from './crypto/rolling-ledger.mjs';
 import {SUSPENSE_PREFIX,suspenseAccount,suspenseWalletOf,bookSuspense} from './crypto-suspense.mjs';
 import {MetaMaskPricing} from './metamask-pricing.mjs';
 import {CheckoutTender} from './checkout-crypto-tender.mjs';
+import {ethNodeGasPrice} from './eth-node.mjs';
+import {transactionSlip} from './fin-print.mjs';
+import {isFinMessage} from './fin-mt.mjs';
 import {FIELDS,LIMITS,HEAD,PACS008,PACS003,blankForm,buildFinMessage,normalizeForm,fieldProblems,defaultNostro,tolerantXml} from '../public/fin-message.mjs';
 
 // The FinTerminal's composer on the server: requested by the bank owner with the FinTerminal ISO 20022 specification,
@@ -126,7 +129,8 @@ export const CONVERT_ASSETS=Object.freeze(['EURC','USDC','BTC','ETH','SOL']);
 // and booking into a suspens wallet". Their price is the treasury's own, without the specification's 0.05%. Screen B's routes stay
 // with the specification's five.
 const OWN_COINS=Object.freeze(['AG','AGi']);
-export const PAGE_ASSETS=Object.freeze([...CONVERT_ASSETS,...OWN_COINS]);
+// And USDT, bought as any other coin (the bank owner: "if we purchase USDT then comes the minting process" - a step of its own).
+export const PAGE_ASSETS=Object.freeze([...CONVERT_ASSETS,'USDT',...OWN_COINS]);
 const SCALE=10n**18n;
 const halfEven=(product,unit)=>{const rest=product%unit;let quantity=product/unit;if(rest*2n>unit||rest*2n===unit&&quantity%2n===1n)quantity++;return quantity;};
 export function convertedQuantity(amount,rate,spread=true){
@@ -177,21 +181,42 @@ const amountOf=value=>typeof value==='string'&&AMOUNT.test(value)&&/[1-9]/.test(
 const feeText=value=>{if(value==null)return '';const [whole,fraction='']=String(value).split('.');return whole+'.'+fraction.replace(/0+$/,'').padEnd(2,'0');};
 // An outgoing message transacted (FinPeers.transact) is a wire, a Debit sent is a debit: what became of it is their status. A Debit
 // is closed once it is sent.
-const DRAFT_ROWS=`SELECT d.*,c.asset AS converted_asset,c.quantity::text AS converted_quantity,c.fee_quantity::text AS converted_fee,c.tx_hash AS converted_hash,w.status AS wire_status,b.status AS debit_status
+const DRAFT_ROWS=`SELECT d.*,c.gas_fee::text AS converted_gas,c.gas_fee_quantity::text AS converted_gas_quantity,c.gas_source AS converted_gas_source,
+ k.created_at AS clearing_at,k.cleared_at AS clearing_cleared_at,c.asset AS converted_asset,c.quantity::text AS converted_quantity,c.fee_quantity::text AS converted_fee,c.tx_hash AS converted_hash,w.status AS wire_status,b.status AS debit_status
  FROM avis_core_v2.fin_terminal_drafts d LEFT JOIN avis_core_v2.fin_terminal_conversions c ON c.draft_id=d.draft_id
  LEFT JOIN avis_core_v2.fin_terminal_wires w ON w.uetr=d.uetr AND d.direction='OUTGOING' AND d.registered_journal_id=w.reserve_journal_id
- LEFT JOIN avis_core_v2.fin_terminal_debits b ON b.draft_id=d.draft_id`;
+ LEFT JOIN avis_core_v2.fin_terminal_debits b ON b.draft_id=d.draft_id
+ LEFT JOIN avis_core_v2.fin_terminal_nostro_clearings k ON k.draft_id=d.draft_id`;
+// A transaction's advice (slip): the draft with its conversion, its Suspense wallet and cash account, the NOSTRO and its clearing.
+const SLIP_ROWS=`SELECT d.draft_id,d.uetr,d.message_type,d.form,d.message,d.direction,d.registered_at,d.bank_fee_bps,
+  c.asset,c.quantity::text AS conv_net,c.rate::text AS conv_rate,c.rate_source,c.fee_quantity::text AS conv_fee,
+  c.gas_fee::text AS conv_gas,c.gas_fee_quantity::text AS conv_gas_qty,c.gas_source,c.tx_hash,
+  ca.name AS asset_name,sw.reference AS wallet_ref,
+  lb.display_name AS cash_display,lb.owner_type AS cash_owner,bb.abiq_iban AS cash_iban,
+  k.created_at AS clearing_at,k.cleared_at AS clearing_cleared_at,
+  nx.institution_name AS nostro_institution,nx.iban_or_account_no AS nostro_number
+ FROM avis_core_v2.fin_terminal_drafts d
+ LEFT JOIN avis_core_v2.fin_terminal_conversions c ON c.draft_id=d.draft_id
+ LEFT JOIN avis_core_v2.crypto_assets ca ON ca.currency_code=c.asset
+ LEFT JOIN avis_core_v2.ledger_accounts lw ON lw.account_id=c.token_wallet_account_id
+ LEFT JOIN avis_core_v2.crypto_suspense_wallets sw ON lw.sub_account_code='${SUSPENSE_PREFIX}'||sw.wallet_id
+ LEFT JOIN avis_core_v2.ledger_accounts lb ON lb.account_id=d.booking_account_id
+ LEFT JOIN avis_core_v2.abiq_account_identifiers bb ON bb.ledger_account_id=d.booking_account_id AND bb.status='ACTIVE'
+ LEFT JOIN avis_core_v2.external_cash_accounts nx ON nx.cash_account_id=d.nostro_cash_account_id`;
 
 const draftOf=(row,full=true)=>({draftId:row.draft_id,revision:row.revision,uetr:row.uetr,messageType:row.message_type,
  amount:row.form.amount,currency:row.form.currency,creditorName:row.form.creditorName,debtorName:row.form.debtorName,schemaValid:row.schema_valid,
  direction:row.direction,registered:row.registered_journal_id!=null||row.debit_status!=null,updatedAt:new Date(row.updated_at).toISOString(),updatedBy:row.updated_by,
- conversion:row.converted_asset?{asset:row.converted_asset,quantity:four(row.converted_quantity),fee:row.converted_fee==null?null:four(row.converted_fee),txHash:row.converted_hash}:null,
+ conversion:row.converted_asset?{asset:row.converted_asset,quantity:four(row.converted_quantity),fee:row.converted_fee==null?null:four(row.converted_fee),txHash:row.converted_hash,
+  gasFee:feeText(row.converted_gas)||null,gasQuantity:row.converted_gas_quantity==null?null:four(row.converted_gas_quantity),gasSource:row.converted_gas_source??null}:null,
+ // A purchase's money waiting on its Suspense account for the clearing at the NOSTRO, or cleared.
+ clearing:row.clearing_at?{status:row.clearing_cleared_at?'CLEARED':'PENDING',clearedAt:row.clearing_cleared_at?new Date(row.clearing_cleared_at).toISOString():null}:null,
  transacted:row.wire_status||row.debit_status||null,
  ...(full?{form:row.form,xml:row.message,selection:Object.fromEntries(Object.entries(CHOICES).map(([name,column])=>[name,row[column]??null])),
   bankFee:feeText(row.bank_fee),bankFeeBps:row.bank_fee_bps??null,registeredAt:row.registered_at==null?null:new Date(row.registered_at).toISOString()}:{})});
 
 export class FinTerminal{
- constructor(pool,{pricing=new MetaMaskPricing()}={}){this.pool=pool;this.pricing=pricing;this.tender=new CheckoutTender({pool},pricing);}
+ constructor(pool,{pricing=new MetaMaskPricing(),gasPrice=()=>ethNodeGasPrice()}={}){this.pool=pool;this.pricing=pricing;this.gasPrice=gasPrice;this.tender=new CheckoutTender({pool},pricing);}
  #administrator(actor){if(!actor?.admin)fault('FORBIDDEN',null,403);}
  #form(input){
   if(!input||typeof input!=='object'||Array.isArray(input))fault('INVALID_FIELD','form');
@@ -272,7 +297,12 @@ export class FinTerminal{
   const booking=(await this.pool.query(BOOKING+' ORDER BY a.currency_code,a.owner_type,b.abiq_iban',[RECEIVING_OWNERS])).rows;
   const nostro=(await this.pool.query(NOSTRO+' ORDER BY institution_name,currency_code,cash_account_id')).rows;
   const wallets=(await this.pool.query(SUSPENSE_OPERATIVE+' ORDER BY l.currency_code,s.reference NULLS FIRST,l.network,l.account_id LIMIT 500',[PAGE_ASSETS])).rows;
+  const kept=(await this.pool.query(`SELECT incoming_wallet_account_id,incoming_booking_account_id,incoming_nostro_account_id,incoming_bank_fee_bps
+   FROM avis_core_v2.fin_terminal_mode WHERE mode_id=1`)).rows[0];
   return {
+   // The "+" wallet, accounts and bank fee kept for the peers' transfers converted at once (rememberIncoming).
+   incoming:{tokenWalletId:kept?.incoming_wallet_account_id??null,bookingAccountId:kept?.incoming_booking_account_id??null,
+    nostroAccountId:kept?.incoming_nostro_account_id??null,bankFeeBps:kept?.incoming_bank_fee_bps??null},
    bookingAccounts:booking.map(row=>({accountId:row.account_id,type:row.owner_type==='COMMON_POOL'?'COMMON':'SUSPENSE',label:row.label,
     currency:row.currency_code,iban:row.abiq_iban,bic:row.abiq_bic,institution:row.institution_name})),
    // Every NOSTRO, and whether a message can name it as its settlement account (settles): an outgoing message or a Debit settles
@@ -310,6 +340,34 @@ export class FinTerminal{
   const row=(await this.pool.query(DRAFT_ROWS+' WHERE d.draft_id=$1',[draftId])).rows[0];
   if(!row)fault('FIN_DRAFT_NOT_FOUND','draftId',404);
   return draftOf(row);
+ }
+ // A transaction's advice as a PDF in FIN format (src/fin-print.mjs), for the FinTerminal's drafts: the message and, where it was
+ // bought at once, the booking - the coins, the fees, the Suspense wallet and account, and the NOSTRO clearing.
+ async slip(actor,draftId){
+  this.#administrator(actor);
+  if(!UETR.test(String(draftId)))fault('FIN_DRAFT_NOT_FOUND','draftId',404);
+  const row=(await this.pool.query(SLIP_ROWS+' WHERE d.draft_id=$1',[draftId])).rows[0];
+  if(!row)fault('FIN_DRAFT_NOT_FOUND','draftId',404);
+  const form=normalizeForm(row.form),incoming=row.direction==='INCOMING',debit=row.direction==='DEBIT';
+  const status=row.asset?'ACSC · AUTO_CRYPTO':row.registered_at?(incoming?'ACSC · booked':debit?'Debit':'Transacted'):incoming?'ACTC · held for manual intervention':'Draft';
+  const gross=row.asset?four(decimal(money(row.conv_net)+(row.conv_fee?money(row.conv_fee):0n)+(row.conv_gas_qty?money(row.conv_gas_qty):0n))):null;
+  const trim=value=>{if(value==null)return null;const [whole,fraction='']=String(value).split('.');return european(whole+(fraction?'.'+fraction.slice(0,6).replace(/0+$/,''):'')).replace(/,$/,'');};
+  const cash=row.cash_display||(row.cash_owner==='COMMON_POOL'?'Common Account':row.cash_owner?'Suspense Account':null);
+  const booking=row.asset?{
+   asset:row.asset,assetName:row.asset_name,ownCoin:OWN_COINS.includes(row.asset),
+   rateText:row.conv_rate?'1 '+form.currency+' = '+trim(row.conv_rate)+' '+row.asset+(row.rate_source?' · '+row.rate_source:''):null,
+   gross,net:row.conv_net?four(row.conv_net):null,bankFeeBps:row.bank_fee_bps,bankFee:row.conv_fee?four(row.conv_fee):null,
+   gasQuantity:row.conv_gas_qty?four(row.conv_gas_qty):null,gasMoney:row.conv_gas?feeText(row.conv_gas):null,
+   gasNote:row.gas_source&&!row.conv_gas_qty?'none ('+row.gas_source+')':null,
+   wallet:row.wallet_ref?row.wallet_ref+' · '+(row.asset_name||row.asset):(row.asset_name||row.asset)+' Suspense wallet',
+   label:[form.senderBic||form.debtorAgentBic,form.debtorName].filter(Boolean).join(' · ')||null,
+   cashAccount:cash?cash+(row.cash_iban?' · '+row.cash_iban:''):null,
+   nostro:row.nostro_institution?row.nostro_institution+(row.nostro_number?' · '+row.nostro_number:''):null,
+   clearing:row.clearing_cleared_at?'CLEARED':row.clearing_at?'PENDING':null,clearedAt:row.clearing_cleared_at?new Date(row.clearing_cleared_at).toISOString():null,
+   txHash:row.tx_hash,
+  }:null;
+  return transactionSlip({form:row.form,direction:row.direction,status,registeredAt:row.registered_at?new Date(row.registered_at).toISOString():null,
+   finText:isFinMessage(row.message)?row.message:null,booking});
  }
  async #transaction(work){
   const client=await this.pool.connect();
@@ -395,8 +453,8 @@ export class FinTerminal{
   // nothing arrives at the NOSTRO but for AG and AGi (the bank owner: "when the crypto converter is active then
   // nothing will arrive at the NOSTRO instead will be the wallet loaded").
   if(selection.tokenWalletId){
-   const wallet=await this.#wallet(this.pool,selection.tokenWalletId,PAGE_ASSETS),quote=await this.#rate(form.currency,wallet);
-   return this.#transaction(async client=>draftOf((await this.#convert(client,actor,{form,xml,selection,wallet,quote,mode:'MANUAL',draftId,revision:body.revision,fee})).row));
+   const wallet=await this.#wallet(this.pool,selection.tokenWalletId,PAGE_ASSETS),quote=await this.#rate(form.currency,wallet),gas=await this.#gas(wallet,form.currency);
+   return this.#transaction(async client=>draftOf((await this.#convert(client,actor,{form,xml,selection,wallet,quote,mode:'MANUAL',draftId,revision:body.revision,fee,gas})).row));
   }
   return this.#transaction(async client=>draftOf(await this.#book(client,actor,{form,xml,selection,draftId,revision:body.revision,fee})));
  }
@@ -426,6 +484,24 @@ export class FinTerminal{
   let price;try{price=money((await this.pricing.spot(descriptor,currency)).rate);}catch{fault('FIN_CONVERT_RATE','tokenWalletId',503);}
   return {rate:decimal(SCALE*SCALE/price),source:'MetaMask',observedAt:new Date()};
  }
+ // A purchase's gas fee, live from the bank's own Ethereum node (the bank owner: "that purchase cost Gas fees and bank commissions",
+ // "Live from our node"): the gas of one transfer of the coin (Ether 21.000, a token 65.000) at the node's gas price now, in the
+ // transfer's currency at Ether's market price, to the cent rounded up. A coin on another chain has none from the node; the node or
+ // the price not answering, none is taken and that is kept with the purchase - it is not held for it.
+ async #gas(wallet,currency){
+  if(wallet.network!=='ETHEREUM')return null;
+  try{
+   const wei=await this.gasPrice(),units=wallet.currency_code==='ETH'?21000n:65000n;
+   const ether=(await this.pool.query(`SELECT n.network,n.contract_address FROM avis_core_v2.crypto_asset_networks n JOIN avis_core_v2.crypto_assets a USING(asset_id)
+    WHERE a.currency_code='ETH' AND n.network='ETHEREUM'`)).rows[0];
+   // wei (10^-18 Ether) times the price (10^-18 of the currency) is the currency in 10^-36: in cents, divided by 10^34.
+   const scaled=wei*units*money(String((await this.pricing.spot(ether,currency)).rate)),unit=10n**34n,cents=scaled/unit+(scaled%unit?1n:0n);
+   return cents?{amount:decimal(cents,2),gwei:decimal(wei,9),units:String(units),source:'GENESIS Ethereum node'}:null;
+  }catch{return {amount:null,source:'GENESIS Ethereum node not answering'};}
+ }
+ // The NOSTRO clearing account in a currency: a purchase's money is booked against it, on the Suspense account chosen, until its
+ // clearing at the NOSTRO is executed (clearNostro).
+ #clearing(db,currency){return new SovereignCore(null).system(db,'EXCHANGE_CLEARING',currency,'NOSTRO_CLEARING','ASSET');}
  // A transfer's money converted at the rate quoted, booked only into a Suspense wallet (the bank owner: "just booking into suspense.
  // The conversion is another step and will be done probably manually"; "There is no settlement then we book the common to suspense
  // until we get clearing") - the one chosen, or for a holder's wallet the coin's own on that chain - as a booking for the client:
@@ -434,11 +510,15 @@ export class FinTerminal{
  // coin for the bank's Treasury wallet ("if converted after it is converted and booked into the treasury wallets"). AG and AGi are
  // cash settled at the NOSTRO (cash): the transfer's money is booked there and on the chosen account as an incoming transfer's is.
  // Any other coin leaves the NOSTRO and the core banking cash as they are.
- async #tokens(client,actor,{key,event,form,wallet,quote,bps=null,cash=null,label=null}){
+ async #tokens(client,actor,{key,event,form,wallet,quote,bps=null,cash=null,label=null,gas=null}){
   const own=OWN_COINS.includes(wallet.currency_code),gross=convertedQuantity(form.amount,quote.rate,!own),hash=transferHash(form.uetr),travel=ivms101(form,wallet);
   if(!/[1-9]/.test(gross))fault('FIN_CONVERT_QUANTITY','amount',409);
   if(!travel.verified)fault('FIN_IVMS101','form',409);
-  const fee=bps?unitsOf(gross,bps):null,quantity=fee?decimal(money(gross)-money(fee)):gross;
+  // The bank fee in percent of the coins, and the gas fee - money - in coins at the same rate: both taken from what is bought.
+  const fee=bps?unitsOf(gross,bps):null,spent=gas?.amount?convertedQuantity(gas.amount,quote.rate,!own):null,gasUnits=spent&&/[1-9]/.test(spent)?spent:null;
+  const left=money(gross)-(fee?money(fee):0n)-(gasUnits?money(gasUnits):0n);
+  if(left<=0n)fault('FIN_CONVERT_QUANTITY','amount',409);
+  const quantity=fee||gasUnits?decimal(left):gross;
   const named=await suspenseWalletOf(client,wallet.account_id);
   const holder=named?null:(await client.query('SELECT user_id FROM avis_core_v2.ledger_accounts WHERE account_id=$1',[wallet.account_id])).rows[0];
   if(!named&&!holder)fault('FIN_TOKEN_WALLET','tokenWalletId',409);
@@ -447,30 +527,39 @@ export class FinTerminal{
   const suspense=named?wallet.account_id:await suspenseAccount(client,at);
   const lines=[{accountId:custody,direction:'DEBIT',amount:gross},{accountId:suspense,direction:'CREDIT',amount:quantity}];
   if(fee)lines.push({accountId:await cryptoLedgerAccount(client,{owner:'TREASURY',...at,bucket:'BANK_FEES',category:'REVENUE'}),direction:'CREDIT',amount:fee});
+  if(gasUnits)lines.push({accountId:await cryptoLedgerAccount(client,{owner:'TREASURY',...at,bucket:'GAS_FEES',category:'REVENUE'}),direction:'CREDIT',amount:gasUnits});
+  // The money of a purchase of AG or AGi: on the chosen account, against the NOSTRO - or, a peer's or registered transfer, against
+  // the NOSTRO clearing account until its clearing at the NOSTRO is executed (cash.clearing).
   if(own){
    if(!cash?.nostro||!cash.booking)fault('FIN_NOSTRO_ACCOUNT','nostroAccountId',409);
-   lines.push({accountId:cash.nostro,direction:'DEBIT',amount:form.amount},{accountId:cash.booking,direction:'CREDIT',amount:form.amount});
+   lines.push({accountId:cash.clearing||cash.nostro,direction:'DEBIT',amount:form.amount},{accountId:cash.booking,direction:'CREDIT',amount:form.amount});
   }
   const journalId=await new SovereignCore(null).post(client,actor,key,event,form.businessMessageId,lines);
   await bookSuspense(client,{accountId:suspense,clientUserId:holder?String(holder.user_id):null,clientLabel:label||form.debtorName,quantity,
    source:'CONVERSION',sourceRef:key,journalId});
-  return {journalId,quantity,fee,hash,travel};
+  return {journalId,quantity,fee,hash,travel,gas:gas?{...gas,amount:gasUnits?gas.amount:null,quantity:gasUnits}:null};
  }
- async #converted(client,actor,{form,draftId,journalId,wallet,quote,quantity,fee=null,hash,travel,mode}){
+ async #converted(client,actor,{form,draftId,journalId,wallet,quote,quantity,fee=null,gas=null,hash,travel,mode}){
   await client.query(`INSERT INTO avis_core_v2.fin_terminal_conversions(uetr,draft_id,journal_id,token_wallet_account_id,fiat_amount,fiat_currency,asset,network,
-   rate,rate_source,rate_observed_at,quantity,tx_hash,mode,ivms101,created_by,fee_quantity) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16,$17::numeric)`,
+   rate,rate_source,rate_observed_at,quantity,tx_hash,mode,ivms101,created_by,fee_quantity,gas_fee,gas_fee_quantity,gas_source)
+   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16,$17::numeric,$18::numeric,$19::numeric,$20)`,
    [form.uetr,draftId,journalId,wallet.account_id,form.amount,form.currency,wallet.currency_code,wallet.network,quote.rate,quote.source,
-    quote.observedAt.toISOString(),quantity,hash,mode,JSON.stringify(travel),String(actor.id),fee]);
+    quote.observedAt.toISOString(),quantity,hash,mode,JSON.stringify(travel),String(actor.id),fee,gas?.amount??null,gas?.quantity??null,gas?.source??null]);
  }
- async #convert(client,actor,{form,xml,selection,wallet,quote,mode,draftId=null,revision,fee=NO_FEE,checked=true,label=null}){
+ async #convert(client,actor,{form,xml,selection,wallet,quote,mode,draftId=null,revision,fee=NO_FEE,checked=true,label=null,gas}){
   if(await this.#uetrTaken(client,form.uetr,draftId))fault('FIN_UETR_DUPLICATE','uetr',409);
   if(checked)await this.#checkSelection(client,selection,form,'INCOMING');
   if(draftId!==null)await this.#opened(client,draftId,revision);
-  const cash=OWN_COINS.includes(wallet.currency_code)?{nostro:(await this.#nostroLedger(client,selection.nostroAccountId,form.currency))?.account_id,booking:selection.bookingAccountId}:null;
-  const tokens=await this.#tokens(client,actor,{key:'fin-incoming:'+form.uetr,event:'FIN_INCOMING_CONVERTED',form,wallet,quote,bps:fee.bps,cash,label});
+  const own=OWN_COINS.includes(wallet.currency_code);if(gas===undefined)gas=await this.#gas(wallet,form.currency);
+  const cash=own?{nostro:(await this.#nostroLedger(client,selection.nostroAccountId,form.currency))?.account_id,booking:selection.bookingAccountId,
+   clearing:await this.#clearing(client,form.currency)}:null;
+  const tokens=await this.#tokens(client,actor,{key:'fin-incoming:'+form.uetr,event:'FIN_INCOMING_CONVERTED',form,wallet,quote,bps:fee.bps,cash,label,gas});
   const {journalId,quantity,hash}=tokens;
   const row=await this.#keep(client,actor,draftId,{form,xml,valid:true,selection,direction:'INCOMING',fee},journalId);
   await this.#converted(client,actor,{form,draftId:row.draft_id,wallet,quote,...tokens,mode});
+  if(own)await client.query(`INSERT INTO avis_core_v2.fin_terminal_nostro_clearings(uetr,draft_id,booked_journal_id,clearing_account_id,booking_account_id,
+   nostro_cash_account_id,nostro_ledger_account_id,amount,currency_code) VALUES($1,$2,$3,$4,$5,$6,$7,$8::numeric,$9)`,
+   [form.uetr,row.draft_id,journalId,cash.clearing,cash.booking,selection.nostroAccountId,cash.nostro,form.amount,form.currency]);
   await client.query('INSERT INTO avis_core_v2.operation_audit(actor_id,operation,resource_id) VALUES($1,$2,$3)',[String(actor.id),'FIN_INCOMING_CONVERTED',journalId]);
   return {row:{...row,converted_asset:wallet.currency_code,converted_quantity:quantity,converted_fee:tokens.fee,converted_hash:hash},asset:wallet.currency_code,quantity,hash};
  }
@@ -494,7 +583,8 @@ export class FinTerminal{
   // An amount that converts to no token is refused here as it would be when registered or sent (review finding).
   const quantity=amount===null?null:convertedQuantity(amount,quote.rate,!OWN_COINS.includes(wallet.currency_code));
   if(quantity!==null&&!/[1-9]/.test(quantity))fault('FIN_CONVERT_QUANTITY','amount',409);
-  return {asset:wallet.currency_code,network:wallet.network,rate:quote.rate,source:quote.source,observedAt:quote.observedAt.toISOString(),quantity};
+  return {asset:wallet.currency_code,network:wallet.network,rate:quote.rate,source:quote.source,observedAt:quote.observedAt.toISOString(),quantity,
+   gas:await this.#gas(wallet,input.currency)};
  }
  // The "+" wallet chosen on page 1's FIAT Converter, with the Common/Suspense and NOSTRO accounts beside it, kept for the peers'
  // transfers converted at once (receiveIncoming); none chosen, none converted.
@@ -502,9 +592,28 @@ export class FinTerminal{
   this.#administrator(actor);
   const {bookingAccountId,nostroAccountId,tokenWalletId}=this.#selection(body);
   if(tokenWalletId&&!(await this.pool.query(SUSPENSE_OPERATIVE+' AND l.account_id=$2',[PAGE_ASSETS,tokenWalletId])).rows.length)fault('FIN_TOKEN_WALLET','tokenWalletId',409);
-  await this.pool.query(`UPDATE avis_core_v2.fin_terminal_mode SET incoming_wallet_account_id=$1,incoming_booking_account_id=$2,incoming_nostro_account_id=$3
-   WHERE mode_id=1`,[tokenWalletId,bookingAccountId,nostroAccountId]);
-  return {tokenWalletId,bookingAccountId,nostroAccountId};
+  const given=body?.bankFeeBps,bankFeeBps=given===undefined||given===null||given===''?null:given;
+  if(bankFeeBps!==null&&(!Number.isInteger(bankFeeBps)||bankFeeBps<5||bankFeeBps>1000||bankFeeBps%5))fault('INVALID_FIELD','bankFeeBps');
+  await this.pool.query(`UPDATE avis_core_v2.fin_terminal_mode SET incoming_wallet_account_id=$1,incoming_booking_account_id=$2,incoming_nostro_account_id=$3,
+   incoming_bank_fee_bps=$4 WHERE mode_id=1`,[tokenWalletId,bookingAccountId,nostroAccountId,bankFeeBps]);
+  return {tokenWalletId,bookingAccountId,nostroAccountId,bankFeeBps};
+ }
+ // The bank administrator executes a purchase's clearing at the NOSTRO (the bank owner: "the monies into suspense accounts until the
+ // clearing is at the NOSTRO is executed"): its money is booked on the NOSTRO against the NOSTRO clearing account, once.
+ async clearNostro(actor,body){
+  this.#administrator(actor);
+  const draftId=body?.draftId;if(!UETR.test(String(draftId)))fault('FIN_DRAFT_NOT_FOUND','draftId',404);
+  return this.#transaction(async client=>{
+   const row=(await client.query('SELECT * FROM avis_core_v2.fin_terminal_nostro_clearings WHERE draft_id=$1 FOR UPDATE',[draftId])).rows[0];
+   if(!row)fault('FIN_CLEARING_NOT_FOUND','draftId',404);
+   if(!row.cleared_at){
+    const amount=String(row.amount),journalId=await new SovereignCore(null).post(client,actor,'fin-nostro-clearing:'+row.uetr,'FIN_NOSTRO_CLEARED',String(row.uetr),
+     [{accountId:row.nostro_ledger_account_id,direction:'DEBIT',amount},{accountId:row.clearing_account_id,direction:'CREDIT',amount}]);
+    await client.query('UPDATE avis_core_v2.fin_terminal_nostro_clearings SET cleared_at=now(),cleared_by=$2,cleared_journal_id=$3 WHERE uetr=$1',[row.uetr,String(actor.id),journalId]);
+    await client.query('INSERT INTO avis_core_v2.operation_audit(actor_id,operation,resource_id) VALUES($1,$2,$3)',[String(actor.id),'FIN_NOSTRO_CLEARED',journalId]);
+   }
+   return draftOf((await client.query(DRAFT_ROWS+' WHERE d.draft_id=$1',[draftId])).rows[0]);
+  });
  }
  // Sent, a Debit's message is kept for good as the draft it was written in, closed by its debit (src/fin-peer.mjs, transact): never
  // changed or sent again. Nothing is booked before the debtor's bank answered (bookDebit); the NOSTRO's ledger account is kept with it.
@@ -715,17 +824,20 @@ export class FinTerminal{
     // (rememberIncoming), into Suspense for its sender - the sending bank's BIC and the payer - with its cash at the NOSTRO in its
     // currency; one that cannot be converted is held as before.
     const chosen=robotic&&valid?(await client.query(`SELECT incoming_wallet_account_id AS wallet,incoming_booking_account_id AS booking,
-     incoming_nostro_account_id AS nostro FROM avis_core_v2.fin_terminal_mode WHERE mode_id=1`)).rows[0]:null;
+     incoming_nostro_account_id AS nostro,incoming_bank_fee_bps AS bps FROM avis_core_v2.fin_terminal_mode WHERE mode_id=1`)).rows[0]:null;
     if(chosen?.wallet){
      await client.query('SAVEPOINT fin_incoming_auto');
      try{
       const wallet=await this.#wallet(client,chosen.wallet,PAGE_ASSETS),quote=await this.#rate(form.currency,wallet);
-      const booking=(chosen.booking&&(await client.query(BOOKING+' AND a.account_id=$2 AND a.currency_code=$3',[RECEIVING_OWNERS,chosen.booking,form.currency])).rows[0]?.account_id)
-       ||(await client.query(BOOKING+' AND a.currency_code=$2 ORDER BY a.owner_type,a.account_id LIMIT 1',[RECEIVING_OWNERS,form.currency])).rows[0]?.account_id||null;
+      // The money onto a Suspense account in its currency: the one chosen where it is one, else the inbound Suspense account.
+      const accounts=(await client.query(BOOKING+' AND a.currency_code=$2 ORDER BY a.owner_type,a.account_id',[RECEIVING_OWNERS,form.currency])).rows;
+      const suspense=row=>row.owner_type!=='COMMON_POOL';
+      const booking=(accounts.find(row=>row.account_id===chosen.booking&&suspense(row))||accounts.find(row=>row.owner_type==='SUSPENSE_INBOUND')||accounts.find(suspense)
+       ||accounts.find(row=>row.account_id===chosen.booking)||accounts[0])?.account_id||null;
       const cash=chosen.nostro&&(await client.query(NOSTRO+' WHERE cash_account_id=$1 AND currency_code=$2 AND is_active',[chosen.nostro,form.currency])).rows.length?chosen.nostro:nostro;
       const label=[form.senderBic||peer.peer_bic,form.debtorName].filter(Boolean).join(' · ');
       const converted=await this.#convert(client,actor,{form,xml,selection:{bookingAccountId:booking,nostroAccountId:cash,tokenWalletId:wallet.account_id},
-       wallet,quote,mode:'ROBOTIC',checked:false,label});
+       wallet,quote,mode:'ROBOTIC',checked:false,label,fee:this.#fee(chosen.bps??null,form,'INCOMING')});
       await client.query('RELEASE SAVEPOINT fin_incoming_auto');await client.query('RELEASE SAVEPOINT fin_incoming');
       return booked(form,converted);
      }catch{await client.query('ROLLBACK TO SAVEPOINT fin_incoming_auto');}

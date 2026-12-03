@@ -41,3 +41,12 @@ export function createEthNodeStatus({url=ETH_NODE_URL,fetcher=fetch,now=()=>Date
   return pending??=read().then(value=>{cached={at:now(),value};return value;}).finally(()=>{pending=null;});
  };
 }
+// The gas price the bank's own node asks now (eth_gasPrice, in wei) - the bank owner, on a purchase's gas fee: "Live from our node".
+export async function ethNodeGasPrice({url=ETH_NODE_URL,fetcher=fetch,timeoutMs=4000}={}){
+ const response=await fetcher(url,{method:'POST',headers:{'content-type':'application/json',accept:'application/json'},redirect:'error',
+  body:JSON.stringify({jsonrpc:'2.0',id:1,method:'eth_gasPrice',params:[]}),signal:AbortSignal.timeout(timeoutMs)});
+ if(!response.ok)throw Error('ETH_NODE_HTTP');
+ const price=(await bounded(response,1<<16))?.result;
+ if(typeof price!=='string'||!/^0x[0-9a-f]{1,20}$/i.test(price)||!BigInt(price))throw Error('ETH_NODE_ANSWER');
+ return BigInt(price);
+}

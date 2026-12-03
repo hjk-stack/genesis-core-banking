@@ -191,6 +191,7 @@ const messages={...BASKET_MESSAGES,...ROBOT_MESSAGES,...CRYPTO_MESSAGES,...INDEX
  FIN_BOOKING_ACCOUNT:'Select a Common or Suspense account in the message\'s currency.',FIN_NOSTRO_ACCOUNT:'Select an active NOSTRO account in the message\'s currency.',
  FIN_TOKEN_WALLET:'Select a "+" wallet.',
  FIN_BANK_FEE:'The bank fee is taken from an incoming transfer or a Debit.',
+ FIN_CLEARING_NOT_FOUND:'This transfer has no NOSTRO clearing waiting.',
  FIN_BOOKING_MISMATCH:'The debtor\'s account and BIC are not those of the chosen Common or Suspense account.',
  FIN_NOSTRO_MISMATCH:'INDA and the settlement account are not those of the chosen NOSTRO account.',
  FIN_CREDITOR_MISMATCH:'The creditor\'s account and BIC and the receiver are not those of the chosen Common or Suspense account.',
@@ -643,6 +644,10 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
    if(path.startsWith('/api/fin-terminal/')&&finPerson?.finTerminal!==true)fault('FIN_TERMINAL_ACCESS',null,403);
    if(req.method==='GET'&&path==='/api/fin-terminal/access')return send(res,200,await finAccess.state(finPerson));
    // The FinTerminal composer's drafts and its schema check (src/fin-terminal.mjs), for bank administrators.
+   // A transaction's advice as a PDF in FIN format (src/fin-print.mjs), for the FinTerminal's drafts.
+   const finSlip=/^\/api\/fin-terminal\/drafts\/([0-9a-f-]{36})\/slip$/.exec(path);
+   if(req.method==='GET'&&finSlip){const {pdf,name}=await finTerminal.slip(actor,finSlip[1]);
+    res.writeHead(200,{'content-type':'application/pdf','content-disposition':'attachment; filename="'+name+'"','cache-control':'no-store'});return res.end(pdf);}
    const finDraft=/^\/api\/fin-terminal\/drafts(?:\/([0-9a-f-]{36}))?$/.exec(path);
    if(req.method==='GET'&&finDraft)return send(res,200,finDraft[1]?{draft:await finTerminal.draft(actor,finDraft[1])}:{rows:await finTerminal.drafts(actor)});
    if(req.method==='GET'&&path==='/api/fin-terminal/accounts')return send(res,200,{accounts:await finTerminal.accounts(actor)});
@@ -682,6 +687,8 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
    if(path==='/api/fin-terminal/incoming')return send(res,200,{draft:await finTerminal.register(actor,body)});
    if(path==='/api/fin-terminal/mode')return send(res,200,await finTerminal.mode(actor,body));
    if(path==='/api/fin-terminal/incoming-wallet')return send(res,200,await finTerminal.rememberIncoming(actor,body));
+   // The bank administrator executes a purchase's clearing at the NOSTRO (src/fin-terminal.mjs).
+   if(path==='/api/fin-terminal/nostro-clearing')return send(res,200,{draft:await finTerminal.clearNostro(actor,body)});
    if(path==='/api/fin-terminal/pins')return send(res,200,await finAccess.setPin(actor,finPerson,body));
    if(path==='/api/fin-terminal/four-eyes')return send(res,200,await finAccess.fourEyes(actor,finPerson,body));
    if(path==='/api/fin-terminal/converter')return send(res,200,await finTerminal.route(actor,body));

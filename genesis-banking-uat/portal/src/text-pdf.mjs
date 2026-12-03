@@ -1,7 +1,10 @@
 // A plain text printout as a PDF (Courier 9 pt on A4 pages): the FinTerminal's printout of a peer message in FIN format (the bank
 // owner: "i need a printout of the message in pdf in fin format").
 const WIDTH=95,LINES=64;
-const plain=line=>String(line).replace(/\t/g,'    ').replace(/[^\x20-\x7e]/g,'?');
+// The base-14 Courier font is Latin-1: common typographic marks are written as their nearest ASCII (a middle dot, dashes, curly
+// quotes, an ellipsis) so a FIN advice reads cleanly; anything else outside the printable range becomes "?".
+const ASCII={'·':'-','–':'-','—':'-','‘':"'",'’':"'",'“':'"','”':'"','•':'*','…':'...',' ':' ','€':'EUR'};
+const plain=line=>String(line).replace(/\t/g,'    ').replace(/[^\x20-\x7e]/g,char=>ASCII[char]??'?');
 const escaped=line=>plain(line).replace(/[\\()]/g,char=>'\\'+char);
 const wrapped=line=>{const text=plain(line);if(!text.length)return [''];const parts=[];for(let at=0;at<text.length;at+=WIDTH)parts.push(text.slice(at,at+WIDTH));return parts;};
 export function textPdf(lines,{title=''}={}){
