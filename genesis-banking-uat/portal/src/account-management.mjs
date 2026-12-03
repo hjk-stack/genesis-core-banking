@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {CardManagement} from './card-management.mjs';
 import {ABIQ_PARTITIONS,ABIQ_ISSUER,provisionHolderAccounts,ensureLedgerAbiq} from './avispay-core-accounts.mjs';
-import {fault,text} from './core.mjs';
+import {fault,text,money,decimal} from './core.mjs';
 import {enrichPortfolioHistory} from './crypto-asset-routing.mjs';
 
 const owners=['COMMON_POOL','SUSPENSE_INBOUND','SUSPENSE_OUTBOUND','SUSPENSE_CARD_FX'];
@@ -76,6 +76,27 @@ export class AccountManagement extends CardManagement {
   fault('ACCOUNT_NOT_FOUND','accountId',404);
  }
  async accountStatement(actor,input){adminOnly(actor);return this.accountDetails(actor,input,true);}
+ // The bank administrator books an amount straight onto an account from its statement - a manual correction, standard in every core
+ // banking system (the bank owner: "make the admin account editable ... every core bank that has as standard and must be a must").
+ // The operator fills in only the amount and whether it is a Credit or a Debit; the amount is booked onto the account, shows at once
+ // under its movements and the balance is right. The matching half sits on the internal opening/correction register (MIGRATION_OFFSET),
+ // exactly as every opening balance of the bank was booked (src/treasury-opening.mjs) - not a customer or back-office account, and
+ // nothing the operator chooses. Admin only; it never touches the automatic receiving.
+ async bookCorrection(actor,input,key){
+  adminOnly(actor);
+  const amount=decimal(money(input.amount));
+  if(input.direction!=='CREDIT'&&input.direction!=='DEBIT')fault('INVALID_FIELD','direction');
+  const reference=text(input.reference||'Manual correction','reference',140);
+  return this.operation(actor,'MANUAL_CORRECTION',input,key,async(db,k)=>{
+   const account=await this.findAccount(db,actor,input.accountId);
+   const currency=(await db.query('SELECT currency_code FROM avis_core_v2.ledger_accounts WHERE account_id=$1',[account.account_id])).rows[0].currency_code;
+   const offset=await this.system(db,'MIGRATION_OFFSET',currency,'MANUAL_CORRECTION','EQUITY');
+   const journalId=await this.post(db,actor,k,'MANUAL_CORRECTION',reference,[
+    {accountId:account.account_id,direction:input.direction,amount},
+    {accountId:offset,direction:input.direction==='CREDIT'?'DEBIT':'CREDIT',amount}]);
+   return {journalId,accountId:account.account_id,currency,direction:input.direction,amount,reference};
+  });
+ }
  async accountDetails(actor,{accountId,before=null},backofficeOnly=false){
   cursor(before);const db=await this.pool.connect();
   try{

@@ -81,7 +81,7 @@ export function createAccountStatements({api,assignNumber,canAssign=()=>false}){
  }
  async function open(id,isBackoffice=false){
   const serial=++generation,r=await api(isBackoffice?'backoffice-accounts/'+id+'/statement':'accounts/'+id);if(serial!==generation)return;const a=r.account;
-  dialog.innerHTML=heading(backoffice(a)?name(a.account_type)+' statement':'Account details',a.display_name+' · '+a.currency_code)+`<div class="account-statement-content">${accountFields(a)}<div class="metrics"><div class="metric"><p>Total credit</p><strong>${esc(number(r.totals.incoming))}</strong></div><div class="metric"><p>Total debit</p><strong>${esc(number(r.totals.outgoing))}</strong></div><div class="metric"><p>Balance</p><strong>${esc(number(a.available_balance))} ${esc(a.currency_code)}</strong></div></div>${movementTable(id,r.entries)}${r.entries.length?'':'<p>No movements recorded for this account.</p>'}<button type="button" data-older>Load older entries</button><p class="form-error" role="alert"></p></div>`;
+  dialog.innerHTML=heading(backoffice(a)?name(a.account_type)+' statement':'Account details',a.display_name+' · '+a.currency_code)+`<div class="account-statement-content">${accountFields(a)}<div class="metrics"><div class="metric"><p>Total credit</p><strong>${esc(number(r.totals.incoming))}</strong></div><div class="metric"><p>Total debit</p><strong>${esc(number(r.totals.outgoing))}</strong></div><div class="metric"><p>Balance</p><strong>${esc(number(a.available_balance))} ${esc(a.currency_code)}</strong></div></div><form class="account-correction" data-correction><div class="account-correction-row"><label>Book correction<input name="amount" inputmode="decimal" placeholder="Amount" required></label><label>Entry<select name="direction"><option value="CREDIT">Credit</option><option value="DEBIT">Debit</option></select></label><label>Reference<input name="reference" maxlength="140" placeholder="Reason"></label><button type="submit" class="primary">Book</button></div><p class="correction-error" role="alert"></p></form>${movementTable(id,r.entries)}${r.entries.length?'':'<p>No movements recorded for this account.</p>'}<button type="button" data-older>Load older entries</button><p class="form-error" role="alert"></p></div>`;
   if(assignNumber && canAssign() && a.abiq_iban && !a.network){
    const button=document.createElement('button');button.type='button';button.textContent='Assign ABIQ number';
    const info=dialog.querySelector('.account-detail-fields');info.after(button);
@@ -89,7 +89,16 @@ export function createAccountStatements({api,assignNumber,canAssign=()=>false}){
     term.textContent='Additional ABIQ IBAN';value.textContent=identifier.slice(0,14)+' '+identifier.slice(14);info.append(term,value);}
    button.onclick=()=>{close();assignNumber(a,()=>open(id,isBackoffice));};
   }
-  older(dialog,id,r.nextCursor,()=>serial===generation);bindMovements(dialog);show();
+  older(dialog,id,r.nextCursor,()=>serial===generation);bindMovements(dialog);
+  const correction=dialog.querySelector('[data-correction]');
+  if(correction)correction.addEventListener('submit',async e=>{
+   e.preventDefault();const err=correction.querySelector('.correction-error');err.textContent='';
+   const button=correction.querySelector('button');button.disabled=true;
+   let v=correction.amount.value.trim().replace(/\s/g,'');if(v.includes(','))v=v.replace(/\./g,'').replace(',','.');
+   try{await api('accounts/correction',{accountId:id,amount:v,direction:correction.direction.value,reference:correction.reference.value.trim()},crypto.randomUUID());if(serial===generation)await open(id,isBackoffice);}
+   catch(error){if(serial===generation){err.textContent=error.message;button.disabled=false;}}
+  });
+  show();
  }
  async function movement(id,entryId){
   const serial=++generation,r=await api('accounts/'+id+'/movements/'+entryId);if(serial!==generation)return;const e=r.entry,a=r.account;
