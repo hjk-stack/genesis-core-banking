@@ -188,7 +188,7 @@ const DRAFT_ROWS=`SELECT d.*,c.gas_fee::text AS converted_gas,c.gas_fee_quantity
  LEFT JOIN avis_core_v2.fin_terminal_debits b ON b.draft_id=d.draft_id
  LEFT JOIN avis_core_v2.fin_terminal_nostro_clearings k ON k.draft_id=d.draft_id`;
 // A transaction's advice (slip): the draft with its conversion, its Suspense wallet and cash account, the NOSTRO and its clearing.
-const SLIP_ROWS=`SELECT d.draft_id,d.uetr,d.message_type,d.form,d.message,d.direction,d.registered_at,d.bank_fee_bps,
+const SLIP_ROWS=`SELECT d.draft_id,d.uetr,d.tx_number,d.message_type,d.form,d.message,d.direction,d.registered_at,d.bank_fee_bps,
   c.asset,c.quantity::text AS conv_net,c.rate::text AS conv_rate,c.rate_source,c.fee_quantity::text AS conv_fee,
   c.gas_fee::text AS conv_gas,c.gas_fee_quantity::text AS conv_gas_qty,c.gas_source,c.tx_hash,
   ca.name AS asset_name,sw.reference AS wallet_ref,
@@ -804,15 +804,27 @@ export class FinTerminal{
   const ids=[...new Set(uetrs)].filter(uetr=>ID.test(String(uetr)));
   if(!ids.length)return {};
   const rows=(await this.pool.query(SLIP_ROWS+" WHERE d.direction='INCOMING' AND d.uetr=ANY($1::uuid[])",[ids])).rows;
+  // The Suspense wallet's own Ethereum address - AVISPay PLC's own, the one official address that never changes (the bank owner:
+  // "Must be the official allways the same wallet address for Eutherium we can't change. It is just the name of the Wallet is
+  // Suspens"). The same address for every transaction, read once.
+  const walletAddress=(await this.pool.query(`SELECT d.public_address FROM avis_core_v2.user_deposit_addresses d
+   JOIN avis_core_v2.sovereign_users u ON u.user_id=d.user_id
+   WHERE u.account_role='INSTITUTION' AND u.merged_into_user_id IS NULL AND u.full_name='AVISPay PLC'
+    AND d.network='ETHEREUM' AND d.is_primary ORDER BY d.address_id LIMIT 1`)).rows[0]?.public_address||null;
   const out={};
   // registered: the transfer was booked (into the common account, or - converted - the Suspense wallet); not registered means it is
   // held for the operator, in neither account (the bank owner: "the transfer was not in common account no in suspens account").
   for(const r of rows)out[r.uetr]={
+   number:r.tx_number==null?null:String(r.tx_number).padStart(10,'0'),
    registered:r.registered_at!=null,
    commonAccount:r.cash_display?r.cash_display+(r.cash_owner?' ('+r.cash_owner+')':'')+(r.cash_iban?' - '+r.cash_iban:''):null,
    nostro:r.nostro_institution?r.nostro_institution+(r.nostro_number?' - '+r.nostro_number:''):null,
    crypto:r.asset?four(r.conv_net)+' '+r.asset+(r.asset_name?' ('+r.asset_name+')':'')+(r.tx_hash?' - TX '+String(r.tx_hash).slice(0,18)+'...':''):null,
+   // The respective amount of AG moved out of our own holdings into the Suspense wallet (the bank owner: "And the respective amount
+   // of AGs we have to move out of our own into the suspense wallet") - and that Suspense wallet's own Ethereum address.
+   agMoved:r.asset?four(r.conv_net)+' '+r.asset:null,
    wallet:r.wallet_ref||null,
+   walletAddress,
    clearing:r.clearing_at?(r.clearing_cleared_at?'CLEARED at the NOSTRO':'PENDING - awaiting clearing at the NOSTRO'):null};
   return out;
  }

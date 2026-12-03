@@ -466,8 +466,11 @@ export class FinPeers{
    if(out&&!out.includes('<'))return out;
    return [r.message_type,r.event_code,...(Array.isArray(r.event_parameters)?r.event_parameters:[]),r.event_text].filter(Boolean).join(' ');
   };
-  // Every message exchanged with the peer, in order - each transaction recorded and printable, not only the last hundred.
-  const raw=(await this.pool.query('SELECT * FROM avis_core_v2.fin_terminal_peer_messages WHERE profile_id=$1 ORDER BY sequence LIMIT 2000',[peer.profile_id])).rows;
+  // Every message exchanged with the peer, in order - each transaction recorded and printable, not only the last hundred. A message
+  // the bank could not send because of a software fault (OUT, not DELIVERED - FAILED or still SENDING) never reaches the proof: it
+  // did not go, and a fault of our own "cant be disclosed and cant be protocol" (the bank owner).
+  const raw=(await this.pool.query('SELECT * FROM avis_core_v2.fin_terminal_peer_messages WHERE profile_id=$1 ORDER BY sequence LIMIT 2000',[peer.profile_id]))
+   .rows.filter(r=>!(r.direction==='OUT'&&r.status!=='DELIVERED'));
   // What became of each received credit transfer, read from the pacs.002 the bank answered with (its parameters hold the UETR,
   // answer_to names the received message) and from the booking kept under that UETR (the bank owner: the protocol is "missing the
   // receiving common account and the receiving Nostro account and the acquisition of crypto as has been on screen selected and the
