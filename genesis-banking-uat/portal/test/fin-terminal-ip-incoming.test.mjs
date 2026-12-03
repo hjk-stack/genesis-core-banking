@@ -176,6 +176,26 @@ test('the bank never holds a transfer: under MANUAL INTERVENTION a peer\'s trans
  }finally{await robotic(true);}
 });
 
+// The bank owner: "Any incoming transfer regardless what is it and from where is coming from and regardless it is coming from an IBAN
+// or account number is automatically accepted and booked into the account what has been selected in the ISO20022. Any restriction
+// must be removed." The stuck 35M named AVISPay PLC's own account, not a Suspense account; the money books straight into the account
+// the message's creditor IBAN names, whichever of the bank's accounts it is, and the back-office Suspense is left untouched. Clearing
+// it on from there is the bank team's job, not the terminal's ("clearing of monies is the banks team job not the Ai job").
+test("a transfer is booked into the account its creditor IBAN names - a holder's own account, not a back-office one - with no restriction",async()=>{
+ const userId=(await new AccountManagement(pool,{directory:{env:{}}}).openCustomer(admin,{fullName:'Example Holder',accountType:'PERSONAL',currencies:['EUR']},randomUUID())).userId;
+ const own=(await pool.query(`SELECT a.account_id,b.abiq_iban FROM avis_core_v2.ledger_accounts a
+  JOIN avis_core_v2.abiq_account_identifiers b ON b.ledger_account_id=a.account_id AND b.status='ACTIVE'
+  WHERE a.user_id=$1::bigint AND a.owner_type='USER' AND a.currency_code='EUR' ORDER BY a.account_id LIMIT 1`,[userId])).rows[0];
+ const form=transfer({creditorName:'Example Holder',creditorIban:own.abiq_iban,amount:'35000000.00'}),before=await balances();
+ const [answer]=await exchange([buildFinMessage(form)]);
+ assert.deepEqual([value(answer,'TxSts'),value(answer,'OrgnlUETR')],['ACSC',form.uetr]);
+ assert.deepEqual([await balance(own.account_id),await balance(nostro.ledger),await balance(suspense.id)],
+  ['35000000.00',(Number(before[0])+35000000).toFixed(2),before[1]]);
+ const draft=(await pool.query('SELECT booking_account_id,nostro_cash_account_id FROM avis_core_v2.fin_terminal_drafts WHERE uetr=$1',[form.uetr])).rows[0];
+ assert.deepEqual([draft.booking_account_id,draft.nostro_cash_account_id],[own.account_id,nostro.id]);
+ await delivered();
+});
+
 // The bank owner: "the nostro is selected by the currency not by the BIC and default we are using Tunisia", and "attention could be
 // received many other currencies".
 const cashAccount=(institutionName,bic,accountNumber,currency)=>new AccountManagement(pool,{directory:{env:{}}}).registerCashAccount(admin,
