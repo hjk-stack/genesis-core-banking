@@ -653,6 +653,10 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
    if(req.method==='GET'&&path==='/api/fin-terminal/accounts')return send(res,200,{accounts:await finTerminal.accounts(actor)});
    // Screen A's peer banks (src/fin-peer.mjs): the IP-to-IP connectors, and the session messages sent to each with its answers.
    // A stream message as a PDF in FIN format (src/fin-peer.mjs, messagePdf).
+   // The whole interbank session with a peer as a black terminal proof PDF (src/fin-peer.mjs, sessionPdf).
+   const finProtocol=/^\/api\/fin-terminal\/peers\/([A-Z0-9_]{1,35})\/protocol$/.exec(path);
+   if(req.method==='GET'&&finProtocol){const {pdf,name}=await finPeers.sessionPdf(actor,finProtocol[1]);
+    res.writeHead(200,{'content-type':'application/pdf','content-disposition':'attachment; filename="'+name+'"','cache-control':'no-store'});return res.end(pdf);}
    const finPdf=/^\/api\/fin-terminal\/peers\/([A-Z0-9_]{1,35})\/messages\/([0-9a-fA-F-]{36})\/pdf$/.exec(path);
    if(req.method==='GET'&&finPdf){const {pdf,name}=await finPeers.messagePdf(actor,finPdf[1],finPdf[2]);
     res.writeHead(200,{'content-type':'application/pdf','content-disposition':'attachment; filename="'+name+'"','cache-control':'no-store'});return res.end(pdf);}
@@ -687,6 +691,9 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
    if(path==='/api/fin-terminal/incoming')return send(res,200,{draft:await finTerminal.register(actor,body)});
    if(path==='/api/fin-terminal/mode')return send(res,200,await finTerminal.mode(actor,body));
    if(path==='/api/fin-terminal/incoming-wallet')return send(res,200,await finTerminal.rememberIncoming(actor,body));
+   // The PDF proof printer (src/fin-terminal.mjs): a saved draft's advice, or a proof of the current composer content; the PDF is
+   // returned base64 so it goes with the terminal's CSRF-guarded POST.
+   if(path==='/api/fin-terminal/slip'){const {pdf,name}=await finTerminal.slipPdf(actor,body);return send(res,200,{name,pdf:pdf.toString('base64')});}
    // The bank administrator executes a purchase's clearing at the NOSTRO (src/fin-terminal.mjs).
    if(path==='/api/fin-terminal/nostro-clearing')return send(res,200,{draft:await finTerminal.clearNostro(actor,body)});
    if(path==='/api/fin-terminal/pins')return send(res,200,await finAccess.setPin(actor,finPerson,body));

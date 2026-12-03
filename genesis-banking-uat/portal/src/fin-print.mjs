@@ -1,28 +1,29 @@
 // A professional printout of a FinTerminal transaction in FIN format - the bank owner: "i need a printout of the message in pdf in
-// fin format", "I need a professional printing of the transaction in FIN format". Laid out as a SWIFT Alliance advice: a header
-// (AVISPay PLC, the sender and receiver, the message type, the UETR, the date and the status), the SWIFT FIN message itself (its
-// MT103 with each field by its tag), and, for a purchase booked at once, the booking - what was bought, the fees, the Suspense
-// wallet and account, and the NOSTRO clearing. Monospace on A4 (src/text-pdf.mjs), as a FIN terminal prints.
+// fin format", "I need a professional printing of the transaction in FIN format", "must bear the AVISPay logo". And the interbank
+// session protocol as a black terminal proof - the bank owner: "On the interbank transfer must be a black screen pdf proof printer
+// showing the complete protocol and codes received including details and AVISPay header ... the whole session with the peer (every
+// message in the stream) ... Including headers and intercomunication". Both carry the registered AVIS Leaf (src/avis-logo.jpg).
+import {readFileSync} from 'node:fs';
 import {textPdf} from './text-pdf.mjs';
 import {buildMt103,buildMt999,isFinMessage} from './fin-mt.mjs';
 import {normalizeForm,PACS003} from '../public/fin-message.mjs';
 import {european} from '../public/european-number.mjs';
 
+const LOGO_LIGHT={data:readFileSync(new URL('./avis-logo-light.jpg',import.meta.url)),w:811,h:224};
+const LOGO_DARK={data:readFileSync(new URL('./avis-logo-dark.jpg',import.meta.url)),w:811,h:225};
 const W=78,RULE='='.repeat(W),THIN='-'.repeat(W);
-const center=text=>{const t=String(text);return ' '.repeat(Math.max(0,Math.floor((W-t.length)/2)))+t;};
-const spaced=text=>String(text).split('').join(' ');
 const row=(label,value)=>' '+String(label).padEnd(24)+(value===''||value==null?'':' : '+value);
 const when=iso=>iso?new Date(iso).toISOString().slice(0,19).replace('T',' ')+' UTC':'—';
-// A figure the European way, with its unit; an empty value is a dash.
 const amount=(value,unit)=>value==null||value===''?'—':european(String(value))+(unit?' '+unit:'');
 
-// A transaction's advice as lines: the header, the MT message, and the booking where there is one.
+// A transaction's advice as lines: the header, the MT message, and the booking where there is one. The AVIS Leaf and "AVISPAY PLC"
+// sit in the first page's band (src/text-pdf.mjs).
 export function transactionSlip({form,direction,status='',registeredAt=null,booking=null,finText=null,printedAt=new Date()}){
  const f=normalizeForm(form),incoming=direction==='INCOMING',debit=direction==='DEBIT';
  const type=f.messageType===PACS003?'pacs.003.001.08 · MT104 (direct debit)':'pacs.008.001.08 · MT103 (customer credit transfer)';
  let mt;try{mt=finText&&isFinMessage(finText)?finText:buildMt103(f);}catch{mt=finText||buildMt999({senderBic:f.senderBic,receiverBic:f.receiverBic,reference:f.businessMessageId,text:'MESSAGE'});}
  const lines=[
-  RULE,center(spaced('AVISPAY PLC')),center('FIN / ISO 20022  TRANSACTION ADVICE'),RULE,
+  'FIN / ISO 20022  TRANSACTION ADVICE',THIN,
   row('Printed',when(printedAt.toISOString())),
   row('Transaction reference',f.businessMessageId||'—'),
   row('End-to-end reference',f.endToEndId||'—'),
@@ -38,13 +39,13 @@ export function transactionSlip({form,direction,status='',registeredAt=null,book
   row('Receiving bank (BIC)',(f.receiverBic||f.creditorAgentBic||'').trim()||'—'),
   row('Creditor',(f.creditorName||'').trim()||'—'),
   row('Amount',amount(f.amount,f.currency)),
-  THIN,center('S W I F T   F I N   M E S S A G E   —   '+(f.messageType===PACS003?'MT104':'MT103')),THIN,
+  THIN,'  SWIFT FIN MESSAGE — '+(f.messageType===PACS003?'MT104':'MT103'),THIN,
   ...mt.split(/\r?\n/),
  ];
  if(booking){
   const pct=booking.bankFeeBps?european((booking.bankFeeBps/100).toFixed(2))+' %':null;
   lines.push(
-   THIN,center('B O O K I N G   —   A U T O M A T I C   P U R C H A S E'),THIN,
+   THIN,'  BOOKING — AUTOMATIC PURCHASE',THIN,
    row('Purchased asset',booking.asset+(booking.assetName?' ('+booking.assetName+')':'')),
    row('Price',booking.ownCoin?'1,00 CHF each (AVIS treasury)':'live market rate'),
    row('Live rate',booking.rateText||'—'),
@@ -61,7 +62,35 @@ export function transactionSlip({form,direction,status='',registeredAt=null,book
    row('On-chain reference',booking.txHash||'—'),
   );
  }
- lines.push(RULE,center('End of advice  ·  AVISPay PLC  ·  '+f.uetr),RULE);
+ lines.push(RULE,'End of advice  ·  AVISPay PLC  ·  '+f.uetr);
  const seq=(f.businessMessageId||f.uetr).replace(/[^A-Za-z0-9]/g,'').slice(0,24)||'FIN';
- return {pdf:textPdf(lines,{title:'AVISPay FinTerminal — FIN transaction advice — '+f.uetr}),name:'FIN-ADVICE-'+seq+'.pdf'};
+ return {pdf:textPdf(lines,{title:'AVISPay FinTerminal — FIN transaction advice — '+f.uetr,logo:LOGO_LIGHT}),name:'FIN-ADVICE-'+seq+'.pdf'};
+}
+
+// The whole interbank session with a peer as a black terminal proof: the AVIS Leaf and the heading in the band, then the peer, then
+// every message of the stream in order - its sequence, time, direction, type and status code - with the frame as it was sent or
+// received, headers and all (the intercommunication: INIT/heartbeat/end, the credit transfer and its pacs.002 answer).
+export function sessionProtocol({peer,rows,printedAt=new Date()}){
+ const name=peer?.display_name||peer?.name||'peer',dash=W2=>'-'.repeat(W2);
+ const lines=[
+  'INTERBANK SESSION PROTOCOL — PROOF OF COMMUNICATION','-'.repeat(92),
+  row('Printed',when(printedAt.toISOString())),
+  row('Peer server',name),
+  row('Peer BIC',peer?.peer_bic||'—'),
+  row('Our BIC',peer?.local_bic||'—'),
+  row('Endpoint',peer?.endpoint_url||peer?.address||'—'),
+  row('Messages',String(rows.length)),
+  '-'.repeat(92),'',
+ ];
+ if(!rows.length)lines.push('  (no messages exchanged with this peer yet)');
+ for(const r of rows){
+  const seq=String(r.sequence).padStart(6,'0'),dir=r.direction==='IN'?'<< IN  (received)':'>> OUT (sent)    ';
+  lines.push('-'.repeat(92),
+   '#'+seq+'   '+when(r.created_at)+'   '+dir+'   '+(r.message_type||'message')+'   ['+(r.status||'')+']','');
+  lines.push(...String(r.content||'').split(/\r?\n/));
+  lines.push('');
+ }
+ lines.push('='.repeat(92),'End of protocol  ·  AVISPay PLC  ·  '+name);
+ return {pdf:textPdf(lines,{title:'AVISPay FinTerminal — interbank session protocol — '+name,logo:LOGO_DARK,dark:true}),
+  name:'FIN-PROTOCOL-'+String(name).replace(/[^A-Za-z0-9]/g,'').slice(0,24)+'.pdf'};
 }

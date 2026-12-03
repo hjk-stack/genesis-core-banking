@@ -78,7 +78,8 @@ export function createFinComposer({root=document,request,view=root.defaultView||
  }
  // The transaction advice (Slip) can be printed once a draft is open; the NOSTRO clearing is run by hand while a purchase's money
  // waits on its Suspense account (the bank owner: "until the clearing is at the NOSTRO is executed").
- function paintAdvice(){slipButton.hidden=!draft?.draftId;clearNostro.hidden=!(clearing&&clearing.status==='PENDING');}
+ // The PDF proof printer is on at all times (the bank owner: "Remove that check"); the NOSTRO clearing shows while a purchase waits.
+ function paintAdvice(){slipButton.hidden=false;clearNostro.hidden=!(clearing&&clearing.status==='PENDING');}
  // Transact works an outgoing message or a Debit that passed Validate XML as it stands, with its Common or Suspense account and its
  // NOSTRO chosen, to a Peer Server chosen; PIN 1 and PIN 2 while 4-Eyes is on.
  function paintTransact(){
@@ -410,15 +411,14 @@ export function createFinComposer({root=document,request,view=root.defaultView||
  keep.addEventListener('click',()=>void act(async()=>{await save();await check();},keep));
  validate.addEventListener('click',()=>void act(check,validate));
  register.addEventListener('click',()=>void act(registerIncoming,register));
- slipButton.addEventListener('click',async()=>{
-  if(!draft?.draftId)return;
-  try{
-   const response=await view.fetch('/api/fin-terminal/drafts/'+encodeURIComponent(draft.draftId)+'/slip',{credentials:'same-origin',cache:'no-store'});
-   if(!response.ok)throw new Error('SLIP');
-   const url=view.URL.createObjectURL(await response.blob()),link=root.createElement('a');
-   link.href=url;link.download='FIN-ADVICE.pdf';root.body.append(link);link.click();link.remove();view.setTimeout(()=>view.URL.revokeObjectURL(url),10000);
-  }catch{show('error','The slip could not be made.');}
- });
+ // Prints the open draft's advice (with its booking), or a proof of the current message as it stands - at all times.
+ slipButton.addEventListener('click',()=>void act(async()=>{
+  flush();
+  const {name,pdf}=await request('POST','/api/fin-terminal/slip',draft?.draftId?{draftId:draft.draftId}:{form,selection,direction});
+  const bytes=Uint8Array.from(view.atob(pdf),c=>c.charCodeAt(0));
+  const url=view.URL.createObjectURL(new Blob([bytes],{type:'application/pdf'})),link=root.createElement('a');
+  link.href=url;link.download=name||'FIN-ADVICE.pdf';root.body.append(link);link.click();link.remove();view.setTimeout(()=>view.URL.revokeObjectURL(url),10000);
+ },slipButton));
  clearNostro.addEventListener('click',()=>void act(async()=>{
   if(!draft?.draftId)return;
   const {draft:updated}=await request('POST','/api/fin-terminal/nostro-clearing',{draftId:draft.draftId});

@@ -11,6 +11,7 @@ import {isFinMessage,readMt,mt103Form,mtStatus,buildMt103,buildMt999} from './fi
 import {ABIQ_ISSUER} from './avispay-core-accounts.mjs';
 import {ServerDOMParser} from './fin-xml.mjs';
 import {textPdf} from './text-pdf.mjs';
+import {sessionProtocol} from './fin-print.mjs';
 import {FinTerminal} from './fin-terminal.mjs';
 import {FinAccess} from './fin-access.mjs';
 import {PeerVault} from './peer-vault.mjs';
@@ -443,6 +444,15 @@ export class FinPeers{
   const seq=String(row.sequence).padStart(6,'0'),at=new Date(row.created_at).toISOString().slice(0,19).replace('T',' ')+' UTC';
   const title='AVISPay FinTerminal - '+(row.direction==='IN'?'received from ':'sent to ')+peer.display_name+' - '+(row.message_type||'message')+' - Seq #'+seq;
   return {pdf:textPdf([title,at+' - '+(row.status||''),'',...fin.split(/\r?\n/)],{title}),name:'FIN-'+seq+'.pdf'};
+ }
+ // The whole interbank session with a peer as a black terminal proof PDF (src/fin-print.mjs) - the bank owner: "a black screen pdf
+ // proof printer showing the complete protocol and codes received including details and AVISPay header ... the whole session with
+ // the peer (every message in the stream) ... Including headers and intercomunication".
+ async sessionPdf(actor,profileId){
+  this.#administrator(actor);
+  const peer=await this.#peer(profileId);
+  const rows=(await this.pool.query(MESSAGES,[peer.profile_id])).rows.reverse();
+  return sessionProtocol({peer,rows});
  }
  // The message is kept before it leaves, then with what became of it: the peer's answer, or why none came. A connector whose
  // certificate is not in place sends nothing and keeps nothing; nor does the terminal while its listening port is open (the bank
