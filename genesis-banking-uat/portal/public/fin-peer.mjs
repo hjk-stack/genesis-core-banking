@@ -228,6 +228,16 @@ export function createFinPeer({root=document,request,view=root.defaultView||glob
  listenButton.addEventListener('click',()=>void listen());
  // The bank owner: "The page must have a refresh" - the stream and the peer link read again at once.
  $('[data-fin-peer-refresh]')?.addEventListener('click',()=>{void look();if(!listenBusy)void lookListener();});
+ // The whole interbank session with the chosen peer as a black terminal proof PDF (src/fin-print.mjs) - always available.
+ $('[data-fin-peer-protocol]')?.addEventListener('click',async()=>{
+  if(!server.value){say('Choose a peer server first.');return;}
+  try{
+   const response=await view.fetch('/api/fin-terminal/peers/'+encodeURIComponent(server.value)+'/protocol',{credentials:'same-origin',cache:'no-store'});
+   if(!response.ok)throw new Error('PROTOCOL');
+   const url=view.URL.createObjectURL(await response.blob()),link=root.createElement('a');
+   link.href=url;link.download='FIN-PROTOCOL.pdf';root.body.append(link);link.click();link.remove();view.setTimeout(()=>view.URL.revokeObjectURL(url),10000);
+  }catch{say('The protocol proof could not be made.');}
+ });
  addressButton.addEventListener('click',()=>void pressing(addressButton,()=>whitelist(addressInput.value)));
  addressInput.addEventListener('keydown',keyed=>{if(keyed.key==='Enter'){keyed.preventDefault();void whitelist(addressInput.value);}});
  async function start(){

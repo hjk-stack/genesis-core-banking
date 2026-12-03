@@ -369,6 +369,15 @@ export class FinTerminal{
   return transactionSlip({form:row.form,direction:row.direction,status,registeredAt:row.registered_at?new Date(row.registered_at).toISOString():null,
    finText:isFinMessage(row.message)?row.message:null,booking});
  }
+ // The PDF proof printer the terminal has at all times (the bank owner: "Thermal must have all time for all details a pdf proof
+ // printer. Remove that check"): a saved draft's full advice (with its booking), or a proof of the current composer content as it
+ // stands, booked or not.
+ async slipPdf(actor,body){
+  this.#administrator(actor);
+  if(body?.draftId!==undefined&&body?.draftId!==null&&body?.draftId!=='')return this.slip(actor,body.draftId);
+  const form=this.#form(body?.form),direction=this.#direction(body?.direction);
+  return transactionSlip({form,direction,status:'PROOF - not booked'});
+ }
  async #transaction(work){
   const client=await this.pool.connect();
   try{await client.query('BEGIN');const result=await work(client);await client.query('COMMIT');return result;}
