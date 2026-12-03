@@ -9,6 +9,8 @@ import {SUSPENSE_PREFIX,suspenseAccount,suspenseWalletOf,bookSuspense} from './c
 import {MetaMaskPricing} from './metamask-pricing.mjs';
 import {CheckoutTender} from './checkout-crypto-tender.mjs';
 import {ethNodeGasPrice} from './eth-node.mjs';
+import {transactionSlip} from './fin-print.mjs';
+import {isFinMessage} from './fin-mt.mjs';
 import {FIELDS,LIMITS,HEAD,PACS008,PACS003,blankForm,buildFinMessage,normalizeForm,fieldProblems,defaultNostro,tolerantXml} from '../public/fin-message.mjs';
 
 // The FinTerminal's composer on the server: requested by the bank owner with the FinTerminal ISO 20022 specification,
@@ -185,6 +187,22 @@ const DRAFT_ROWS=`SELECT d.*,c.gas_fee::text AS converted_gas,c.gas_fee_quantity
  LEFT JOIN avis_core_v2.fin_terminal_wires w ON w.uetr=d.uetr AND d.direction='OUTGOING' AND d.registered_journal_id=w.reserve_journal_id
  LEFT JOIN avis_core_v2.fin_terminal_debits b ON b.draft_id=d.draft_id
  LEFT JOIN avis_core_v2.fin_terminal_nostro_clearings k ON k.draft_id=d.draft_id`;
+// A transaction's advice (slip): the draft with its conversion, its Suspense wallet and cash account, the NOSTRO and its clearing.
+const SLIP_ROWS=`SELECT d.draft_id,d.uetr,d.message_type,d.form,d.message,d.direction,d.registered_at,d.bank_fee_bps,
+  c.asset,c.quantity::text AS conv_net,c.rate::text AS conv_rate,c.rate_source,c.fee_quantity::text AS conv_fee,
+  c.gas_fee::text AS conv_gas,c.gas_fee_quantity::text AS conv_gas_qty,c.gas_source,c.tx_hash,
+  ca.name AS asset_name,sw.reference AS wallet_ref,
+  lb.display_name AS cash_display,lb.owner_type AS cash_owner,bb.abiq_iban AS cash_iban,
+  k.created_at AS clearing_at,k.cleared_at AS clearing_cleared_at,
+  nx.institution_name AS nostro_institution,nx.iban_or_account_no AS nostro_number
+ FROM avis_core_v2.fin_terminal_drafts d
+ LEFT JOIN avis_core_v2.fin_terminal_conversions c ON c.draft_id=d.draft_id
+ LEFT JOIN avis_core_v2.crypto_assets ca ON ca.currency_code=c.asset
+ LEFT JOIN avis_core_v2.ledger_accounts lw ON lw.account_id=c.token_wallet_account_id
+ LEFT JOIN avis_core_v2.crypto_suspense_wallets sw ON lw.sub_account_code='${SUSPENSE_PREFIX}'||sw.wallet_id
+ LEFT JOIN avis_core_v2.ledger_accounts lb ON lb.account_id=d.booking_account_id
+ LEFT JOIN avis_core_v2.abiq_account_identifiers bb ON bb.ledger_account_id=d.booking_account_id AND bb.status='ACTIVE'
+ LEFT JOIN avis_core_v2.external_cash_accounts nx ON nx.cash_account_id=d.nostro_cash_account_id`;
 
 const draftOf=(row,full=true)=>({draftId:row.draft_id,revision:row.revision,uetr:row.uetr,messageType:row.message_type,
  amount:row.form.amount,currency:row.form.currency,creditorName:row.form.creditorName,debtorName:row.form.debtorName,schemaValid:row.schema_valid,
@@ -322,6 +340,34 @@ export class FinTerminal{
   const row=(await this.pool.query(DRAFT_ROWS+' WHERE d.draft_id=$1',[draftId])).rows[0];
   if(!row)fault('FIN_DRAFT_NOT_FOUND','draftId',404);
   return draftOf(row);
+ }
+ // A transaction's advice as a PDF in FIN format (src/fin-print.mjs), for the FinTerminal's drafts: the message and, where it was
+ // bought at once, the booking - the coins, the fees, the Suspense wallet and account, and the NOSTRO clearing.
+ async slip(actor,draftId){
+  this.#administrator(actor);
+  if(!UETR.test(String(draftId)))fault('FIN_DRAFT_NOT_FOUND','draftId',404);
+  const row=(await this.pool.query(SLIP_ROWS+' WHERE d.draft_id=$1',[draftId])).rows[0];
+  if(!row)fault('FIN_DRAFT_NOT_FOUND','draftId',404);
+  const form=normalizeForm(row.form),incoming=row.direction==='INCOMING',debit=row.direction==='DEBIT';
+  const status=row.asset?'ACSC · AUTO_CRYPTO':row.registered_at?(incoming?'ACSC · booked':debit?'Debit':'Transacted'):incoming?'ACTC · held for manual intervention':'Draft';
+  const gross=row.asset?four(decimal(money(row.conv_net)+(row.conv_fee?money(row.conv_fee):0n)+(row.conv_gas_qty?money(row.conv_gas_qty):0n))):null;
+  const trim=value=>{if(value==null)return null;const [whole,fraction='']=String(value).split('.');return european(whole+(fraction?'.'+fraction.slice(0,6).replace(/0+$/,''):'')).replace(/,$/,'');};
+  const cash=row.cash_display||(row.cash_owner==='COMMON_POOL'?'Common Account':row.cash_owner?'Suspense Account':null);
+  const booking=row.asset?{
+   asset:row.asset,assetName:row.asset_name,ownCoin:OWN_COINS.includes(row.asset),
+   rateText:row.conv_rate?'1 '+form.currency+' = '+trim(row.conv_rate)+' '+row.asset+(row.rate_source?' · '+row.rate_source:''):null,
+   gross,net:row.conv_net?four(row.conv_net):null,bankFeeBps:row.bank_fee_bps,bankFee:row.conv_fee?four(row.conv_fee):null,
+   gasQuantity:row.conv_gas_qty?four(row.conv_gas_qty):null,gasMoney:row.conv_gas?feeText(row.conv_gas):null,
+   gasNote:row.gas_source&&!row.conv_gas_qty?'none ('+row.gas_source+')':null,
+   wallet:row.wallet_ref?row.wallet_ref+' · '+(row.asset_name||row.asset):(row.asset_name||row.asset)+' Suspense wallet',
+   label:[form.senderBic||form.debtorAgentBic,form.debtorName].filter(Boolean).join(' · ')||null,
+   cashAccount:cash?cash+(row.cash_iban?' · '+row.cash_iban:''):null,
+   nostro:row.nostro_institution?row.nostro_institution+(row.nostro_number?' · '+row.nostro_number:''):null,
+   clearing:row.clearing_cleared_at?'CLEARED':row.clearing_at?'PENDING':null,clearedAt:row.clearing_cleared_at?new Date(row.clearing_cleared_at).toISOString():null,
+   txHash:row.tx_hash,
+  }:null;
+  return transactionSlip({form:row.form,direction:row.direction,status,registeredAt:row.registered_at?new Date(row.registered_at).toISOString():null,
+   finText:isFinMessage(row.message)?row.message:null,booking});
  }
  async #transaction(work){
   const client=await this.pool.connect();

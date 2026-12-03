@@ -29,11 +29,12 @@ export function createFinComposer({root=document,request,view=root.defaultView||
  // it takes beside it.
  const converterRow=$('[data-fin-converter-row]'),converterSwitch=$('[data-fin-convert-switch]'),walletChoice=$('[data-fin-choice="tokenWalletId"]');
  const rateRow=$('[data-fin-rate]'),feeRow=$('[data-fin-fee-row]'),feeInput=$('[data-fin-fee]'),feeMoney=$('[data-fin-fee-money]');
+ const slipButton=$('[data-fin-slip]'),clearNostro=$('[data-fin-clear-nostro]');
  let form=blankForm(),draft=null,dirty=false,edits=0,broken=null,pause=null,busy=false,refused=null,selection=noChoice();
  let converter=false,fee='',feeEdits=0,quoted=null,quoting=null,asked=0;
  // The bank owner: "We now register an incoming transfer so AVISPay PLC is the receiver", and "There is missing a function: Debit.
  // This is when we have authorisation for debiting an external connected account".
- let direction='OUTGOING',registered=false,converted=null;
+ let direction='OUTGOING',registered=false,converted=null,clearing=null;
  // Transact (the bank owner: "When the transaction is filled, then add a button for press Transact for the transaction executed"):
  // the message as it passed Validate XML (passed, its edit), the Peer Server chosen above it, 4-Eyes, and what became of it.
  let passed=-1,peer=null,fourEyes=false,transacted=null;
@@ -73,7 +74,11 @@ export function createFinComposer({root=document,request,view=root.defaultView||
  function paintState(){
   state.textContent=registered?closed():draft?(dirty?'Draft · changes not saved':'Draft saved · revision '+draft.revision):(dirty?'New message · not saved':'New message');
   list.value=draft?.draftId||'';
+  paintAdvice();
  }
+ // The transaction advice (Slip) can be printed once a draft is open; the NOSTRO clearing is run by hand while a purchase's money
+ // waits on its Suspense account (the bank owner: "until the clearing is at the NOSTRO is executed").
+ function paintAdvice(){slipButton.hidden=!draft?.draftId;clearNostro.hidden=!(clearing&&clearing.status==='PENDING');}
  // Transact works an outgoing message or a Debit that passed Validate XML as it stands, with its Common or Suspense account and its
  // NOSTRO chosen, to a Peer Server chosen; PIN 1 and PIN 2 while 4-Eyes is on.
  function paintTransact(){
@@ -112,7 +117,8 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   rateRow.hidden=!shown;if(!shown)return;
   rateRow.dataset.state=quoted.error?'error':'live';
   rateRow.textContent=quoted.error||'1 '+quoted.currency+' = '+balance(quoted.rate,8)+' '+quoted.asset+' · '+quoted.source
-   +(quoted.quantity?' · '+balance(quoted.amount)+' '+quoted.currency+' → '+european(quoted.quantity)+' '+quoted.asset:'');
+   +(quoted.quantity?' · '+balance(quoted.amount)+' '+quoted.currency+' → '+european(quoted.quantity)+' '+quoted.asset:'')
+   +(quoted.gas&&quoted.gas.amount?' · gas '+european(quoted.gas.amount)+' '+quoted.currency+' (our node)':quoted.gas&&quoted.gas.source&&!quoted.gas.amount?' · gas: '+quoted.gas.source:'');
  }
  async function requote(){
   view.clearTimeout(quoting);quoting=null;
@@ -136,8 +142,13 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   if(!converter)selection={...selection,tokenWalletId:''};
   paintChoices();changed();
  });
+ // The "+" wallet, the accounts and the Bank Fee chosen are remembered for the peers' transfers bought at once (the bank owner:
+ // "Switch on the fee selector" - the % drives the automatic purchase too, src/fin-terminal.mjs, rememberIncoming).
+ function rememberIncoming(){if(direction==='OUTGOING')return;void request('POST','/api/fin-terminal/incoming-wallet',
+  {tokenWalletId:selection.tokenWalletId||null,bookingAccountId:selection.bookingAccountId||null,nostroAccountId:selection.nostroAccountId||null,
+   bankFeeBps:fee?Number(fee):null}).catch(()=>{});}
  // The bank fee is kept with the draft; the message stays as it is written.
- feeInput.addEventListener('change',()=>{fee=feeInput.value;feeEdits++;dirty=true;refused=null;feeInput.removeAttribute('aria-invalid');paintState();paintConverter();});
+ feeInput.addEventListener('change',()=>{fee=feeInput.value;feeEdits++;dirty=true;refused=null;feeInput.removeAttribute('aria-invalid');paintState();paintConverter();rememberIncoming();});
  const charged=()=>direction!=='OUTGOING'&&fee?{bankFeeBps:Number(fee)}:{};
  const feeOf=kept=>Number.isInteger(kept?.bankFeeBps)?String(kept.bankFeeBps):'';
  // Switched on, the FIAT Converter needs its "+" wallet: the money is not booked as cash instead.
@@ -230,8 +241,7 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   selection={...selection,[name]:select.value};
   // The bank owner: "This must be an automatic, instant a purchase of AG or converted selected crypto" - the "+" wallet and the
   // accounts beside it are kept for the peers' transfers converted at once (src/fin-terminal.mjs, rememberIncoming).
-  if(direction!=='OUTGOING')void request('POST','/api/fin-terminal/incoming-wallet',{tokenWalletId:selection.tokenWalletId||null,
-   bookingAccountId:selection.bookingAccountId||null,nostroAccountId:selection.nostroAccountId||null}).catch(()=>{});
+  if(direction!=='OUTGOING')rememberIncoming();
   const fill=select.value&&fills[name](select.value);
   if(fill||Object.keys(clear).length){form={...form,...clear,...fill};paint();broken=null;write();}
   changed();
@@ -346,7 +356,7 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   if(broken)throw Object.assign(new Error('XML: '+broken),{code:'FIN_MESSAGE_INVALID'});
   walletChosen();
   const at=edits,typed=feeEdits,{draft:kept}=await request('POST','/api/fin-terminal/incoming',{form,selection,...charged(),...(draft?{draftId:draft.draftId,revision:draft.revision}:{})});
-  draft={draftId:kept.draftId,revision:kept.revision};registered=kept.registered===true;converted=kept.conversion||null;
+  draft={draftId:kept.draftId,revision:kept.revision};registered=kept.registered===true;converted=kept.conversion||null;clearing=kept.clearing||null;
   if(edits===at){form=whole(kept.form);selection=chosen(kept.selection);converter=!!selection.tokenWalletId;if(feeEdits===typed)fee=feeOf(kept);dirty=false;paint();paintChoices();xml.value=kept.xml;show('passed','XSD: PASSED');}
   await listDrafts();paintState();paintDirection();
  }
@@ -361,7 +371,7 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   const at=edits,typed=feeEdits,to=peer;let result;
   try{result=await request('POST','/api/fin-terminal/peers/'+encodeURIComponent(to)+'/transact',body);}
   catch(error){if(['FIN_PIN','FIN_PIN_MISSING'].includes(error?.code))onRefused();throw error;}
-  const kept=result.draft;draft={draftId:kept.draftId,revision:kept.revision};registered=kept.registered===true;converted=kept.conversion||null;
+  const kept=result.draft;draft={draftId:kept.draftId,revision:kept.revision};registered=kept.registered===true;converted=kept.conversion||null;clearing=kept.clearing||null;
   transacted=kept.transacted||result.wire?.status||result.debit?.status||null;
   if(edits===at){form=whole(kept.form);selection=chosen(kept.selection);converter=!!selection.tokenWalletId;if(feeEdits===typed)fee=feeOf(kept);dirty=false;paint();paintChoices();xml.value=kept.xml;show('passed','XSD: PASSED');}
   await listDrafts();paintState();paintDirection();onTransacted(to,result);
@@ -369,13 +379,13 @@ export function createFinComposer({root=document,request,view=root.defaultView||
  const chosen=kept=>Object.fromEntries(CHOICES.map(name=>[name,typeof kept?.[name]==='string'?kept[name]:'']));
  function start(){
   form=blankForm(new Date());selection=noChoice();draft=null;dirty=false;broken=null;refused=null;direction='OUTGOING';registered=false;converted=null;
-  converter=false;fee='';quoted=null;
+  converter=false;fee='';quoted=null;clearing=null;
   passed=-1;transacted=null;preselect();clearAmount();paint();paintChoices();write();show('unchecked','XSD: not checked');paintState();paintDirection();
  }
  async function open(draftId){
   const {draft:loaded}=await request('GET','/api/fin-terminal/drafts/'+encodeURIComponent(draftId));
   form=whole(loaded.form);selection=chosen(loaded.selection);draft={draftId:loaded.draftId,revision:loaded.revision};dirty=false;broken=null;refused=null;
-  direction=['INCOMING','DEBIT'].includes(loaded.direction)?loaded.direction:'OUTGOING';registered=loaded.registered===true;converted=loaded.conversion||null;
+  direction=['INCOMING','DEBIT'].includes(loaded.direction)?loaded.direction:'OUTGOING';registered=loaded.registered===true;converted=loaded.conversion||null;clearing=loaded.clearing||null;
   converter=!!selection.tokenWalletId;fee=feeOf(loaded);quoted=null;
   passed=-1;transacted=loaded.transacted||null;clearAmount();paint();paintChoices();xml.value=loaded.xml;paintState();paintDirection();track();await check();
  }
@@ -400,6 +410,20 @@ export function createFinComposer({root=document,request,view=root.defaultView||
  keep.addEventListener('click',()=>void act(async()=>{await save();await check();},keep));
  validate.addEventListener('click',()=>void act(check,validate));
  register.addEventListener('click',()=>void act(registerIncoming,register));
+ slipButton.addEventListener('click',async()=>{
+  if(!draft?.draftId)return;
+  try{
+   const response=await view.fetch('/api/fin-terminal/drafts/'+encodeURIComponent(draft.draftId)+'/slip',{credentials:'same-origin',cache:'no-store'});
+   if(!response.ok)throw new Error('SLIP');
+   const url=view.URL.createObjectURL(await response.blob()),link=root.createElement('a');
+   link.href=url;link.download='FIN-ADVICE.pdf';root.body.append(link);link.click();link.remove();view.setTimeout(()=>view.URL.revokeObjectURL(url),10000);
+  }catch{show('error','The slip could not be made.');}
+ });
+ clearNostro.addEventListener('click',()=>void act(async()=>{
+  if(!draft?.draftId)return;
+  const {draft:updated}=await request('POST','/api/fin-terminal/nostro-clearing',{draftId:draft.draftId});
+  clearing=updated.clearing||null;converted=updated.conversion||converted;paintState();await listDrafts();
+ },clearNostro));
  transact.addEventListener('click',()=>{if(!transact.disabled)void act(transactMessage,transact);});
 
  // The live rate is read again every 15 seconds while it is shown, as Tab 2's converter reads its rates.
