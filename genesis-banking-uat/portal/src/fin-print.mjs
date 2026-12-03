@@ -114,7 +114,8 @@ export function sessionProtocol({peer,rows,printedAt=new Date()}){
  // session message as its MT999); otherwise its session text, or the values of its frame with the tags taken out - so no angle
  // brackets are printed (the bank owner: "containing the actual message including the financial message ...", "remove all the > and the <").
  const readable=r=>{
-  if(r.fin)return readableFin(r.fin);
+  // The plain-language reading must never stop the proof from printing: a message it cannot read falls back to its own text.
+  if(r.fin){try{return readableFin(r.fin);}catch{return String(r.fin);}}
   if(r.event_text)return String(r.event_text);
   const body=String(r.content||'').replace(/<\?xml[^>]*\?>/g,'').replace(/<[^>]*>/g,' ').replace(/[ \t]+/g,' ').trim();
   return body||'(no content)';
@@ -128,6 +129,11 @@ export function sessionProtocol({peer,rows,printedAt=new Date()}){
   if(last&&last.sig===sig){last.count++;last.r=r;}else seen.push({sig,count:1,r});
  }
  for(const {r,count} of seen){
+  // One message that cannot be laid out never stops the whole proof from printing (the bank owner: "The protocol proof could not be
+  // made" - it must always be printable); it is shown as a short note instead.
+  try{renderMessage(r,count);}catch{lines.push('-'.repeat(92),'#'+String(r.sequence).padStart(6,'0')+'   (message could not be laid out)','');}
+ }
+ function renderMessage(r,count){
   // One space between the words, the column kept straight by padding at the end, not between them (the bank owner: "not making
   // unnecessary space between words in a text line").
   const seq=String(r.sequence).padStart(6,'0'),dir=(r.direction==='IN'?'IN (received)':'OUT (sent)').padEnd(13);
