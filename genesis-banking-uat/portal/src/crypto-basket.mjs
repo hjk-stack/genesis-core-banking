@@ -19,6 +19,16 @@ const admin=a=>{if(!a?.admin||!a.id||a.customerUserId)fault('FORBIDDEN',null,403
 const integer=(v,max,field)=>{if(!Number.isInteger(v)||v<0||v>max)fault('INVALID_FIELD',field);return v;};
 const sameQty=(a,b)=>money(a)===money(b);
 const lines=(order,from,to)=>[entry(from,'DEBIT',order.quantity),entry(to,'CREDIT',order.quantity)];
+// AVISPay PLC's own back-office cash accounts, where a bank administrator's purchase is paid from and held: the Common and the
+// Suspense accounts (the bank owner: "the selector from where to pay must be in the back office the common, the suspense or any
+// account that belongs to treasury as AVISPay is the treasury system"). Fiat funding accounts with an active ABIQ identifier.
+const PAY_FROM_OWNERS=['COMMON_POOL','SUSPENSE_INBOUND','SUSPENSE_OUTBOUND','SUSPENSE_CARD_FX'];
+const treasuryCashSql=`SELECT a.account_id,a.owner_type,a.currency_code,b.abiq_iban,
+ COALESCE(a.display_name,CASE WHEN a.owner_type='COMMON_POOL' THEN 'Common Account' ELSE 'Suspense Account' END) AS label,
+ (a.available_balance-a.locked_balance)::text AS available
+ FROM avis_core_v2.ledger_accounts a JOIN avis_core_v2.abiq_account_identifiers b ON b.ledger_account_id=a.account_id
+ WHERE a.owner_type=ANY($1::text[]) AND a.wallet_scope='FUNDING' AND a.account_category='LIABILITY'
+  AND a.network IS NULL AND b.status='ACTIVE' AND a.sub_account_code LIKE 'MANAGED:%'`;
 // Buyers never see the price provider's name. The bank owner: "Remove MetaMask text as this is internally".
 export const BASKET_MESSAGES={
  METAMASK_PRICE:'The live price could not be refreshed. Request a new quote.',BASKET_PRICE:'A treasury price is required for this asset and currency.',BASKET_WALLET:'Select an accepted wallet with sufficient available funds.',BASKET_METHOD:'Select a payment method offered for this order.',BASKET_SESSION:'Open Purchase crypto from your AVISPay wallet.',BASKET_ORDER:'Open the order from its AVISPay checkout.',
@@ -184,7 +194,9 @@ export class CryptoBasket {
   // The Suspense wallets a purchase is booked into, by name (src/crypto-suspense.mjs): the bank's own, picked only in a bank
   // administrator's Purchase window (its buyer the bank); none for a security bought into its wallet.
   const suspense=await this.#bankWindow(this.pool,session)?await suspenseWallets(this.pool):[];
-  return {suspenseWallets:suspense.map(w=>({id:w.wallet_id,asset:w.currency_code,reference:w.reference})),assets,wallets:funds.map(w=>({id:w.account_id,asset:w.asset,network:w.network,available:w.spendable})),offers:offers.filter(r=>Number(r.available)>0).map(r=>({id:r.offer_id,asset:r.asset,network:r.network,fiat:r.fiat,available:r.available})),cardCurrencies:card.map(r=>r.fiat),transferMethods:routes.map(r=>({fiat:r.fiat,method:transferMethod(r.protocol)})),orders};
+  // The back-office accounts a bank administrator's AVISPay-account purchase may be paid from (src/crypto-basket.mjs treasuryPayment).
+  const payFrom=await this.#bankWindow(this.pool,session)?(await this.pool.query(treasuryCashSql+" AND a.currency_code IN ('EUR','USD','GBP','CHF') ORDER BY a.owner_type,a.currency_code,b.abiq_iban",[PAY_FROM_OWNERS])).rows:[];
+  return {suspenseWallets:suspense.map(w=>({id:w.wallet_id,asset:w.currency_code,reference:w.reference})),payFromAccounts:payFrom.map(a=>({id:a.account_id,label:a.label,currency:a.currency_code,available:a.available})),assets,wallets:funds.map(w=>({id:w.account_id,asset:w.asset,network:w.network,available:w.spendable})),offers:offers.filter(r=>Number(r.available)>0).map(r=>({id:r.offer_id,asset:r.asset,network:r.network,fiat:r.fiat,available:r.available})),cardCurrencies:card.map(r=>r.fiat),transferMethods:routes.map(r=>({fiat:r.fiat,method:transferMethod(r.protocol)})),orders};
  }
  async quote(token,input){
   if(!uuid(input.requestKey)||!['ACCOUNT','CARD','WIRE','INTERBANK','CRYPTO'].includes(input.method)||!currencies.has(input.fiat))fault('INVALID_FIELD','method');
@@ -258,7 +270,9 @@ export class CryptoBasket {
   return this.providerSession(r);}
  async reserve(db,r){
   if(r.status!=='QUOTED'||new Date(r.expires_at)<=new Date())reject('BASKET_REVIEW');
-  if(String(r.buyer_id)===r.terms.seller)reject('BASKET_SELF');
+  // A buyer may not buy from its own offer, except the bank itself buying its own AG or AGi into Suspense: AVISPay is the treasury and
+  // the coins are its own assets (the bank owner: "the AGs its our own assets and we pay ourselves"). Only this self-purchase is allowed.
+  if(String(r.buyer_id)===r.terms.seller&&!(own(r.asset)&&String(r.buyer_id)===await bankHolder(db)))reject('BASKET_SELF');
   // Lock the stock before checking spendable units. Moving them into escrow also protects
   // this reservation from every other wallet action, including a simultaneous withdrawal.
   await db.query('SELECT account_id FROM '+S+'ledger_accounts WHERE account_id=$1 FOR UPDATE',[r.terms.stock]);
@@ -300,8 +314,23 @@ export class CryptoBasket {
    if(!r||!['ACCOUNT','CRYPTO'].includes(r.method))reject('BASKET_ORDER',null,404);
    if(r.status==='PAID')return {id:r.order_id,status:r.status,journalId:r.settlement_journal};
    if(r.terms?.total!==input.total||r.method==='CRYPTO'&&(r.terms.pay.walletId!==input.walletId||r.terms.pay.quantity!==input.quantity))reject('BASKET_REVIEW');
-   const source=r.method==='CRYPTO'?await this.tender.paymentLines(db,buyer,r.terms.pay,r.terms.seller):await this.core.userFunding(db,buyer,r.fiat);
+   const source=r.method==='CRYPTO'?await this.tender.paymentLines(db,buyer,r.terms.pay,r.terms.seller)
+    :input.sourceAccountId!=null&&input.sourceAccountId!==''?await this.treasuryPayment(db,r,buyer,input.sourceAccountId)
+    :await this.core.userFunding(db,buyer,r.fiat);
    await this.reserve(db,r);return this.settle(db,r,source);});}
+ // A bank administrator's AVISPay-account purchase paid from a chosen back-office account (the bank owner: "Common purchase direct AG
+ // and payment landing in Suspense as it is to wait on NOSTRO clearing"): the whole payment is debited from that account and credited
+ // into the registered Suspense cash account, where it waits for the NOSTRO clearing; the coins go to the Suspense wallet as every
+ // purchase does, and the bank fee and gas are calculated on clearing. Only the bank's own Purchase window (buyer AVISPay PLC) pays so.
+ async treasuryPayment(db,r,buyer,sourceAccountId){
+  if(!uuid(sourceAccountId))fault('INVALID_FIELD','sourceAccountId');
+  if(String(buyer)!==await bankHolder(db))reject('BASKET_ORDER',null,404);
+  const from=(await db.query(treasuryCashSql+' AND a.account_id=$2 AND a.currency_code=$3',[PAY_FROM_OWNERS,sourceAccountId,r.fiat])).rows[0];
+  if(!from)reject('BASKET_METHOD','sourceAccountId');
+  const held=(await db.query(treasuryCashSql+" AND a.owner_type='SUSPENSE_INBOUND' AND a.currency_code=$2 ORDER BY a.account_id LIMIT 1",[PAY_FROM_OWNERS,r.fiat])).rows[0];
+  if(!held)reject('BASKET_METHOD','suspense');
+  return [entry(from.account_id,'DEBIT',r.terms.total),entry(held.account_id,'CREDIT',r.terms.total)];
+ }
  async release(db,r,status){
   if(r.settlement_journal||!['RESERVED','CARD_OPEN','AWAITING_TRANSFER'].includes(r.status))return;
   const escrow=await this.core.networkAccount(db,'MARKETPLACE_ESCROW',r.asset,r.network,'CRYPTO_BASKET');

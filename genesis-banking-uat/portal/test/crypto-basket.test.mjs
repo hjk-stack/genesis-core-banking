@@ -230,6 +230,51 @@ test('AG and AGi are purchased from the AVIS treasury at 1 Swiss franc each, in 
  await assert.rejects(engine.quote(bank,{requestKey:key(),asset:'AG',network:'ETHEREUM',quantity:'1',fiat:'CHF',method:'ACCOUNT',suspenseWallet:'mandate'}),error=>error.code==='INVALID_FIELD');
 });
 
+// The bank owner buys AG for the bank itself from a back-office account: "Common purchase direct AG and payment landing in Suspense
+// as it is to wait on NOSTRO clearing". A bank administrator's AVISPay-account purchase names which back-office account pays (the bank
+// owner: "the selector from where to pay must be in the back office the common, the suspense or any account that belongs to treasury
+// as AVISPay is the treasury system"); the whole payment is debited there and held in the registered Suspense cash account, not paid to
+// the treasury proceeds account, while the AG goes to the Suspense wallet as every purchase does.
+test('a bank administrator pays an AVISPay-account purchase from a chosen back-office account and the whole payment is held in the Suspense cash account',async()=>{
+ const {ensureLedgerAbiq}=await import('../src/avispay-core-accounts.mjs');
+ const balance=async id=>Number((await db.query('SELECT available_balance FROM avis_core_v2.ledger_accounts WHERE account_id=$1',[id])).rows[0].available_balance);
+ // AVISPay PLC's own Common and Suspense back-office EUR accounts, each with an ABIQ identifier; the Common account is funded.
+ const common=await core.system(db,'COMMON_POOL','EUR','MANAGED:'+key());await ensureLedgerAbiq(db,common);
+ const held=await core.system(db,'SUSPENSE_INBOUND','EUR','MANAGED:'+key());await ensureLedgerAbiq(db,held);
+ await core.post(db,admin,key(),'FIXTURE_CASH','fund common',[entry(await core.system(db,'CORRESPONDENT_NOSTRO','EUR','TEST','ASSET'),'DEBIT','100'),entry(common,'CREDIT','100')]);
+ // The bank buys its own AG from its own treasury (the bank owner: "the AGs its our own assets and we pay ourselves"); with no purchase
+ // fee the whole counter-value lands in Suspense. AG is priced from 1 Swiss franc at the day's ECB rate, whatever the offer's unit price.
+ await db.query("UPDATE avis_core_v2.crypto_asset_networks SET approved=true,verified_at=now(),decimals=18 WHERE network='ETHEREUM' AND asset_id IN (SELECT asset_id FROM avis_core_v2.crypto_assets WHERE currency_code='AG')");
+ const treasury=await core.networkAccount(db,'USER','AG','ETHEREUM','CRYPTO','1');
+ await core.post(db,admin,key(),'FIXTURE_AG_TREASURY','stock',[entry(await core.networkAccount(db,'HOT_WALLET','AG','ETHEREUM','TEST_AG2'),'DEBIT','50'),entry(treasury,'CREDIT','50')]);
+ await db.query('INSERT INTO avis_core_v2.crypto_sale_offers(offer_id,stock_account_id,proceeds_account_id,unit_price) VALUES($1,$2,$3,1)',[key(),treasury,await core.userFunding(db,'1','EUR')]);
+ await engine.setPolicy(admin,{markupBps:0,participationBps:0},key());
+ // The bank window lists the back-office accounts to pay from; a customer's window is never sent any.
+ const {token}=await engine.start(admin,'https://bank.example.test'),state=await engine.state(token);
+ assert.ok(state.payFromAccounts.some(a=>a.id===common&&a.currency==='EUR'),'the Common account is offered');
+ assert.ok(state.payFromAccounts.some(a=>a.id===held),'the Suspense account is offered');
+ const guard=await core.openCustomer(admin,{fullName:'Pay-from guard',accountType:'PERSONAL',currencies:['EUR']},key());
+ assert.deepEqual((await engine.state((await engine.start({id:'customer-payfrom',customerUserId:guard.userId})).token)).payFromAccounts,[]);
+ // Buy AG, paid from Common. With no fee the whole counter-value moves from Common into the Suspense cash account; the AG into the Suspense wallet.
+ const quote=await engine.quote(token,{requestKey:key(),asset:'AG',network:'ETHEREUM',quantity:'10',fiat:'EUR',method:'ACCOUNT'});
+ assert.equal(quote.fee,'0.00');
+ const suspenseWallet=await suspenseAccount(db,{currency:'AG',network:'ETHEREUM'});
+ const before=[await balance(common),await balance(held),await balance(suspenseWallet)];
+ assert.equal((await engine.confirmAccount(admin,{id:quote.id,total:quote.total,sourceAccountId:common})).status,'PAID');
+ assert.equal((before[0]-await balance(common)).toFixed(2),quote.total,'the whole payment left the Common account');
+ assert.equal((await balance(held)-before[1]).toFixed(2),quote.total,'and is held in the Suspense cash account');
+ assert.equal(await balance(suspenseWallet)-before[2],10,'the AG is in the Suspense wallet');
+ // The settlement journal's cash side is exactly debit Common, credit the Suspense cash account - the treasury proceeds account is not paid now.
+ const journal=(await db.query('SELECT settlement_journal FROM avis_core_v2.crypto_basket_orders WHERE order_id=$1',[quote.id])).rows[0].settlement_journal;
+ const cash=(await db.query("SELECT a.account_id,e.direction,e.amount::numeric(38,2)::text AS amount FROM avis_core_v2.ledger_entries e JOIN avis_core_v2.ledger_accounts a USING(account_id) WHERE e.journal_id=$1 AND a.network IS NULL ORDER BY e.direction DESC",[journal])).rows;
+ assert.deepEqual(cash.map(c=>[c.account_id,c.direction,c.amount]),[[common,'DEBIT',quote.total],[held,'CREDIT',quote.total]]);
+ // A customer may not pay from a back-office account even if the id is supplied.
+ const other=await core.openCustomer(admin,{fullName:'No treasury pay',accountType:'PERSONAL',currencies:['EUR']},key()),otherBuyer={id:'customer-no-treasury',customerUserId:other.userId};
+ await core.post(db,admin,key(),'FIXTURE_CASH','test',[entry(await core.system(db,'CORRESPONDENT_NOSTRO','EUR','TEST','ASSET'),'DEBIT','50'),entry(await core.userFunding(db,other.userId,'EUR'),'CREDIT','50')]);
+ const theirs=await engine.start(otherBuyer),theirQuote=await engine.quote(theirs.token,{requestKey:key(),asset:'AG',network:'ETHEREUM',quantity:'1',fiat:'EUR',method:'ACCOUNT'});
+ await assert.rejects(engine.confirmAccount(otherBuyer,{id:theirQuote.id,total:theirQuote.total,sourceAccountId:common}),/BASKET_ORDER/);
+});
+
 test('a security wallet purchase session binds the quote and settlement to its Solana custody account',async()=>{
  const {cryptoLedgerAccount}=await import('../src/crypto/rolling-ledger.mjs');
  const currency='AVRT-20261129-123ABC',assetId='rolling:'+currency;

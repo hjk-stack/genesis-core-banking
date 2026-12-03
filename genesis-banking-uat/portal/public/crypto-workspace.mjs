@@ -546,13 +546,14 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
     <div class="crypto-purchase-amount"><label>Quantity<input data-purchase-quantity inputmode="decimal" pattern="${EUROPEAN_PATTERN}" autocomplete="off" maxlength="37" aria-label="Quantity"></label><label>Amount<input data-purchase-budget inputmode="decimal" pattern="${EUROPEAN_PATTERN}" autocomplete="off" maxlength="25" aria-label="Amount to pay"></label><label>Pay in<select data-purchase-fiat aria-label="Pay in">${['EUR','USD','GBP','CHF'].map(f=>`<option>${f}</option>`).join('')}</select></label></div>
     <p class="crypto-purchase-price" data-purchase-price></p></section>
    <section data-purchase-panel hidden><fieldset class="crypto-purchase-methods"><legend>Payment method</legend>${purchaseMethods.map(([value,label],i)=>`<label><input type="radio" name="purchase-method" value="${value}"${i?'':' checked'}>${esc(label)}</label>`).join('')}</fieldset>
-    <label data-purchase-wallet-field hidden>Pay from wallet<select data-purchase-wallet aria-label="Pay from wallet"></select></label></section>
+    <label data-purchase-wallet-field hidden>Pay from wallet<select data-purchase-wallet aria-label="Pay from wallet"></select></label>
+    <label data-purchase-account-field hidden>Pay from account<select data-purchase-account aria-label="Pay from account"></select></label></section>
    <section data-purchase-panel hidden><dl class="crypto-withdraw-summary" data-purchase-summary></dl><p role="status" data-purchase-quote></p></section>
    <section data-purchase-panel hidden><dl class="crypto-withdraw-summary" data-purchase-pay></dl><p role="status" data-purchase-status></p></section>
    <p class="form-error" role="alert" data-purchase-error></p>
    <div class="crypto-inline-actions crypto-withdraw-actions"><button type="button" data-purchase-back>Back</button><button type="button" data-purchase-refresh hidden>Refresh quote</button><button type="submit" class="primary" data-purchase-next>Next</button></div></form>`);
   const at=s=>el.querySelector(s),panels=[...el.querySelectorAll('[data-purchase-panel]')],slot=at('[data-purchase-error]'),next=at('[data-purchase-next]');
-  const asset=at('[data-purchase-asset]'),quantity=at('[data-purchase-quantity]'),budget=at('[data-purchase-budget]'),fiat=at('[data-purchase-fiat]'),wallet=at('[data-purchase-wallet]'),suspense=at('[data-purchase-suspense]');
+  const asset=at('[data-purchase-asset]'),quantity=at('[data-purchase-quantity]'),budget=at('[data-purchase-budget]'),fiat=at('[data-purchase-fiat]'),wallet=at('[data-purchase-wallet]'),account=at('[data-purchase-account]'),suspense=at('[data-purchase-suspense]');
   const method=()=>el.querySelector('input[name=purchase-method]:checked')?.value||'ACCOUNT',selected=()=>state?.assets?.[(asset.value===''?-1:Number(asset.value))];
   // The live unit rate (fiat per coin), kept so the card calculates between the money paid and the coin quantity (the bank owner:
   // "the calculator of the actual change rate ... we are purchased in counter value monies and not crypto"). Typing the Amount fills
@@ -610,6 +611,13 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
    wallet.replaceChildren(...list.map(w=>option(w.id,w.asset+' · '+networkName(w.network)+' · '+amount(w.available))));
    if(list.some(w=>w.id===previous))wallet.value=previous;
    at('[data-purchase-wallet-field]').hidden=method()!=='CRYPTO';
+   // The bank's own Purchase window pays from a back-office account (the bank owner: "the selector from where to pay must be in the
+   // back office the common, the suspense or any account that belongs to treasury"); the payment is held in Suspense until the NOSTRO
+   // clearing. Only the bank window is sent these accounts; a customer's window never is.
+   const payAccounts=(state.payFromAccounts||[]).filter(a=>a.currency===fiat.value),prevAccount=account.value;
+   account.replaceChildren(...payAccounts.map(a=>option(a.id,a.label+' · '+amount(a.available)+' '+a.currency)));
+   if(payAccounts.some(a=>a.id===prevAccount))account.value=prevAccount;
+   at('[data-purchase-account-field]').hidden=!(method()==='ACCOUNT'&&payAccounts.length);
    // The bank's own Purchase window (the bank owner: "The FinTerminal '+ Wallet' and the Purchase window list these wallets"): the
    // Suspense wallet the coins are booked into - the coin's own (SUSPENSE), or one named by hand.
    const named=(state.suspenseWallets||[]).filter(w=>w.asset===selected()?.asset&&w.reference);
@@ -644,7 +652,7 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
    busy=true;paint();
    try{
     if(order.method==='ACCOUNT'||order.method==='CRYPTO'){
-     const r=await api('crypto/basket/confirm',{id:order.id,total:order.total,...(order.pay?{quantity:order.pay.quantity,walletId:order.pay.walletId}:{})});
+     const r=await api('crypto/basket/confirm',{id:order.id,total:order.total,...(order.pay?{quantity:order.pay.quantity,walletId:order.pay.walletId}:{}),...(order.method==='ACCOUNT'&&account.value?{sourceAccountId:account.value}:{})});
      if(!el.isConnected)return;order={...order,status:r.status};showPay();if(r.status==='PAID'){notice?.('Purchase completed');await refreshWallets();}
      return;
     }
