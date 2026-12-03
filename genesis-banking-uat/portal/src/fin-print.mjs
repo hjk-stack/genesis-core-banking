@@ -142,7 +142,7 @@ export function sessionProtocol({peer,rows,printedAt=new Date()}){
   const b=r.booking;
   if(b){
    const done=b.delivered?'process successfully completed':'transmission pending',sent=b.answer==='RJCT'?'answered RJCT (rejected)':'SUCCESSFUL - '+done;
-   lines.push('RECEIVED TRANSFER - SETTLEMENT',row('UETR',b.uetr||'-'));
+   lines.push('Received transfer settlement',row('UETR',b.uetr||'-'));
    if(b.crypto){
     // Converted at once into a Suspense wallet - the coin acquired.
     lines.push(row('Crypto acquired',b.crypto));
@@ -157,9 +157,10 @@ export function sessionProtocol({peer,rows,printedAt=new Date()}){
     if(b.clearing)lines.push(row('NOSTRO clearing',b.clearing));
     lines.push(row('World transmission',sent));
    }else{
-    // Held for the operator: in neither the common account nor the suspense account, subject to the settlement process.
+    // Held for the operator: in neither the common account nor the suspense account, subject to the settlement process. The row is
+    // labelled "Status", not "Settlement", so the word does not repeat the heading (the bank owner: "Don't duplicate headings").
     if(b.nostro)lines.push(row('Receiving NOSTRO',b.nostro));
-    lines.push(row('Settlement',b.answer==='RJCT'?'Transaction rejected':'Transaction held in suspense subject to settlement - '+done));
+    lines.push(row('Status',b.answer==='RJCT'?'Transaction rejected':'Transaction held in suspense subject to settlement - '+done));
    }
    lines.push('');
   }
