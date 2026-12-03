@@ -101,12 +101,27 @@ export function sessionProtocol({peer,rows,printedAt=new Date()}){
   if(last&&last.sig===sig){last.count++;last.r=r;}else seen.push({sig,count:1,r});
  }
  for(const {r,count} of seen){
-  const seq=String(r.sequence).padStart(6,'0'),dir=r.direction==='IN'?'IN  (received)':'OUT (sent)   ';
+  // One space between the words, the column kept straight by padding at the end, not between them (the bank owner: "not making
+  // unnecessary space between words in a text line").
+  const seq=String(r.sequence).padStart(6,'0'),dir=(r.direction==='IN'?'IN (received)':'OUT (sent)').padEnd(13);
   const codes=[r.event_code,...(Array.isArray(r.event_parameters)?r.event_parameters:[])].filter(Boolean).join(' ');
   lines.push('-'.repeat(92),
    '#'+seq+'   '+when(r.created_at)+'   '+dir+'   '+(r.message_type||'message')+'   ['+(r.status||'')+']'+(codes?'   '+codes:'')+(count>1?'   (repeated '+count+' times)':''),'');
   lines.push(...readable(r).split(/\r?\n/));
   lines.push('');
+  // What became of a received transfer, under its message (the bank owner: "missing the receiving common account and the receiving
+  // Nostro account and the acquisition of crypto as has been on screen selected and the world transmission successfully").
+  const b=r.booking;
+  if(b){
+   lines.push('  RECEIVED TRANSFER - BOOKING & SETTLEMENT');
+   if(b.commonAccount)lines.push(row('Receiving common account',b.commonAccount));
+   if(b.nostro)lines.push(row('Receiving NOSTRO',b.nostro));
+   if(b.crypto)lines.push(row('Crypto acquired',b.crypto));
+   if(b.wallet)lines.push(row('Suspense wallet',b.wallet));
+   if(b.clearing)lines.push(row('NOSTRO clearing',b.clearing));
+   if(b.transmission)lines.push(row('World transmission',b.transmission));
+   lines.push('');
+  }
  }
  lines.push('='.repeat(92),'End of protocol  -  AVISPay PLC  -  '+name);
  // No angle brackets anywhere in the printout (the bank owner: "remove all the > and the <").
