@@ -5,6 +5,7 @@
 // (src/fin-listener.mjs) to each peer's whitelisted IP addresses, a peer's own messages and the bank's answers in the stream; while
 // the port is open, nothing is sent out.
 import {european} from './european-number.mjs';
+import {openPdfWindow} from './fin-pdf-window.mjs';
 
 const EVENTS={INIT:'INIT_SESSION',HBT:'HEARTBEAT',END:'END_SESSION'};
 const SENT={SENDING:'SENDING',DELIVERED:'SENT',FAILED:'NOT DELIVERED',UNCERTAIN:'NO RESULT'};
@@ -231,8 +232,9 @@ export function createFinPeer({root=document,request,view=root.defaultView||glob
   try{
    const response=await view.fetch('/api/fin-terminal/peers/'+encodeURIComponent(server.value)+'/protocol',{credentials:'same-origin',cache:'no-store'});
    if(!response.ok)throw new Error('PROTOCOL');
-   const url=view.URL.createObjectURL(await response.blob()),link=root.createElement('a');
-   link.href=url;link.download='FIN-PROTOCOL.pdf';root.body.append(link);link.click();link.remove();view.setTimeout(()=>view.URL.revokeObjectURL(url),10000);
+   // The proof opens in its own free-floating window with a print option, not as a download (the bank owner: "convert into free
+   // floating popup window without address bar ... here must be the print option").
+   openPdfWindow(root,await response.blob(),{title:'Interbank session protocol'});
   }catch{say('The protocol proof could not be made.');}
  });
  addressButton.addEventListener('click',()=>void pressing(addressButton,()=>whitelist(addressInput.value)));
