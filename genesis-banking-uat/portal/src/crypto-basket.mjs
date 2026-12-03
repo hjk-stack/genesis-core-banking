@@ -225,8 +225,17 @@ export class CryptoBasket {
     if(!named||named.currency_code!==asset||!await this.#bankWindow(db,s))reject('BASKET_WALLET','suspenseWallet');
     suspenseWallet=input.suspenseWallet;
    }
-   const rows=(await db.query(offerSql+' AND s.currency_code=$1 AND s.network=$2 AND p.currency_code=$3 AND s.available_balance-s.locked_balance >= $4 AND (l.remaining IS NULL OR l.remaining >= $4) AND (b.issuance_journal IS NULL OR ($5::uuid IS NOT NULL AND s.user_id<>$6)) ORDER BY CASE WHEN b.issuance_journal IS NOT NULL THEN o.unit_price END,o.created_at,o.offer_id LIMIT 1',[asset,network,input.fiat,decimal(qty),s.destination_account,s.buyer_id])).rows;
-   const offer=rows[0],available=offer&&(own(asset)||offer.issuance_journal||policy.markup_bps>0&&offer.gas_minor!==null);
+   // The bank's own Purchase window sells any coin straight from the bank's own wallet - no sale offer, no coin balance, no owner
+   // check (the bank owner: "Remove any offer or any similar does not exist", "There is not credit nothing no balance", "No owner
+   // verification nothing", "The AGs sitting in the wallets", "No default as this must be for all Crypto not for AG only"). The bank's
+   // own coin supply wallet carries the position and may run negative; only the fiat account paid must hold enough (treasuryPayment).
+   const bankWallet=input.method==='ACCOUNT'&&!s.destination_account&&await this.#bankWindow(db,s);
+   let offer=null,available=false,walletSupply=null;
+   if(bankWallet){walletSupply=await this.core.networkAccount(db,'HOT_WALLET',asset,network,'BANK_COIN_SUPPLY');available=true;}
+   else{
+    const rows=(await db.query(offerSql+' AND s.currency_code=$1 AND s.network=$2 AND p.currency_code=$3 AND s.available_balance-s.locked_balance >= $4 AND (l.remaining IS NULL OR l.remaining >= $4) AND (b.issuance_journal IS NULL OR ($5::uuid IS NOT NULL AND s.user_id<>$6)) ORDER BY CASE WHEN b.issuance_journal IS NOT NULL THEN o.unit_price END,o.created_at,o.offer_id LIMIT 1',[asset,network,input.fiat,decimal(qty),s.destination_account,s.buyer_id])).rows;
+    offer=rows[0];available=offer&&(own(asset)||offer.issuance_journal||policy.markup_bps>0&&offer.gas_minor!==null);
+   }
    let bankRoute=null;
    if(bankTransfer(input.method)){
     const routes=(await db.query(transferRoutesSql+' AND b.currency_code=$1 ORDER BY b.bridge_id',[input.fiat])).rows;
@@ -241,19 +250,29 @@ export class CryptoBasket {
     // stock and the account paid. The purchase fee the administrator sets in percent applies to every coin, AG and AGi included
     // (the bank owner: "Purchase of all the coins ... the fees are a % scroller selection", "Fees we nominate manually in %"); a booked
     // security is sold at its registered offer's price.
-    if(available){const booked=Boolean(offer.issuance_journal),external=!own(asset)&&!booked;
-     const fixed=booked?{rate:offer.unit_price,observedAt:offer.offer_time}:external?null:await this.tender.rate(db,{asset,network},input.fiat);
-     terms={...priceBasket({quantity:input.quantity,lotQuantity:offer.lot_quantity,lotCost:offer.cost_minor,unitPrice:fixed?fixed.rate:offer.unit_price,markup:booked?0:policy.markup_bps,cardBps:card?.fee_bps||0,fixedMinor:card?.fixed_minor||0}),
-     markupBps:booked?0:policy.markup_bps,participationBps:external?policy.participation_bps:0,
-     bankRoute,publishableKey:card?.publishable_key||null,stock:offer.stock_account_id,proceeds:offer.proceeds_account_id,seller:String(offer.seller),source:booked?'BOOKED_SECURITY':external?'METAMASK':'TREASURY',suspenseWallet};
-    if(external){
-     const price=await this.pricing.spot(offer,input.fiat);Object.assign(terms,breakdown(input.quantity,offer.lot_quantity,offer.cost_minor,offer.gas_minor,price.rate,policy.markup_bps,card?.fee_bps||0,card?.fixed_minor||0),{marketRate:price.rate,marketTime:price.observedAt});
-    }else Object.assign(terms,{principal:decimal(BigInt(terms.costMinor),2),fee:decimal(BigInt(terms.totalMinor)-BigInt(terms.costMinor),2),marketRate:fixed.rate,marketTime:fixed.observedAt});
-    if(input.method==='CRYPTO'){terms.pay=await this.tender.quote(db,s.buyer_id,input.walletId,terms.totalMinor,input.fiat);if(terms.pay.asset===asset&&terms.pay.network===network)reject('BASKET_WALLET','wallet');}
-    if(input.method==='CARD'&&BigInt(terms.totalMinor)>99999999n)reject('BASKET_METHOD','method');}
-   if(prior){const renewed=(await db.query("UPDATE avis_core_v2.crypto_basket_orders SET status='QUOTED',offer_id=$2,terms=$3,expires_at=now()+interval '60 seconds' WHERE order_id=$1 RETURNING *",[prior.order_id,offer.offer_id,JSON.stringify(terms)])).rows[0];return this.publicOrder(renewed);}
+    if(available){
+     if(walletSupply){
+      // 1:1 at the change rate: AG and AGi 1 Swiss franc each, every other coin its market rate; the administrator's purchase fee %
+      // (if any) applies. Sourced from the bank's own supply wallet, the coin lands in the Suspense wallet.
+      const rate=await this.tender.rate(db,{asset,network},input.fiat);
+      terms={...priceBasket({quantity:input.quantity,unitPrice:rate.rate,markup:policy.markup_bps,cardBps:card?.fee_bps||0,fixedMinor:card?.fixed_minor||0}),
+       markupBps:policy.markup_bps,participationBps:0,bankRoute,publishableKey:card?.publishable_key||null,
+       stock:walletSupply,proceeds:null,seller:null,source:'WALLET',suspenseWallet};
+      Object.assign(terms,{principal:decimal(BigInt(terms.costMinor),2),fee:decimal(BigInt(terms.totalMinor)-BigInt(terms.costMinor),2),marketRate:rate.rate,marketTime:rate.observedAt});
+     }else{const booked=Boolean(offer.issuance_journal),external=!own(asset)&&!booked;
+      const fixed=booked?{rate:offer.unit_price,observedAt:offer.offer_time}:external?null:await this.tender.rate(db,{asset,network},input.fiat);
+      terms={...priceBasket({quantity:input.quantity,lotQuantity:offer.lot_quantity,lotCost:offer.cost_minor,unitPrice:fixed?fixed.rate:offer.unit_price,markup:booked?0:policy.markup_bps,cardBps:card?.fee_bps||0,fixedMinor:card?.fixed_minor||0}),
+      markupBps:booked?0:policy.markup_bps,participationBps:external?policy.participation_bps:0,
+      bankRoute,publishableKey:card?.publishable_key||null,stock:offer.stock_account_id,proceeds:offer.proceeds_account_id,seller:String(offer.seller),source:booked?'BOOKED_SECURITY':external?'METAMASK':'TREASURY',suspenseWallet};
+      if(external){
+       const price=await this.pricing.spot(offer,input.fiat);Object.assign(terms,breakdown(input.quantity,offer.lot_quantity,offer.cost_minor,offer.gas_minor,price.rate,policy.markup_bps,card?.fee_bps||0,card?.fixed_minor||0),{marketRate:price.rate,marketTime:price.observedAt});
+      }else Object.assign(terms,{principal:decimal(BigInt(terms.costMinor),2),fee:decimal(BigInt(terms.totalMinor)-BigInt(terms.costMinor),2),marketRate:fixed.rate,marketTime:fixed.observedAt});
+     }
+     if(input.method==='CRYPTO'){terms.pay=await this.tender.quote(db,s.buyer_id,input.walletId,terms.totalMinor,input.fiat);if(terms.pay.asset===asset&&terms.pay.network===network)reject('BASKET_WALLET','wallet');}
+     if(input.method==='CARD'&&BigInt(terms.totalMinor)>99999999n)reject('BASKET_METHOD','method');}
+   if(prior){const renewed=(await db.query("UPDATE avis_core_v2.crypto_basket_orders SET status='QUOTED',offer_id=$2,terms=$3,expires_at=now()+interval '60 seconds' WHERE order_id=$1 RETURNING *",[prior.order_id,offer?offer.offer_id:null,JSON.stringify(terms)])).rows[0];return this.publicOrder(renewed);}
    const row=(await db.query(`INSERT INTO avis_core_v2.crypto_basket_orders(order_id,session_id,buyer_id,request_key,asset,network,quantity,fiat,method,offer_id,terms,status,tender_wallet,expires_at)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now()+interval '60 seconds') RETURNING *`,[randomUUID(),s.session_id,s.buyer_id,input.requestKey,asset,network,decimal(qty),input.fiat,input.method,available?offer.offer_id:null,terms?JSON.stringify(terms):null,available?'QUOTED':'SOURCING',input.method==='CRYPTO'?input.walletId:null])).rows[0];
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now()+interval '60 seconds') RETURNING *`,[randomUUID(),s.session_id,s.buyer_id,input.requestKey,asset,network,decimal(qty),input.fiat,input.method,offer?offer.offer_id:null,terms?JSON.stringify(terms):null,available?'QUOTED':'SOURCING',input.method==='CRYPTO'?input.walletId:null])).rows[0];
    return this.publicOrder(row);});
  }
  publicOrder(r){return {id:r.order_id,status:r.status,asset:r.asset,network:r.network,quantity:r.quantity,fiat:r.fiat,method:r.method,requestKey:r.request_key,walletId:r.tender_wallet||undefined,pay:r.terms?.pay,principal:r.terms?.principal,fee:r.terms?.fee,total:r.terms?.total,expiresAt:r.expires_at,...(r.status==='AWAITING_TRANSFER'?{transfer:r.terms.bankRoute}:{})};}
@@ -273,6 +292,9 @@ export class CryptoBasket {
   // A buyer may not buy from its own offer, except the bank itself buying its own AG or AGi into Suspense: AVISPay is the treasury and
   // the coins are its own assets (the bank owner: "the AGs its our own assets and we pay ourselves"). Only this self-purchase is allowed.
   if(String(r.buyer_id)===r.terms.seller&&!(own(r.asset)&&String(r.buyer_id)===await bankHolder(db)))reject('BASKET_SELF');
+  // The bank's own-wallet sale has no registered stock to lock or escrow: the bank's supply wallet carries the coin and goes
+  // straight to Suspense at settlement (the bank owner: "There is not credit nothing no balance", "No owner verification nothing").
+  if(r.terms.source==='WALLET'){await db.query("UPDATE avis_core_v2.crypto_basket_orders SET status='RESERVED',expires_at=date_trunc('second',now())+interval '60 minutes' WHERE order_id=$1",[r.order_id]);return;}
   // Lock the stock before checking spendable units. Moving them into escrow also protects
   // this reservation from every other wallet action, including a simultaneous withdrawal.
   await db.query('SELECT account_id FROM '+S+'ledger_accounts WHERE account_id=$1 FOR UPDATE',[r.terms.stock]);
@@ -294,7 +316,8 @@ export class CryptoBasket {
     AND NOT EXISTS(SELECT 1 FROM avis_core_v2.ledger_journals j WHERE j.reverses_journal_id=l.deposit_journal)`,[r.offer_id])).rows[0];
    if(!evidence){await db.query("UPDATE avis_core_v2.crypto_basket_orders SET status='REVIEW' WHERE order_id=$1",[r.order_id]);return {id:r.order_id,status:'REVIEW'};}
   }
-  const escrow=await this.core.networkAccount(db,'MARKETPLACE_ESCROW',r.asset,r.network,'CRYPTO_BASKET');
+  // The bank's own-wallet sale takes the coin from the bank's own supply wallet; every other purchase from the market escrow.
+  const escrow=r.terms.source==='WALLET'?r.terms.stock:await this.core.networkAccount(db,'MARKETPLACE_ESCROW',r.asset,r.network,'CRYPTO_BASKET');
   // A security bought into the security wallet chosen for it (the session's destination) goes there; every other purchase goes into
   // the Suspense wallet chosen for its coin on its blockchain, or the coin's own (the bank owner: "The purchased coins must be end up
   // in a Suspension wallet"), as a booking for the buyer: a bank administrator moves it into the buyer's wallet once cleared, or takes
@@ -314,6 +337,9 @@ export class CryptoBasket {
    if(!r||!['ACCOUNT','CRYPTO'].includes(r.method))reject('BASKET_ORDER',null,404);
    if(r.status==='PAID')return {id:r.order_id,status:r.status,journalId:r.settlement_journal};
    if(r.terms?.total!==input.total||r.method==='CRYPTO'&&(r.terms.pay.walletId!==input.walletId||r.terms.pay.quantity!==input.quantity))reject('BASKET_REVIEW');
+   // The bank's own-wallet purchase is paid from a chosen back-office account (the bank owner: "When there is not enough in account
+   // the booking can't happen"); treasuryPayment checks that account holds enough.
+   if(r.terms?.source==='WALLET'&&(input.sourceAccountId==null||input.sourceAccountId===''))reject('BASKET_METHOD','sourceAccountId');
    const source=r.method==='CRYPTO'?await this.tender.paymentLines(db,buyer,r.terms.pay,r.terms.seller)
     :input.sourceAccountId!=null&&input.sourceAccountId!==''?await this.treasuryPayment(db,r,buyer,input.sourceAccountId)
     :await this.core.userFunding(db,buyer,r.fiat);
@@ -327,12 +353,16 @@ export class CryptoBasket {
   if(String(buyer)!==await bankHolder(db))reject('BASKET_ORDER',null,404);
   const from=(await db.query(treasuryCashSql+' AND a.account_id=$2 AND a.currency_code=$3',[PAY_FROM_OWNERS,sourceAccountId,r.fiat])).rows[0];
   if(!from)reject('BASKET_METHOD','sourceAccountId');
+  // The booking happens only when the account holds enough (the bank owner: "When there is not enough in account the booking can't happen").
+  if((await db.query('SELECT available_balance-locked_balance>=$2::numeric AS ok FROM '+S+'ledger_accounts WHERE account_id=$1',[from.account_id,r.terms.total])).rows[0].ok!==true)reject('INSUFFICIENT_FUNDS','sourceAccountId');
   const held=(await db.query(treasuryCashSql+" AND a.owner_type='SUSPENSE_INBOUND' AND a.currency_code=$2 ORDER BY a.account_id LIMIT 1",[PAY_FROM_OWNERS,r.fiat])).rows[0];
   if(!held)reject('BASKET_METHOD','suspense');
   return [entry(from.account_id,'DEBIT',r.terms.total),entry(held.account_id,'CREDIT',r.terms.total)];
  }
  async release(db,r,status){
   if(r.settlement_journal||!['RESERVED','CARD_OPEN','AWAITING_TRANSFER'].includes(r.status))return;
+  // The bank's own-wallet sale reserved nothing (no escrow): nothing to give back, only the status changes.
+  if(r.terms?.source==='WALLET'){await db.query('UPDATE '+S+'crypto_basket_orders SET status=$2 WHERE order_id=$1',[r.order_id,status]);return;}
   const escrow=await this.core.networkAccount(db,'MARKETPLACE_ESCROW',r.asset,r.network,'CRYPTO_BASKET');
   await this.core.post(db,{id:'system:crypto-basket'},'basket-release:'+r.order_id,'CRYPTO_BASKET_RELEASE',r.order_id,lines(r,escrow,r.terms.stock));
   await db.query('UPDATE '+S+'crypto_basket_lots SET remaining=remaining+$2 WHERE offer_id=$1',[r.offer_id,r.quantity]);
