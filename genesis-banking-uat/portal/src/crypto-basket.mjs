@@ -270,9 +270,9 @@ export class CryptoBasket {
   return this.providerSession(r);}
  async reserve(db,r){
   if(r.status!=='QUOTED'||new Date(r.expires_at)<=new Date())reject('BASKET_REVIEW');
-  // A buyer may not buy from its own offer, except the bank itself buying its own AG or AGi into Suspense: AVISPay is the treasury and
-  // the coins are its own assets (the bank owner: "the AGs its our own assets and we pay ourselves"). Only this self-purchase is allowed.
-  if(String(r.buyer_id)===r.terms.seller&&!(own(r.asset)&&String(r.buyer_id)===await bankHolder(db)))reject('BASKET_SELF');
+  // No self-purchase restriction: the bank and the group are the issuer and buy their own securities (a holder's redemption) and their
+  // own stock, as the regulations require (the bank owner: "these restrictions are not existing and even against the law ... must
+  // purchase ... own securities if a holder required or own stock"). A purchase from one's own offer is allowed.
   // Lock the stock before checking spendable units. Moving them into escrow also protects
   // this reservation from every other wallet action, including a simultaneous withdrawal.
   await db.query('SELECT account_id FROM '+S+'ledger_accounts WHERE account_id=$1 FOR UPDATE',[r.terms.stock]);

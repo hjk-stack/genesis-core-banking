@@ -215,7 +215,7 @@ test('AG and AGi are purchased from the AVIS treasury at 1 Swiss franc each, in 
  const named=await suspenseAccount(db,{currency:'AG',network:'ETHEREUM',walletId:mandate});
  assert.deepEqual((await engine.state(token)).suspenseWallets,[]);
  await assert.rejects(engine.quote(token,{requestKey:key(),asset:'AG',network:'ETHEREUM',quantity:'1',fiat:'CHF',method:'ACCOUNT',suspenseWallet:mandate}),error=>error.code==='BASKET_WALLET'&&error.field==='suspenseWallet');
- // The bank buys from another seller than itself (BASKET_SELF): an institution offering more AG in Swiss francs than the treasury has left.
+ // The bank buys from another institution's offer: one offering more AG in Swiss francs than its own treasury has left.
  const seller=await core.openCustomer(admin,{fullName:'AG seller',accountType:'BUSINESS',currencies:['CHF']},key()),stock=await core.networkAccount(db,'USER','AG','ETHEREUM','CRYPTO',seller.userId);
  await db.query("UPDATE avis_core_v2.sovereign_users SET account_role='INSTITUTION' WHERE user_id=$1",[seller.userId]);
  await core.post(db,admin,key(),'FIXTURE_AG_SELLER','test',[entry(await core.networkAccount(db,'HOT_WALLET','AG','ETHEREUM','TEST_AG'),'DEBIT','30'),entry(stock,'CREDIT','30')]);
