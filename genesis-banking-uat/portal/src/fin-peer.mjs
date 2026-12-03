@@ -478,8 +478,9 @@ export class FinPeers{
   const bookings=await this.terminal.receivedBookings(Object.values(outcome).map(o=>o.uetr));
   const rows=raw.map(r=>{
    const got=r.direction==='IN'&&r.message_type===PACS008?outcome[r.message_id]:null;
-   const booking=got?{...(bookings[got.uetr]||{}),
-    transmission:got.delivered?(got.status==='RJCT'?'answered RJCT (rejected)':'SUCCESSFUL - answered '+(got.status||'')+' to '+(peer.display_name||peer.name||'the sender')):'answer not yet delivered'}:null;
+   // The UETR of the transfer (always printed), what became of it (booked, converted or held) and whether the bank's answer was
+   // delivered to the sender (the world transmission). A transfer with no booking kept is held in suspense all the same.
+   const booking=got?{...(bookings[got.uetr]||{}),uetr:got.uetr,delivered:got.delivered,answer:got.status,peer:peer.display_name||peer.name||'the sender'}:null;
    return {...r,fin:asFin(r),booking};
   });
   return sessionProtocol({peer,rows});

@@ -805,7 +805,10 @@ export class FinTerminal{
   if(!ids.length)return {};
   const rows=(await this.pool.query(SLIP_ROWS+" WHERE d.direction='INCOMING' AND d.uetr=ANY($1::uuid[])",[ids])).rows;
   const out={};
+  // registered: the transfer was booked (into the common account, or - converted - the Suspense wallet); not registered means it is
+  // held for the operator, in neither account (the bank owner: "the transfer was not in common account no in suspens account").
   for(const r of rows)out[r.uetr]={
+   registered:r.registered_at!=null,
    commonAccount:r.cash_display?r.cash_display+(r.cash_owner?' ('+r.cash_owner+')':'')+(r.cash_iban?' - '+r.cash_iban:''):null,
    nostro:r.nostro_institution?r.nostro_institution+(r.nostro_number?' - '+r.nostro_number:''):null,
    crypto:r.asset?four(r.conv_net)+' '+r.asset+(r.asset_name?' ('+r.asset_name+')':'')+(r.tx_hash?' - TX '+String(r.tx_hash).slice(0,18)+'...':''):null,
