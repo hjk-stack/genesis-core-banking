@@ -1,6 +1,7 @@
 import {FIELDS,PACS008,PACS003,COUNTRIES,REPORTING_CODES,blankForm,buildFinMessage,readFinMessage,normalizeForm,newUetr,defaultNostro} from './fin-message.mjs';
 import {balance} from './fin-settlement.mjs';
 import {european,plainNumber} from './european-number.mjs';
+import {openPdfWindow} from './fin-pdf-window.mjs';
 
 // Screen 1 of the FinTerminal (fin-terminal.mjs), the "FIN - ISO 20022 Composer" of the bank owner's specification: the form
 // and its XML kept in step both ways (fin-message.mjs), the XML checked against the official schemas on the server
@@ -415,9 +416,10 @@ export function createFinComposer({root=document,request,view=root.defaultView||
  slipButton.addEventListener('click',()=>void act(async()=>{
   flush();
   const {name,pdf}=await request('POST','/api/fin-terminal/slip',draft?.draftId?{draftId:draft.draftId}:{form,selection,direction});
-  const bytes=Uint8Array.from(view.atob(pdf),c=>c.charCodeAt(0));
-  const url=view.URL.createObjectURL(new Blob([bytes],{type:'application/pdf'})),link=root.createElement('a');
-  link.href=url;link.download=name||'FIN-ADVICE.pdf';root.body.append(link);link.click();link.remove();view.setTimeout(()=>view.URL.revokeObjectURL(url),10000);
+  const bytes=Uint8Array.from(view.atob(pdf),character=>character.charCodeAt(0));
+  // The advice opens in its own free-floating window with a print option, not as a download (the bank owner: "convert into free
+  // floating popup window without address bar ... here must be the print option"; "drafts must be printed").
+  openPdfWindow(root,new Blob([bytes],{type:'application/pdf'}),{title:name?name.replace(/\.pdf$/i,''):'FIN transaction advice'});
  },slipButton));
  clearNostro.addEventListener('click',()=>void act(async()=>{
   if(!draft?.draftId)return;
