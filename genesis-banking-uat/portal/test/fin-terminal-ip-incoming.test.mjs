@@ -132,21 +132,22 @@ test('a peer\'s credit transfer over IP is booked at once on the NOSTRO and AVIS
  await delivered();
 });
 
-test('a transfer the bank cannot book by itself is held for the operator and answered ACTC, nothing booked (the bank owner: "All message type must be accepted"); a UETR naming another payment is refused',async()=>{
+test('a transfer the bank cannot route to a named account is still booked into Suspense; one it cannot settle yet - no NOSTRO in its currency - waits for the operator; a UETR naming another payment is refused',async()=>{
  // Booked with any account number of the debtor's (the bank owner: "Accept all account numbers").
- const before=await balances(),booked=transfer({debtorIban:'0012-345678-90'});
+ const booked=transfer({debtorIban:'0012-345678-90'});
  // A UETR another draft of the terminal has already.
  const taken=transfer();await fin.save(admin,{form:{...taken,senderBic:BANK,receiverBic:PEER}});
- // Its account not the bank's, its bank another's, no account in its currency, or its amount nothing: held, its account chosen by hand
- // ("Suspense or common is a manual selector or Coins it is a manual selector").
- for(const form of [transfer({creditorIban:exampleIban('FR','00000000000000000000999')}),transfer({creditorAgentBic:PEER}),transfer({currency:'USD'}),transfer({amount:'0.00'})]){
-  const [answer]=await exchange([buildFinMessage(form)]);
-  assert.deepEqual([value(answer,'TxSts'),value(answer,'OrgnlUETR')],['ACTC',form.uetr],form.uetr);
-  await delivered();const [kept,sent]=(await rows()).slice(-2);
-  assert.deepEqual([kept.status,sent.event_code],['RECEIVED','ACTC']);
+ // Its creditor's IBAN not an account of the bank, or its bank another's: booked into the Suspense (cash) account at the NOSTRO at
+ // once, never held (the bank owner: "absolute NO transaction [blocked] ... that is Watchdog works").
+ for(const form of [transfer({creditorIban:exampleIban('FR','00000000000000000000999')}),transfer({creditorAgentBic:PEER})]){
+  const start=await balances(),[answer]=await exchange([buildFinMessage(form)]);
+  assert.deepEqual([value(answer,'TxSts'),value(answer,'OrgnlUETR')],['ACSC',form.uetr],form.uetr);
+  assert.deepEqual(await balances(),start.map(figure=>(Number(figure)+1250000).toFixed(2)));
  }
+ // No NOSTRO of the bank in its currency: the bank cannot settle it yet, kept for the operator (ACTC), nothing booked - not a hold by choice.
+ {const start=await balances(),dollars=transfer({currency:'USD'}),[answer]=await exchange([buildFinMessage(dollars)]);
+  assert.deepEqual([value(answer,'TxSts'),value(answer,'OrgnlUETR')],['ACTC',dollars.uetr]);assert.deepEqual(await balances(),start);}
  {const [answer]=await exchange([buildFinMessage(taken)]);assert.deepEqual([value(answer,'TxSts'),value(answer,'Cd')],['RJCT','DUPL']);await delivered();}
- assert.deepEqual(await balances(),before);
  // Booked once, a UETR is not booked again for another amount.
  assert.deepEqual([value((await exchange([buildFinMessage(booked)]))[0],'TxSts'),value((await exchange([buildFinMessage({...booked,amount:'5.00'})]))[0],'Cd')],['ACSC','DUPL']);
  // A batch, and a transfer to another bank: kept as they came and acknowledged.
@@ -157,28 +158,42 @@ test('a transfer the bank cannot book by itself is held for the operator and ans
  await delivered();
 });
 
-test('under MANUAL INTERVENTION a peer\'s transfer is held for the operator and answered ACTC; nothing is booked until the operator registers it',async()=>{
+test('the bank never holds a transfer: under MANUAL INTERVENTION a peer\'s transfer is booked into Suspense at once on the NOSTRO and answered ACSC',async()=>{
  await robotic(false);
  try{
   const form=transfer(),message=buildFinMessage(form),before=await balances();
   const [answer]=await exchange([message]);
-  assert.deepEqual([value(answer,'TxSts'),value(answer,'OrgnlUETR'),value(answer,'Cd')],['ACTC',form.uetr,undefined]);
-  assert.deepEqual(await balances(),before);
-  // Kept as an incoming draft on AVISPay PLC's account and the bank's NOSTRO in euros, not registered.
-  const held=(await fin.drafts(admin)).find(item=>item.uetr===form.uetr),opened=await fin.draft(admin,held.draftId);
-  assert.deepEqual([held.direction,held.registered,held.updatedBy],['INCOMING',false,'listener:EXAMPLE_PEER']);
-  assert.deepEqual(opened.selection,{bookingAccountId:suspense.id,nostroAccountId:nostro.id,tokenWalletId:null});
-  await delivered();const [kept,sent]=(await rows()).slice(-2);
-  assert.deepEqual([kept.event_text,sent.event_code,sent.event_text],['RECEIVED 1250000.00 EUR -> HELD FOR MANUAL INTERVENTION','ACTC','HELD FOR MANUAL INTERVENTION']);
-  assert.match(streamLine((await peers.messages(admin,'EXAMPLE_PEER')).messages.at(-1)),/^>>> .* ANSWER pacs\.002 ACTC SENT \(Seq #\d{6}\) · HELD FOR MANUAL INTERVENTION$/);
-  // Again: held still.
-  assert.equal(value((await exchange([message]))[0],'TxSts'),'ACTC');assert.deepEqual(await balances(),before);
-  // The operator registers it: booked now; delivered again, it is answered as booked.
-  assert.equal((await fin.register(admin,{form:opened.form,selection:opened.selection,draftId:opened.draftId,revision:opened.revision})).registered,true);
+  assert.deepEqual([value(answer,'TxSts'),value(answer,'OrgnlUETR'),value(answer,'Cd')],['ACSC',form.uetr,undefined]);
+  // Booked into the Suspense (cash) account and on the bank's NOSTRO, never parked unbooked (the bank owner: "absolute NO transaction
+  // [blocked]").
   assert.deepEqual(await balances(),before.map(figure=>(Number(figure)+1250000).toFixed(2)));
-  assert.equal(value((await exchange([message]))[0],'TxSts'),'ACSC');
+  const booked=(await fin.drafts(admin)).find(item=>item.uetr===form.uetr),opened=await fin.draft(admin,booked.draftId);
+  assert.deepEqual([booked.direction,booked.registered,booked.updatedBy],['INCOMING',true,'listener:EXAMPLE_PEER']);
+  assert.deepEqual(opened.selection,{bookingAccountId:suspense.id,nostroAccountId:nostro.id,tokenWalletId:null});
+  // Again: answered as booked, booked once.
+  assert.equal(value((await exchange([message]))[0],'TxSts'),'ACSC');assert.deepEqual(await balances(),before.map(figure=>(Number(figure)+1250000).toFixed(2)));
   await delivered();
  }finally{await robotic(true);}
+});
+
+// The bank owner: "Any incoming transfer regardless what is it and from where is coming from and regardless it is coming from an IBAN
+// or account number is automatically accepted and booked into the account what has been selected in the ISO20022. Any restriction
+// must be removed." The stuck 35M named AVISPay PLC's own account, not a Suspense account; the money books straight into the account
+// the message's creditor IBAN names, whichever of the bank's accounts it is, and the back-office Suspense is left untouched. Clearing
+// it on from there is the bank team's job, not the terminal's ("clearing of monies is the banks team job not the Ai job").
+test("a transfer is booked into the account its creditor IBAN names - a holder's own account, not a back-office one - with no restriction",async()=>{
+ const userId=(await new AccountManagement(pool,{directory:{env:{}}}).openCustomer(admin,{fullName:'Example Holder',accountType:'PERSONAL',currencies:['EUR']},randomUUID())).userId;
+ const own=(await pool.query(`SELECT a.account_id,b.abiq_iban FROM avis_core_v2.ledger_accounts a
+  JOIN avis_core_v2.abiq_account_identifiers b ON b.ledger_account_id=a.account_id AND b.status='ACTIVE'
+  WHERE a.user_id=$1::bigint AND a.owner_type='USER' AND a.currency_code='EUR' ORDER BY a.account_id LIMIT 1`,[userId])).rows[0];
+ const form=transfer({creditorName:'Example Holder',creditorIban:own.abiq_iban,amount:'35000000.00'}),before=await balances();
+ const [answer]=await exchange([buildFinMessage(form)]);
+ assert.deepEqual([value(answer,'TxSts'),value(answer,'OrgnlUETR')],['ACSC',form.uetr]);
+ assert.deepEqual([await balance(own.account_id),await balance(nostro.ledger),await balance(suspense.id)],
+  ['35000000.00',(Number(before[0])+35000000).toFixed(2),before[1]]);
+ const draft=(await pool.query('SELECT booking_account_id,nostro_cash_account_id FROM avis_core_v2.fin_terminal_drafts WHERE uetr=$1',[form.uetr])).rows[0];
+ assert.deepEqual([draft.booking_account_id,draft.nostro_cash_account_id],[own.account_id,nostro.id]);
+ await delivered();
 });
 
 // The bank owner: "the nostro is selected by the currency not by the BIC and default we are using Tunisia", and "attention could be
@@ -250,4 +265,21 @@ test('a peer server registered without a NOSTRO, as the FinTerminal\'s register 
  const draft=(await pool.query('SELECT created_by,nostro_cash_account_id FROM avis_core_v2.fin_terminal_drafts WHERE uetr=$1',[form.uetr])).rows[0];
  assert.deepEqual(draft,{created_by:'listener:EXAMPLE_BIC_PEER',nostro_cash_account_id:nostro.id});
  await until(async()=>(await pool.query("SELECT count(*)::int AS n FROM avis_core_v2.fin_terminal_peer_messages WHERE status='SENDING'")).rows[0].n===0,'the answers delivered');
+});
+
+// A transfer that was held before the bank stopped holding - for want of a NOSTRO in its currency - is booked at once into the Suspense
+// (cash) account on that NOSTRO as soon as it is registered, by settleHeldIncoming on startup: the bank never leaves a received transfer
+// unbooked (the bank owner: a held transfer "is not booked still that is a very bad bug").
+test('settleHeldIncoming books a held transfer into Suspense at its NOSTRO once the NOSTRO exists, and does it once',async()=>{
+ const krona=await openIn('SEK'),inKrona=toAccount(krona,{currency:'SEK',amount:'900.00'});
+ const [held]=await exchange([buildFinMessage(inKrona)]);
+ assert.equal(value(held,'TxSts'),'ACTC');
+ assert.deepEqual([(await fin.drafts(admin)).find(item=>item.uetr===inKrona.uetr).direction,(await fin.drafts(admin)).find(item=>item.uetr===inKrona.uetr).registered],['INCOMING',false]);
+ const cash=await cashAccount('Example Nordic NOSTRO','EXMPSESSXXX','NOSTRO-EXAMPLE-SEK','SEK'),nostroLedger=await ledgerOf(cash);
+ assert.ok(await fin.settleHeldIncoming()>=1);
+ assert.deepEqual([await balance(krona.accountId),await balance(nostroLedger)],['900.00','900.00']);
+ assert.equal((await fin.drafts(admin)).find(item=>item.uetr===inKrona.uetr).registered,true);
+ // Idempotent: run again, nothing more is booked for it.
+ await fin.settleHeldIncoming();
+ assert.deepEqual([await balance(krona.accountId),await balance(nostroLedger)],['900.00','900.00']);
 });

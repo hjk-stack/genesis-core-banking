@@ -828,6 +828,9 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const liveMarkets=new LiveMarketFeed({env:process.env});
  createBankServer({pool,authenticate:(u,p)=>authenticateFineract(u,p,process.env.FINERACT_URL),release:process.env.RELEASE_SHA||'local',transferOptions:{tradingMarketFeed:liveMarkets}})
   .listen(Number(process.env.PORT||8080),'0.0.0.0');
+ // The bank never leaves a received transfer unbooked: any transfer that was held before the hold was removed is booked into Suspense
+ // at its NOSTRO at once (src/fin-terminal.mjs settleHeldIncoming). Non-blocking, never delays readiness, idempotent.
+ void new FinTerminal(pool).settleHeldIncoming().then(booked=>{if(booked)console.info(JSON.stringify({operation:'FIN_SETTLE_HELD',booked}));}).catch(error=>console.error(JSON.stringify({operation:'FIN_SETTLE_HELD',code:error.code||'FIN_SETTLE_HELD'})));
  const robotCore=new TradingRobotCore(pool,{tradingMarketFeed:liveMarkets});
  // Independent CoinAPI research ingestion continues while all trading robots are paused.
  // Index values never enter the order dispatcher or ledger.
