@@ -796,6 +796,26 @@ export class FinTerminal{
   return {institution:(row.institution_name||'').trim(),accountName:(row.account_name||'').trim(),bic:(row.bic_code||'').trim(),
    account:(row.iban_or_account_no||'').trim(),currency:row.currency_code||form.currency};
  }
+ // What became of each received transfer, by its UETR, for the session protocol (the bank owner: the printout is "missing the
+ // receiving common account and the receiving Nostro account and the acquisition of crypto as has been on screen selected and the
+ // world transmission successfully"): the AVISPay PLC common account the transfer was credited to and the NOSTRO its cash sits at,
+ // as chosen on the incoming registration; the coin acquired where it was converted at once; and whether its money is cleared.
+ async receivedBookings(uetrs){
+  const ids=[...new Set(uetrs)].filter(uetr=>ID.test(String(uetr)));
+  if(!ids.length)return {};
+  const rows=(await this.pool.query(SLIP_ROWS+" WHERE d.direction='INCOMING' AND d.uetr=ANY($1::uuid[])",[ids])).rows;
+  const out={};
+  // registered: the transfer was booked (into the common account, or - converted - the Suspense wallet); not registered means it is
+  // held for the operator, in neither account (the bank owner: "the transfer was not in common account no in suspens account").
+  for(const r of rows)out[r.uetr]={
+   registered:r.registered_at!=null,
+   commonAccount:r.cash_display?r.cash_display+(r.cash_owner?' ('+r.cash_owner+')':'')+(r.cash_iban?' - '+r.cash_iban:''):null,
+   nostro:r.nostro_institution?r.nostro_institution+(r.nostro_number?' - '+r.nostro_number:''):null,
+   crypto:r.asset?four(r.conv_net)+' '+r.asset+(r.asset_name?' ('+r.asset_name+')':'')+(r.tx_hash?' - TX '+String(r.tx_hash).slice(0,18)+'...':''):null,
+   wallet:r.wallet_ref||null,
+   clearing:r.clearing_at?(r.clearing_cleared_at?'CLEARED at the NOSTRO':'PENDING - awaiting clearing at the NOSTRO'):null};
+  return out;
+ }
  // A transfer taken before is answered as it was - booked or converted, or held - when every field that makes the payment is the
  // same; otherwise its UETR names another payment (review finding: not only the amount, currency and creditor). The NOSTRO it was
  // booked on is the bank's choice, not the message's.

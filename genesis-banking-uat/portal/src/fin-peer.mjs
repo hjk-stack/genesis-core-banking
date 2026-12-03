@@ -464,10 +464,25 @@ export class FinPeers{
    const content=String(r.content||''),sides=r.direction==='IN'?{local_bic:peer.peer_bic,peer_bic:peer.local_bic}:{};
    let out;try{out=isFinMessage(content)?content:asWritten({...peer,...sides,endpoint_url:'fin://print'},content);}catch{out=content;}
    if(out&&!out.includes('<'))return out;
-   return [r.message_type,r.event_code,...(Array.isArray(r.event_parameters)?r.event_parameters:[]),r.event_text].filter(Boolean).join('  ');
+   return [r.message_type,r.event_code,...(Array.isArray(r.event_parameters)?r.event_parameters:[]),r.event_text].filter(Boolean).join(' ');
   };
   // Every message exchanged with the peer, in order - each transaction recorded and printable, not only the last hundred.
-  const rows=(await this.pool.query('SELECT * FROM avis_core_v2.fin_terminal_peer_messages WHERE profile_id=$1 ORDER BY sequence LIMIT 2000',[peer.profile_id])).rows.map(r=>({...r,fin:asFin(r)}));
+  const raw=(await this.pool.query('SELECT * FROM avis_core_v2.fin_terminal_peer_messages WHERE profile_id=$1 ORDER BY sequence LIMIT 2000',[peer.profile_id])).rows;
+  // What became of each received credit transfer, read from the pacs.002 the bank answered with (its parameters hold the UETR,
+  // answer_to names the received message) and from the booking kept under that UETR (the bank owner: the protocol is "missing the
+  // receiving common account and the receiving Nostro account and the acquisition of crypto as has been on screen selected and the
+  // world transmission successfully"). The transmission is successful once the bank's answer was delivered to the sender.
+  const outcome={};
+  for(const r of raw)if(r.direction==='OUT'&&r.message_type===PACS002&&r.answer_to&&Array.isArray(r.event_parameters)&&r.event_parameters[0])
+   outcome[r.answer_to]={uetr:r.event_parameters[0],delivered:r.status==='DELIVERED',status:r.event_code};
+  const bookings=await this.terminal.receivedBookings(Object.values(outcome).map(o=>o.uetr));
+  const rows=raw.map(r=>{
+   const got=r.direction==='IN'&&r.message_type===PACS008?outcome[r.message_id]:null;
+   // The UETR of the transfer (always printed), what became of it (booked, converted or held) and whether the bank's answer was
+   // delivered to the sender (the world transmission). A transfer with no booking kept is held in suspense all the same.
+   const booking=got?{...(bookings[got.uetr]||{}),uetr:got.uetr,delivered:got.delivered,answer:got.status,peer:peer.display_name||peer.name||'the sender'}:null;
+   return {...r,fin:asFin(r),booking};
+  });
   return sessionProtocol({peer,rows});
  }
  // The message is kept before it leaves, then with what became of it: the peer's answer, or why none came. A connector whose

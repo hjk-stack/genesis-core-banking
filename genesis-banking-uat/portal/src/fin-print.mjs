@@ -101,12 +101,41 @@ export function sessionProtocol({peer,rows,printedAt=new Date()}){
   if(last&&last.sig===sig){last.count++;last.r=r;}else seen.push({sig,count:1,r});
  }
  for(const {r,count} of seen){
-  const seq=String(r.sequence).padStart(6,'0'),dir=r.direction==='IN'?'IN  (received)':'OUT (sent)   ';
+  // One space between the words, the column kept straight by padding at the end, not between them (the bank owner: "not making
+  // unnecessary space between words in a text line").
+  const seq=String(r.sequence).padStart(6,'0'),dir=(r.direction==='IN'?'IN (received)':'OUT (sent)').padEnd(13);
   const codes=[r.event_code,...(Array.isArray(r.event_parameters)?r.event_parameters:[])].filter(Boolean).join(' ');
   lines.push('-'.repeat(92),
    '#'+seq+'   '+when(r.created_at)+'   '+dir+'   '+(r.message_type||'message')+'   ['+(r.status||'')+']'+(codes?'   '+codes:'')+(count>1?'   (repeated '+count+' times)':''),'');
   lines.push(...readable(r).split(/\r?\n/));
   lines.push('');
+  // What became of a received transfer, under its message: its UETR, where it went, and whether the world transmission completed (the
+  // bank owner: "UETR is as well missing", "the transfer was not in common account no in suspens account", and "we have to write:
+  // Transaction held in suspense subject to settlement process successfully completed").
+  const b=r.booking;
+  if(b){
+   const done=b.delivered?'process successfully completed':'transmission pending',sent=b.answer==='RJCT'?'answered RJCT (rejected)':'SUCCESSFUL - '+done;
+   lines.push('  RECEIVED TRANSFER - SETTLEMENT',row('UETR',b.uetr||'-'));
+   if(b.crypto){
+    // Converted at once into a Suspense wallet - the coin acquired.
+    lines.push(row('Crypto acquired',b.crypto));
+    if(b.wallet)lines.push(row('Suspense wallet',b.wallet));
+    if(b.nostro)lines.push(row('Receiving NOSTRO',b.nostro));
+    if(b.clearing)lines.push(row('NOSTRO clearing',b.clearing));
+    lines.push(row('World transmission',sent));
+   }else if(b.registered&&b.commonAccount){
+    // Booked into the AVISPay PLC common account at the NOSTRO.
+    lines.push(row('Receiving common account',b.commonAccount));
+    if(b.nostro)lines.push(row('Receiving NOSTRO',b.nostro));
+    if(b.clearing)lines.push(row('NOSTRO clearing',b.clearing));
+    lines.push(row('World transmission',sent));
+   }else{
+    // Held for the operator: in neither the common account nor the suspense account, subject to the settlement process.
+    if(b.nostro)lines.push(row('Receiving NOSTRO',b.nostro));
+    lines.push(row('Settlement',b.answer==='RJCT'?'Transaction rejected':'Transaction held in suspense subject to settlement - '+done));
+   }
+   lines.push('');
+  }
  }
  lines.push('='.repeat(92),'End of protocol  -  AVISPay PLC  -  '+name);
  // No angle brackets anywhere in the printout (the bank owner: "remove all the > and the <").

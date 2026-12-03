@@ -8,7 +8,21 @@ const WIDTH=95,LINES=64,LOGO_H=34,BOTTOM=40,LEAD=12;
 const ASCII={'·':'-','–':'-','—':'-','‘':"'",'’':"'",'“':'"','”':'"','•':'*','…':'...',' ':' ','€':'EUR'};
 const plain=line=>String(line).replace(/\t/g,'    ').replace(/[^\x20-\x7e]/g,char=>ASCII[char]??'?');
 const escaped=line=>plain(line).replace(/[\\()]/g,char=>'\\'+char);
-const wrapped=line=>{const text=plain(line);if(!text.length)return [''];const parts=[];for(let at=0;at<text.length;at+=WIDTH)parts.push(text.slice(at,at+WIDTH));return parts;};
+// A long line wraps at the last space inside the width, so a word is never cut in the middle (the bank owner: "not cutting words
+// in-middle"); a single token longer than the width (a raw FIN frame, a full UETR) still breaks, there being nowhere else. No space
+// is added or stretched - a break only trims the whitespace it broke on (the bank owner: "not making unnecessary space between
+// words in a text line").
+const wrapped=line=>{
+ let rest=plain(line);if(!rest.length)return [''];
+ const parts=[];
+ while(rest.length>WIDTH){
+  let at=rest.lastIndexOf(' ',WIDTH);if(at<=0)at=WIDTH;
+  parts.push(rest.slice(0,at).replace(/\s+$/,''));
+  rest=rest.slice(at).replace(/^\s+/,'');
+ }
+ parts.push(rest);
+ return parts;
+};
 
 // lines: the text; title: the PDF title; logo: {data:Buffer,w,h} drawn on the first page; dark: a black terminal background with
 // light text; bandTitle: an optional heading beside the logo.
