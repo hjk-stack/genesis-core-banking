@@ -1,6 +1,7 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
 import {PGlite} from '@electric-sql/pglite';
 import pg from 'pg';
 import {migrate} from '../src/migrate.mjs';
@@ -72,4 +73,17 @@ test('security receiving wallets are independent, idempotent and cannot overwrit
  assert.equal((await assetReceivingWallet(pool,'1','ETHEREUM','avis-green')).public_address,historical.public_address);
  assert.equal((await core.cryptoSecurityDetails(admin,{cardId:card.card_id})).wallet_public_address,one.public_address);
  await assert.rejects(core.createSecurityWallet({id:'customer',admin:true,customerUserId:'2'},input,key()),/FORBIDDEN/);
+});
+test('089 re-points ETH to the AG/AGi shared address even when ETH already carries its own route',async()=>{
+ // Live case (3 Dec 2026): AG and AGi sit at one Ethereum address (0x5e30…) where the owner delivered ETH for
+ // their network fee, but Receive ETH showed a different, empty address. AGi shares AG's historical receiver here.
+ await pool.query("INSERT INTO avis_core_v2.crypto_asset_wallet_routes(user_id,asset_id,network,address_id) VALUES(1,'avis-green-investment','ETHEREUM',$1) ON CONFLICT (user_id,asset_id,network) DO UPDATE SET address_id=EXCLUDED.address_id",[historical.address_id]);
+ const stray=(await pool.query("INSERT INTO avis_core_v2.user_deposit_addresses(user_id,network,public_address,is_primary) VALUES(1,'ETHEREUM',$1,false) RETURNING *",['0x'+'3'.repeat(40)])).rows[0];
+ await pool.query("INSERT INTO avis_core_v2.crypto_asset_wallet_routes(user_id,asset_id,network,address_id) VALUES(1,'ethereum','ETHEREUM',$1) ON CONFLICT (user_id,asset_id,network) DO UPDATE SET address_id=EXCLUDED.address_id",[stray.address_id]);
+ assert.equal((await assetReceivingWallet(pool,'1','ETHEREUM','ethereum')).public_address,stray.public_address,'ETH starts on the stray address');
+ const keysBefore=(await pool.query('SELECT address_id FROM avis_core_v2.crypto_wallet_keys ORDER BY address_id')).rows;
+ await pool.query(await readFile(new URL('../migrations/089_eth_route_follows_coin_address.sql',import.meta.url),'utf8'));
+ assert.equal((await assetReceivingWallet(pool,'1','ETHEREUM','ethereum')).public_address,historical.public_address,'ETH now follows AG/AGi to their shared address');
+ // The route change creates or moves no signing key.
+ assert.deepEqual((await pool.query('SELECT address_id FROM avis_core_v2.crypto_wallet_keys ORDER BY address_id')).rows,keysBefore);
 });
