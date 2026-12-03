@@ -475,13 +475,19 @@ export class FinPeers{
   const outcome={};
   for(const r of raw)if(r.direction==='OUT'&&r.message_type===PACS002&&r.answer_to&&Array.isArray(r.event_parameters)&&r.event_parameters[0])
    outcome[r.answer_to]={uetr:r.event_parameters[0],delivered:r.status==='DELIVERED',status:r.event_code};
-  const bookings=await this.terminal.receivedBookings(Object.values(outcome).map(o=>o.uetr));
+  // The booking enrichment must never stop the proof from printing: if the lookup fails, the protocol prints without it rather than
+  // not at all (the bank owner, on the whole session proof: "The protocol proof could not be made" - it must always be printable).
+  let bookings={};try{bookings=await this.terminal.receivedBookings(Object.values(outcome).map(o=>o.uetr));}catch{bookings={};}
   const rows=raw.map(r=>{
-   const got=r.direction==='IN'&&r.message_type===PACS008?outcome[r.message_id]:null;
-   // The UETR of the transfer (always printed), what became of it (booked, converted or held) and whether the bank's answer was
-   // delivered to the sender (the world transmission). A transfer with no booking kept is held in suspense all the same.
-   const booking=got?{...(bookings[got.uetr]||{}),uetr:got.uetr,delivered:got.delivered,answer:got.status,peer:peer.display_name||peer.name||'the sender'}:null;
-   return {...r,fin:asFin(r),booking};
+   let fin='';try{fin=asFin(r);}catch{fin=String(r.content||'');}
+   let booking=null;
+   try{
+    // The UETR of the transfer (always printed), what became of it (booked, converted or held) and whether the bank's answer was
+    // delivered to the sender (the world transmission). A transfer with no booking kept is held in suspense all the same.
+    const got=r.direction==='IN'&&r.message_type===PACS008?outcome[r.message_id]:null;
+    booking=got?{...(bookings[got.uetr]||{}),uetr:got.uetr,delivered:got.delivered,answer:got.status,peer:peer.display_name||peer.name||'the sender'}:null;
+   }catch{booking=null;}
+   return {...r,fin,booking};
   });
   return sessionProtocol({peer,rows});
  }
