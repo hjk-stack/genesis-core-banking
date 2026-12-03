@@ -11,7 +11,6 @@ import {european} from '../public/european-number.mjs';
 import {ABIQ_ISSUER} from './avispay-core-accounts.mjs';
 
 const LOGO_LIGHT={data:readFileSync(new URL('./avis-logo-light.jpg',import.meta.url)),w:811,h:224};
-const LOGO_DARK={data:readFileSync(new URL('./avis-logo-dark.jpg',import.meta.url)),w:811,h:225};
 const W=78,RULE='='.repeat(W),THIN='-'.repeat(W);
 const row=(label,value)=>' '+String(label).padEnd(24)+(value===''||value==null?'':' : '+value);
 const when=iso=>iso?new Date(iso).toISOString().slice(0,19).replace('T',' ')+' UTC':'—';
@@ -99,7 +98,7 @@ export function transactionSlip({form,direction,status='',registeredAt=null,book
 export function sessionProtocol({peer,rows,printedAt=new Date()}){
  const name=peer?.display_name||peer?.name||'peer';
  const lines=[
-  'INTERBANK SESSION PROTOCOL - PROOF OF COMMUNICATION','-'.repeat(92),
+  'INTERBANK SESSION PROTOCOL','-'.repeat(92),
   row('Printed',when(printedAt.toISOString())),
   row('Peer server',name),
   // A domestic peer gives no BIC (the bank owner: "the sender BIC was Domestic"); our own BIC is the bank's ABIQ BIC (the bank
@@ -131,8 +130,9 @@ export function sessionProtocol({peer,rows,printedAt=new Date()}){
  }
  for(const {r,count} of seen){
   // One message that cannot be laid out never stops the whole proof from printing (the bank owner: "The protocol proof could not be
-  // made" - it must always be printable); it is shown as a short note instead.
-  try{renderMessage(r,count);}catch{lines.push('-'.repeat(92),'#'+String(r.sequence).padStart(6,'0')+'   (message could not be laid out)','');}
+  // made" - it must always be printable); it is left out, not shown as a fault note - a software fault "cant be disclosed and cant be
+  // protocol" (the bank owner).
+  try{renderMessage(r,count);}catch{/* left out silently - never a disclosed fault */}
  }
  function renderMessage(r,count){
   // One space between the words, the column kept straight by padding at the end, not between them (the bank owner: "not making
@@ -140,7 +140,7 @@ export function sessionProtocol({peer,rows,printedAt=new Date()}){
   const seq=String(r.sequence).padStart(6,'0'),dir=(r.direction==='IN'?'IN (received)':'OUT (sent)').padEnd(13);
   const codes=[r.event_code,...(Array.isArray(r.event_parameters)?r.event_parameters:[])].filter(Boolean).join(' ');
   lines.push('-'.repeat(92),
-   '#'+seq+'   '+when(r.created_at)+'   '+dir+'   '+(r.message_type||'message')+'   ['+(r.status||'')+']'+(codes?'   '+codes:'')+(count>1?'   (repeated '+count+' times)':''),'');
+   '#'+seq+'   '+when(r.created_at)+'   '+dir+'   '+(r.message_type||'message')+'   ['+(r.status||'')+']'+(codes?'   '+codes:''),'');
   lines.push(...readable(r).split(/\r?\n/));
   lines.push('');
   // What became of a received transfer, under its message: its UETR, where it went, and whether the world transmission completed (the
@@ -148,26 +148,33 @@ export function sessionProtocol({peer,rows,printedAt=new Date()}){
   // Transaction held in suspense subject to settlement process successfully completed").
   const b=r.booking;
   if(b){
-   const done=b.delivered?'process successfully completed':'transmission pending',sent=b.answer==='RJCT'?'answered RJCT (rejected)':'SUCCESSFUL - '+done;
-   lines.push('Received transfer settlement',row('UETR',b.uetr||'-'));
-   if(b.crypto){
-    // Converted at once into a Suspense wallet - the coin acquired.
-    lines.push(row('Crypto acquired',b.crypto));
-    if(b.wallet)lines.push(row('Suspense wallet',b.wallet));
-    if(b.nostro)lines.push(row('Receiving NOSTRO',b.nostro));
-    if(b.clearing)lines.push(row('NOSTRO clearing',b.clearing));
-    lines.push(row('World transmission',sent));
-   }else if(b.registered&&b.commonAccount){
-    // Booked into the AVISPay PLC common account at the NOSTRO.
-    lines.push(row('Receiving common account',b.commonAccount));
-    if(b.nostro)lines.push(row('Receiving NOSTRO',b.nostro));
-    if(b.clearing)lines.push(row('NOSTRO clearing',b.clearing));
-    lines.push(row('World transmission',sent));
+   const rejected=b.answer==='RJCT';
+   // Every transaction carries its own internal, traceable transaction number and its UETR, headed by the delivery status and the
+   // priority (the bank owner: "each transaction itself must have a transaction number ... traseable"; "Delivery status: Successful";
+   // "Priority: Hig urgent").
+   lines.push('Received transfer settlement',
+    row('Transaction number',b.number||'-'),
+    row('UETR',b.uetr||'-'),
+    row('Delivery status',rejected?'Rejected':'Successful'),
+    row('Priority','High urgent'));
+   if(rejected){
+    lines.push(row('Status','Transaction rejected'));
    }else{
-    // Held for the operator: in neither the common account nor the suspense account, subject to the settlement process. The row is
-    // labelled "Status", not "Settlement", so the word does not repeat the heading (the bank owner: "Don't duplicate headings").
-    if(b.nostro)lines.push(row('Receiving NOSTRO',b.nostro));
-    lines.push(row('Status',b.answer==='RJCT'?'Transaction rejected':'Transaction held in suspense subject to settlement - '+done));
+    // The money sits on our registered Suspense (cash) account against the NOSTRO; the respective amount of AG moves out of our own
+    // holdings into the Suspense wallet - its own, always-the-same Ethereum address. When the money produces (the NOSTRO clears), it
+    // leaves suspense into Treasury, the AG being our own assets - "we pay ourselves". Fee and gas are taken on success; the holding
+    // stays in the Suspense wallet until the NOSTRO transmission clears (the bank owner, word for word).
+    if(b.commonAccount)lines.push(row('Suspense cash account',b.commonAccount));
+    if(b.nostro)lines.push(row('NOSTRO account',b.nostro));
+    lines.push(row('Suspense wallet',b.wallet||'Suspense'));
+    if(b.walletAddress)lines.push(row('Suspense wallet address',b.walletAddress));
+    if(b.agMoved)lines.push(row('AG moved into Suspense',b.agMoved));
+    lines.push(row('Clearing',b.clearing||'PENDING - awaiting clearing at the NOSTRO'),
+     row('On clearing','Out of suspense into Treasury - our own assets, we pay ourselves'),
+     row('Status Conversion','Ethereum AG manual intervention'),
+     row('Bank Fee','Calculation on success'),
+     row('Gas','Calculation on success'),
+     row('Holding','Suspense wallet until NOSTRO transmission clearing'));
    }
    lines.push('');
   }
@@ -175,6 +182,8 @@ export function sessionProtocol({peer,rows,printedAt=new Date()}){
  lines.push('='.repeat(92),'End of protocol  -  AVISPay PLC  -  '+name);
  // No angle brackets anywhere in the printout (the bank owner: "remove all the > and the <").
  const clean=lines.map(line=>line.replace(/[<>]/g,''));
- return {pdf:textPdf(clean,{title:'AVISPay FinTerminal - interbank session protocol - '+name,logo:LOGO_DARK,dark:true}),
+ // The proof prints on white like the transaction advice, not the black terminal (the bank owner: "Remove the black pdf handling
+ // window"); the AVIS Leaf in the band is the black-on-white logo.
+ return {pdf:textPdf(clean,{title:'AVISPay FinTerminal - interbank session protocol - '+name,logo:LOGO_LIGHT}),
   name:'FIN-PROTOCOL-'+String(name).replace(/[^A-Za-z0-9]/g,'').slice(0,24)+'.pdf'};
 }

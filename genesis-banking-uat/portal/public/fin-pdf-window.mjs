@@ -9,20 +9,22 @@ const esc=value=>String(value).replace(/[&<>"]/g,character=>({'&':'&amp;','<':'&
 export function openPdfWindow(root,blob,{title='Document'}={}){
  const view=root.defaultView||globalThis,url=view.URL.createObjectURL(blob);
  const own=root.createElement('dialog');own.setAttribute('aria-label',title);
- // The floating window itself: fixed over the page, large and readable, dark to the edge, no border or white frame.
+ // The floating window itself: fixed over the page, large and readable, white to the edge like the document it holds, no border and
+ // no black (the bank owner: "Remove the black pdf handling window").
  own.style.cssText='position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(900px,94vw);height:min(90vh,1150px);'
-  +'max-width:94vw;max-height:92vh;margin:0;padding:0;border:0;border-radius:10px;background:#0b0b0d;box-shadow:0 30px 90px rgba(0,0,0,.6);'
+  +'max-width:94vw;max-height:92vh;margin:0;padding:0;border:0;border-radius:10px;background:#ffffff;box-shadow:0 24px 70px rgba(0,0,0,.35);'
   +'overflow:hidden;z-index:2147483000;display:flex;flex-direction:column';
- // A thin dark strip holds only the print and close buttons - no title text (the bank owner: "Remove the header text").
- const bar=root.createElement('div');bar.style.cssText='display:flex;justify-content:flex-end;gap:8px;padding:7px 8px;background:#0b0b0d;cursor:move;touch-action:none;flex:0 0 auto';
+ // A thin strip, the colour of the page, holds only the print and close buttons - no title text (the bank owner: "Remove the header
+ // text").
+ const bar=root.createElement('div');bar.style.cssText='display:flex;justify-content:flex-end;gap:8px;padding:7px 8px;background:#ffffff;cursor:move;touch-action:none;flex:0 0 auto';
  const print=root.createElement('button'),shut=root.createElement('button');
  print.type='button';print.textContent='Print';
  shut.type='button';shut.setAttribute('aria-label','Close');shut.textContent='✕';
- for(const button of [print,shut])button.style.cssText='background:#23242a;color:#f2f3f5;border:0;border-radius:7px;padding:7px 14px;font:600 13px Inter,Arial,sans-serif;cursor:pointer';
+ for(const button of [print,shut])button.style.cssText='background:#eceef1;color:#1a1b1f;border:1px solid #d7d9df;border-radius:7px;padding:7px 14px;font:600 13px Inter,Arial,sans-serif;cursor:pointer';
  bar.append(print,shut);
- // The PDF fills the rest of the window, edge to edge, no white frame.
+ // The PDF fills the rest of the window, edge to edge, white, no frame.
  const frame=root.createElement('iframe');frame.title=esc(title);
- frame.style.cssText='flex:1 1 auto;width:100%;border:0;background:#0b0b0d;display:block';
+ frame.style.cssText='flex:1 1 auto;width:100%;border:0;background:#ffffff;display:block';
  own.append(bar,frame);root.body.append(own);own.show();
  const close=()=>{try{view.URL.revokeObjectURL(url);}catch{/* already gone */}own.remove();};
  own.oncancel=event=>{event.preventDefault();close();};
