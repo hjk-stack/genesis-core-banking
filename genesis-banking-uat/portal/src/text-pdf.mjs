@@ -16,7 +16,7 @@ export function textPdf(lines,{title='',logo=null,dark=false,bandTitle=null}={})
  const band=logo?LOGO_H+24:0;
  const logoW=logo?Math.round(LOGO_H*logo.w/logo.h):0;
  const all=lines.flatMap(wrapped),pages=[];
- const firstTop=band?842-band-4:800,firstCap=Math.max(1,Math.floor((firstTop-BOTTOM)/LEAD));
+ const firstTop=band?842-band-12:800,firstCap=Math.max(1,Math.floor((firstTop-BOTTOM)/LEAD));
  for(let at=0;at<Math.max(all.length,1);){const cap=pages.length===0&&band?firstCap:LINES;pages.push(all.slice(at,at+cap));at+=cap;}
  const objects=[],add=text=>objects.push(text);
  const courier=add('<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>');
@@ -32,7 +32,7 @@ export function textPdf(lines,{title='',logo=null,dark=false,bandTitle=null}={})
   if(first){
    parts.push('q '+logoW+' 0 0 '+LOGO_H+' 40 '+(842-18-LOGO_H)+' cm /Im0 Do Q');
    if(bandTitle)parts.push('BT /F2 13 Tf '+(dark?'1 1 1 rg ':'0 0 0 rg ')+(40+logoW+16)+' '+(842-18-LOGO_H/2-4)+' Td ('+escaped(bandTitle)+') Tj ET');
-   parts.push((dark?'0.45 0.60 0.45 RG':'0.55 0.55 0.55 RG')+' 0.6 w 40 '+(842-band)+' m 555 '+(842-band)+' l S');
+   // No rule under the logo (the bank owner: "remove the first horizontal line as it is covering trough text") - the logo alone heads the page.
   }
   parts.push(['BT','/F1 9 Tf',LEAD+' TL',ink,'40 '+startY+' Td',...page.map(line=>'('+escaped(line)+') Tj T*'),'ET'].join('\n'));
   const body=parts.join('\n');
