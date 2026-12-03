@@ -782,6 +782,20 @@ export class FinTerminal{
   const rows=(await db.query(NOSTRO+' WHERE currency_code=$1 AND is_active ORDER BY cash_account_id',[form.currency])).rows;
   return defaultNostro(rows.map(row=>({accountId:row.cash_account_id,bic:row.bic_code,currency:row.currency_code,active:row.is_active})),form.currency)?.accountId??null;
  }
+ // The preselected NOSTRO the sender is told to clear and settle a received transfer at (the bank owner: "inform the sender what
+ // NOSTRO the sender should clear and settle funds ... the preselected NOSTRO accounts data", "And account name of the NOSTRO"):
+ // the incoming NOSTRO last chosen on page 1 when it is active in the transfer's currency (rememberIncoming), else the bank's
+ // currency-default NOSTRO (#currencyNostro). None in the currency - no statement.
+ async incomingNostroStatement(db,input){
+  const form=normalizeForm(input);
+  const kept=(await db.query('SELECT incoming_nostro_account_id FROM avis_core_v2.fin_terminal_mode WHERE mode_id=1')).rows[0]?.incoming_nostro_account_id??null;
+  const active=kept?(await db.query(NOSTRO+' WHERE cash_account_id=$1 AND currency_code=$2 AND is_active',[kept,form.currency])).rows[0]:null;
+  const fallbackId=active?null:await this.#currencyNostro(db,form);
+  const row=active||(fallbackId?(await db.query(NOSTRO+' WHERE cash_account_id=$1',[fallbackId])).rows[0]:null);
+  if(!row)return null;
+  return {institution:(row.institution_name||'').trim(),accountName:(row.account_name||'').trim(),bic:(row.bic_code||'').trim(),
+   account:(row.iban_or_account_no||'').trim(),currency:row.currency_code||form.currency};
+ }
  // A transfer taken before is answered as it was - booked or converted, or held - when every field that makes the payment is the
  // same; otherwise its UETR names another payment (review finding: not only the amount, currency and creditor). The NOSTRO it was
  // booked on is the bank's choice, not the message's.
