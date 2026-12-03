@@ -356,3 +356,5 @@ input[inputmode=decimal]:user-invalid,input[aria-invalid=true]{border-color:#a80
 .frontend-document-dialog iframe{display:block;width:100%;height:min(75dvh,900px);border:0}
 @media(max-width:650px){.frontend-users-dialog,.frontend-document-dialog{width:calc(100vw - 16px)}.frontend-users-content{padding:12px}
  .fu-facts{grid-template-columns:minmax(0,1fr)}.fu-facts dt{margin-top:4px}.fu-limits:not([hidden]){grid-template-columns:minmax(0,1fr)}}
+
+.fin-terminal-launch{padding:9px 16px;border:1px solid currentColor;border-radius:20px;background:transparent;color:inherit;font:inherit;cursor:pointer}

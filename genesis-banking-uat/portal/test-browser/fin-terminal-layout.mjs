@@ -37,11 +37,26 @@ before(async()=>{
 });
 after(async()=>{await browser?.close();await new Promise(resolve=>server?.close(resolve));});
 
+// A browser runner exercises the bank's native bridge contract. Only the test host
+// creates the independent service surface; the bank must never call window.open.
+async function useNativeBank(context){
+ let service;
+ await context.exposeBinding('openBankService',async(source,url,options)=>{
+  if(url!==base+'/fin-terminal'||options.title!==''||options.name!=='avis-fin-terminal')throw Error('Incorrect native window request');
+  if(service&&!service.isClosed()){await service.bringToFront();return;}
+  service=await context.newPage();await service.goto(url);
+ });
+ await context.exposeBinding('closeBankService',async({page},action)=>{if(page===service&&action==='close')await page.close();});
+ await context.addInitScript(()=>{
+  window.open=()=>{throw Error('Unexpected browser popup');};
+  window.avisDesktop={isElectron:true,openWindow:(...args)=>{void window.openBankService(...args);},windowControl:action=>{void window.closeBankService(action);}};
+ });
+}
 for(const width of [390,1440])test('the Payments switch opens the FinTerminal in its own window, dark blue with orange, at '+width+'px',async()=>{
  signedIn=true;required=false;gate=true;const context=await browser.newContext({viewport:{width,height:1000}}),page=await context.newPage(),errors=[];
  page.on('pageerror',error=>errors.push(error.message));context.on('page',tab=>tab.on('pageerror',error=>errors.push(error.message)));
  try{
-  await page.goto(base+'/admin#payments');
+  await useNativeBank(context);await page.goto(base+'/admin#payments');
   const controls=page.locator('[data-fin-terminal-controls]'),button=controls.locator('[data-fin-terminal-switch]');await controls.waitFor();
   assert.equal(await page.locator('[data-ip-admin-controls] [role=switch]').count(),1);
   assert.equal(await button.getAttribute('data-state'),'CLOSED');
@@ -51,7 +66,8 @@ for(const width of [390,1440])test('the Payments switch opens the FinTerminal in
   // On: the terminal in a window of its own, signed in with the bank.
   const [terminal]=await Promise.all([context.waitForEvent('page'),button.click()]);
   await terminal.waitForURL(base+'/fin-terminal');await terminal.locator('[data-fin-terminal]').waitFor();
-  assert.equal(await button.getAttribute('data-state'),'ACTIVE');assert.equal(await terminal.evaluate(()=>!!window.opener),true);
+  await page.waitForFunction(()=>document.querySelector('[data-fin-terminal-switch]')?.dataset.state==='ACTIVE');
+  assert.equal(await terminal.evaluate(()=>!!window.opener),false);assert.equal(await terminal.title(),'');assert.equal(await terminal.locator('header').count(),0);
   const look=await terminal.evaluate(()=>{
    const body=getComputedStyle(document.body),chosen=getComputedStyle(document.querySelector('[role=tab][aria-selected=true]'));
    return {ground:body.backgroundColor,chosen:chosen.color,border:chosen.borderTopColor,screens:[...document.querySelectorAll('[role=tabpanel]')].map(screen=>screen.hidden),sideways:document.documentElement.scrollWidth>innerWidth};
@@ -61,9 +77,9 @@ for(const width of [390,1440])test('the Payments switch opens the FinTerminal in
   await terminal.getByRole('tab',{name:'2 · Interbank Direct IP-to-IP Composer'}).click();
   assert.deepEqual(await terminal.evaluate(()=>[...document.querySelectorAll('[role=tabpanel]')].map(screen=>screen.hidden)),[true,false]);
   // Off: the window closes.
-  await Promise.all([terminal.waitForEvent('close'),button.click()]);assert.equal(await button.getAttribute('data-state'),'CLOSED');
+  await Promise.all([terminal.waitForEvent('close'),button.click()]);await page.waitForFunction(()=>document.querySelector('[data-fin-terminal-switch]')?.dataset.state==='CLOSED');
   // Closed with its own window button: the switch turns off.
-  const [again]=await Promise.all([context.waitForEvent('page'),button.click()]);await again.waitForURL(base+'/fin-terminal');await again.close();
+  const [again]=await Promise.all([context.waitForEvent('page'),button.click()]);await again.waitForURL(base+'/fin-terminal');await again.locator('[data-fin-terminal]').waitFor();await again.locator('[data-fin-window-close]').click();
   await page.waitForFunction(()=>document.querySelector('[data-fin-terminal-switch]')?.dataset.state==='CLOSED');
   assert.deepEqual(errors,[]);
  }finally{await context.close();}
@@ -73,7 +89,7 @@ test('a terminal open while its bank page is reloaded stays as it is, and closes
  signedIn=true;required=false;gate=true;const context=await browser.newContext({viewport:{width:1440,height:1000}}),page=await context.newPage(),errors=[];
  page.on('pageerror',error=>errors.push(error.message));
  try{
-  await page.goto(base+'/admin#payments');const button=page.locator('[data-fin-terminal-switch]');await button.waitFor();
+  await useNativeBank(context);await page.goto(base+'/admin#payments');const button=page.locator('[data-fin-terminal-switch]');await button.waitFor();
   const [terminal]=await Promise.all([context.waitForEvent('page'),button.click()]);await terminal.locator('[data-fin-terminal]').waitFor();
   await page.reload();await page.locator('[data-fin-terminal-switch]').waitFor();
   // The reloaded page has no handle on the terminal; the terminal checked its sign-in and stays.
@@ -88,7 +104,7 @@ test('the terminal\'s own Sign out at its foot ends the bank sign-in: its window
  signedIn=true;required=false;gate=true;const context=await browser.newContext({viewport:{width:1440,height:1000}}),page=await context.newPage(),errors=[];
  page.on('pageerror',error=>errors.push(error.message));context.on('page',tab=>tab.on('pageerror',error=>errors.push(error.message)));
  try{
-  await page.goto(base+'/admin#payments');const button=page.locator('[data-fin-terminal-switch]');await button.waitFor();
+  await useNativeBank(context);await page.goto(base+'/admin#payments');const button=page.locator('[data-fin-terminal-switch]');await button.waitFor();
   const [terminal]=await Promise.all([context.waitForEvent('page'),button.click()]);await terminal.locator('[data-fin-terminal]').waitFor();
   const out=terminal.locator('[data-fin-sign-out]');await out.scrollIntoViewIfNeeded();assert.equal(await out.textContent(),'Sign out');
   const place=await terminal.evaluate(()=>{

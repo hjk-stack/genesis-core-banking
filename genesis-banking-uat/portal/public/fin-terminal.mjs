@@ -28,6 +28,15 @@ export async function signInOf(fetcher=fetch){
 export async function startFinTerminal({root=document,fetcher=fetch,windowApi=root.defaultView,inFront}={}){
  const terminal=root.querySelector('[data-fin-terminal]'),tabs=[...root.querySelectorAll('[data-fin-screen-tab]')];
  // Shown, and focused or touched a moment ago: an app's web view that never reports the focus still counts at a touch.
+ const native=windowApi.avisDesktop?.isElectron===true && typeof windowApi.avisDesktop.windowControl==='function';
+ const closer=root.querySelector('[data-fin-window-close]');
+ if(closer)closer.onclick=()=>{
+  if(native)windowApi.avisDesktop.windowControl('close');
+  else windowApi.location.replace('/#payments');
+ };
+ try{windowApi.sessionStorage?.removeItem('avisFinTerminalAfterAdmission');}catch{}
+ let channel;
+ function announce(type){try{channel?.postMessage({type});}catch{}}
  let touched=0;const front=inFront||(()=>root.visibilityState!=='hidden'&&(root.hasFocus()||Date.now()-touched<10000));
  const show=name=>{
   for(const tab of tabs){const on=tab.dataset.finScreenTab===name;tab.setAttribute('aria-selected',String(on));tab.tabIndex=on?0:-1;}
@@ -43,12 +52,13 @@ export async function startFinTerminal({root=document,fetcher=fetch,windowApi=ro
  }
  // Its sign-in is checked again whenever the bank signs in, out or changes workspace (fin-terminal-switch.mjs announces it,
  // from any of its pages) and whenever the terminal comes forward.
- let checks=0,csrf='',composer=null,peer=null,settlement=null,wire=null,access=null,leaving=false,waiting=false;
+ let checks=0,admitted=false,csrf='',composer=null,peer=null,settlement=null,wire=null,access=null,leaving=false,waiting=false;
  // Reported directly, with a picture of the dark terminal: "After I created the PIN the page took off and I could not restart".
  // A terminal without its sign-in never stays dark: the one the desk opened closes (the desk goes to the sign-in itself); any
  // other goes to the sign-in, the desk's page, and - unless it was signed out here - comes back once signed in again (app.mjs).
  function leave(back){
   leaving=true;terminal.hidden=true;
+  if(native&&(admitted||!back)){windowApi.avisDesktop.windowControl('close');return;}
   if(back)try{windowApi.sessionStorage.setItem(FIN_TERMINAL_RETURN,FIN_TERMINAL_PATH);}catch{}
   try{if(windowApi.opener)windowApi.close();}catch{}
   windowApi.setTimeout(()=>{if(!windowApi.closed)windowApi.location.replace('/');},300);
@@ -57,9 +67,9 @@ export async function startFinTerminal({root=document,fetcher=fetch,windowApi=ro
   const serial=++checks,session=await signInOf(fetcher);if(serial!==checks||session===undefined||leaving)return;
   // A browser holds one sign-in under way at a time (its pending cookie, Codex review finding, P2): a terminal of its own
   // that is not in front stays as it is and goes when it comes forward; the one the desk opened just closes.
-  waiting=!session&&!windowApi.opener&&!front();if(waiting)return;
+  waiting=!session&&!windowApi.opener&&!(native&&admitted)&&!front();if(waiting)return;
   if(!session)return leave(true);
-  terminal.hidden=false;csrf=session.csrf||'';
+  terminal.hidden=false;admitted=true;csrf=session.csrf||'';if(native)announce('terminal-open');
   // A wire dispatched, or a message transacted, shows at once in the ledgers and in Screen A's stream; the PINs of both follow the
   // 4-Eyes switch, and Transact goes to the Peer Server chosen above the composer.
   if(!composer){composer=createFinComposer({root,request,onTransacted:()=>{void settlement?.refresh();void peer?.look();},onRefused:()=>void access?.refresh()});composer?.start();
@@ -89,7 +99,15 @@ export async function startFinTerminal({root=document,fetcher=fetch,windowApi=ro
   if([401,403].includes(response.status))void check();
   throw Object.assign(new Error(data?.message||'This action could not be completed.'),{code:data?.code,field:data?.field,status:response.status});
  }
- try{const channel=new windowApi.BroadcastChannel(FIN_TERMINAL_CHANNEL);channel.onmessage=({data})=>{if(['session-changed','signed-out'].includes(data?.type))void check();};}catch{}
+ try{
+  channel=new windowApi.BroadcastChannel(FIN_TERMINAL_CHANNEL);
+  channel.onmessage=({data})=>{
+   if(['session-changed','signed-out'].includes(data?.type))void check();
+   else if(native&&data?.type==='find-terminal'&&!terminal.hidden)announce('terminal-open');
+   else if(native&&data?.type==='close-terminal')windowApi.avisDesktop.windowControl('close');
+  };
+  windowApi.addEventListener('pagehide',()=>{if(native)announce('terminal-closed');channel.close();},{once:true});
+ }catch{}
  windowApi.addEventListener('focus',()=>void check());root.addEventListener('visibilitychange',()=>void check());
  for(const type of ['pointerdown','keydown'])root.addEventListener(type,()=>{touched=Date.now();if(waiting)void check();},true);
  await check();

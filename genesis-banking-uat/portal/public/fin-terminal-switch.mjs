@@ -14,48 +14,67 @@ export function finTerminalControls(){
   '<p class="form-error" role="alert" data-fin-terminal-error></p></div></section>';
 }
 
-// A window of its own at two thirds of the screen, centred on it - never maximised and never exactly over the bank's page.
-export function finTerminalWindowFeatures(screen={}){
- const wide=screen.availWidth||1440,high=screen.availHeight||900,width=Math.round(wide*2/3),height=Math.round(high*2/3);
- return 'popup=yes,width='+width+',height='+height+',left='+Math.round((screen.availLeft||0)+(wide-width)/2)+',top='+Math.round((screen.availTop||0)+(high-height)/2);
-}
-
+// A browser hands only this public route to the native app. The bank admits the
+// operator in its own session before rendering the terminal or answering an API.
 export function createFinTerminalSwitch({root=document,windowApi=root.defaultView}={}){
- let panel=null,terminal=null,timer=null;
- const isOpen=()=>{try{return !!terminal&&!terminal.closed;}catch{return false;}};
- const error=message=>{const slot=panel?.querySelector('[data-fin-terminal-error]');if(slot)slot.textContent=message;};
+ let panel=null,channel=null,active=false;
+ const native=windowApi.avisDesktop?.isElectron && typeof windowApi.avisDesktop.openWindow==='function';
+ const mobile=()=>/Android|iPhone|iPad|iPod/i.test(windowApi.navigator?.userAgent||'') ||
+  (windowApi.navigator?.platform==='MacIntel' && windowApi.navigator.maxTouchPoints>1);
+ const button=()=>panel?.querySelector('[data-fin-terminal-switch]');
  function paint(){
-  const button=panel?.isConnected?panel.querySelector('[data-fin-terminal-switch]'):null;if(!button)return;
-  const state=isOpen()?'ACTIVE':'CLOSED';button.dataset.state=state;button.setAttribute('aria-checked',String(state==='ACTIVE'));
+  const control=button();if(!control)return;
+  if(native){
+   control.dataset.state=active?'ACTIVE':'CLOSED';
+   control.setAttribute('aria-checked',String(active));
+  }else{
+   control.removeAttribute('role');control.removeAttribute('aria-checked');
+   control.className='fin-terminal-launch';control.textContent=mobile()?'Open terminal':'Open in AVIS';
+   control.setAttribute('aria-label',mobile()?'Open FinTerminal':'Open FinTerminal in AVIS');
+  }
  }
- function stop(){if(timer!==null){windowApi.clearInterval(timer);timer=null;}}
- // The terminal closed with its own window button turns its switch off.
- function watch(){if(timer===null)timer=windowApi.setInterval(()=>{if(isOpen())return;stop();terminal=null;paint();},500);}
- function open(){
-  error('');
+ function send(type){
+  try{const c=new windowApi.BroadcastChannel(FIN_TERMINAL_CHANNEL);c.postMessage({type});c.close();}catch{}
+ }
+ function listen(){
+  if(!native||channel)return;
   try{
-   const child=windowApi.open('',FIN_TERMINAL_WINDOW,finTerminalWindowFeatures(windowApi.screen));
-   if(!child)throw Error('Allow this page to open the FinTerminal window.');
-   // A terminal already open - its switch lost with a reload of this page - comes forward as it is, never reloaded, so
-   // nothing written in it is lost.
-   let shown='';try{shown=child.location.pathname;}catch{}
-   if(shown!==FIN_TERMINAL_PATH){try{child.sessionStorage?.setItem('avisFinTerminalAfterAdmission',FIN_TERMINAL_PATH);}catch{}child.location.replace(FIN_TERMINAL_PATH);}
-   try{child.focus();}catch{}
-   terminal=child;watch();
-  }catch(reason){terminal=null;error(reason.message||'Could not open the FinTerminal window. Try again.');}
-  paint();
+   channel=new windowApi.BroadcastChannel(FIN_TERMINAL_CHANNEL);
+   channel.onmessage=({data})=>{
+    if(data?.type==='terminal-open'||data?.type==='terminal-closed'){
+     active=data.type==='terminal-open';paint();
+    }
+   };
+  }catch{}
  }
- function shut(){const child=terminal;terminal=null;stop();try{child?.close();}catch{}paint();}
+ function open(){
+  const slot=panel?.querySelector('[data-fin-terminal-error]');if(slot)slot.textContent='';
+  try{
+   if(native){
+    if(active){send('close-terminal');return;}
+    const screen=windowApi.screen;
+    windowApi.avisDesktop.openWindow(new URL(FIN_TERMINAL_PATH,windowApi.location.origin).href,{
+     name:FIN_TERMINAL_WINDOW,title:'',width:Math.round((screen?.availWidth||1440)*2/3),height:Math.round((screen?.availHeight||900)*2/3)
+    });
+   }else if(mobile()){
+    try{windowApi.sessionStorage?.setItem('avisFinTerminalAfterAdmission',FIN_TERMINAL_PATH);}catch{}
+    windowApi.location.assign(FIN_TERMINAL_PATH);
+   }else{
+    const link=new URL('avisland://service-window');
+    link.searchParams.set('target','https://bank.avispay.online/fin-terminal');
+    link.searchParams.set('key',FIN_TERMINAL_WINDOW);
+    windowApi.location.assign(link.href);
+   }
+  }catch{if(slot)slot.textContent='Could not open FinTerminal.';}
+ }
  function bind(container=root){
-  const next=container.matches?.('[data-fin-terminal-controls]')?container:container.querySelector?.('[data-fin-terminal-controls]');if(!next)return;
-  panel=next;panel.querySelector('[data-fin-terminal-switch]').onclick=()=>isOpen()?shut():open();
-  if(isOpen())watch();
-  paint();
+  const next=container.matches?.('[data-fin-terminal-controls]')?container:container.querySelector?.('[data-fin-terminal-controls]');
+  if(!next)return;
+  panel=next;button().onclick=open;listen();paint();
+  if(native)send('find-terminal');
  }
- // Signing out or changing the workspace closes the terminal with the session it was opened in. A terminal this page lost
- // its handle on with a reload is told as well: it checks its sign-in again and closes once that has ended (Codex review
- // finding, P2).
- function announce(){try{const channel=new windowApi.BroadcastChannel(FIN_TERMINAL_CHANNEL);channel.postMessage({type:'session-changed'});channel.close();}catch{}}
- function close(){shut();error('');announce();}
+ function close(){
+  active=false;paint();if(channel){channel.close();channel=null;}send('session-changed');
+ }
  return {bind,close};
 }
