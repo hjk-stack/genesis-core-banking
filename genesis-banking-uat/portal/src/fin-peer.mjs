@@ -464,6 +464,10 @@ export class FinPeers{
   const at=new Date(),businessMessageId=newMessageId(at),{code,parameters}=SESSION_EVENTS[body.event];
   const xml=buildSessionMessage({localBic:peer.local_bic,peerBic:peer.peer_bic,peerName:peer.display_name,businessMessageId,event:body.event,text,at});
   if(!(await passes(xml,ADMI004)))fault('INVALID_FIELD','text');
+  // The bank owner: "block a duplicated message sending by mistake or bad connection" - the same session message to the same peer
+  // within a minute is not sent a second time.
+  if((await this.pool.query(`SELECT 1 FROM avis_core_v2.fin_terminal_peer_messages WHERE profile_id=$1 AND direction='OUT' AND event_code=$2
+   AND event_text IS NOT DISTINCT FROM $3 AND created_at>now()-interval '60 seconds' LIMIT 1`,[peer.profile_id,code,text||null])).rows.length)fault('FIN_DUPLICATE_MESSAGE','event',409);
   const messageId=randomUUID();
   // While the port is open, over the connection the peer holds open to it (src/fin-listener.mjs, over) - the bank owner: "The
   // sending messages is blocked"; with none, nothing leaves.
