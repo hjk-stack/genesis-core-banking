@@ -83,9 +83,11 @@ export function sessionProtocol({peer,rows,printedAt=new Date()}){
   '-'.repeat(92),'',
  ];
  if(!rows.length)lines.push('  (no messages exchanged with this peer yet)');
- // The readable content of a message - its session text, or the values of its ISO 20022 frame with the tags taken out so no angle
- // brackets are printed (the bank owner: "In the pdf remove all the > and the <").
+ // The actual message of the transaction in FIN format where fin-peer could put it there (the credit transfer as its MT103, a
+ // session message as its MT999); otherwise its session text, or the values of its frame with the tags taken out - so no angle
+ // brackets are printed (the bank owner: "containing the actual message including the financial message ...", "remove all the > and the <").
  const readable=r=>{
+  if(r.fin)return String(r.fin);
   if(r.event_text)return String(r.event_text);
   const body=String(r.content||'').replace(/<\?xml[^>]*\?>/g,'').replace(/<[^>]*>/g,' ').replace(/[ \t]+/g,' ').trim();
   return body||'(no content)';

@@ -451,7 +451,17 @@ export class FinPeers{
  async sessionPdf(actor,profileId){
   this.#administrator(actor);
   const peer=await this.#peer(profileId);
-  const rows=(await this.pool.query(MESSAGES,[peer.profile_id])).rows.reverse();
+  // The actual message of each transaction in FIN format (the bank owner: "containing the actual message including the financial
+  // message and the communication between the servers"): the credit transfer as its MT103, a session message as its MT999, a FIN
+  // message as it came - bracket-free. A status or acknowledgement answer, which has no MT, is shown from what was recorded.
+  const asFin=r=>{
+   const content=String(r.content||''),sides=r.direction==='IN'?{local_bic:peer.peer_bic,peer_bic:peer.local_bic}:{};
+   let out;try{out=isFinMessage(content)?content:asWritten({...peer,...sides,endpoint_url:'fin://print'},content);}catch{out=content;}
+   if(out&&!out.includes('<'))return out;
+   return [r.message_type,r.event_code,...(Array.isArray(r.event_parameters)?r.event_parameters:[]),r.event_text].filter(Boolean).join('  ');
+  };
+  // Every message exchanged with the peer, in order - each transaction recorded and printable, not only the last hundred.
+  const rows=(await this.pool.query('SELECT * FROM avis_core_v2.fin_terminal_peer_messages WHERE profile_id=$1 ORDER BY sequence LIMIT 2000',[peer.profile_id])).rows.map(r=>({...r,fin:asFin(r)}));
   return sessionProtocol({peer,rows});
  }
  // The message is kept before it leaves, then with what became of it: the peer's answer, or why none came. A connector whose
