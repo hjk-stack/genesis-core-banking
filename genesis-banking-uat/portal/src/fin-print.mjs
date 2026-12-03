@@ -8,6 +8,7 @@ import {textPdf} from './text-pdf.mjs';
 import {buildMt103,buildMt999,isFinMessage,readMt} from './fin-mt.mjs';
 import {normalizeForm,PACS003} from '../public/fin-message.mjs';
 import {european} from '../public/european-number.mjs';
+import {ABIQ_ISSUER} from './avispay-core-accounts.mjs';
 
 const LOGO_LIGHT={data:readFileSync(new URL('./avis-logo-light.jpg',import.meta.url)),w:811,h:224};
 const LOGO_DARK={data:readFileSync(new URL('./avis-logo-dark.jpg',import.meta.url)),w:811,h:225};
@@ -104,7 +105,7 @@ export function sessionProtocol({peer,rows,printedAt=new Date()}){
   // A domestic peer gives no BIC (the bank owner: "the sender BIC was Domestic"); our own BIC is the bank's ABIQ BIC (the bank
   // owner: "our BIC must state BIC - ABIQ"). Nothing reads "not provided" - that was the owner's note, not a line to print.
   row('Peer BIC (sender)',peer?.peer_bic?peer.peer_bic:'DOMESTIC'),
-  row('Our BIC (ABIQ)',peer?.local_bic||'-'),
+  row('Our BIC (ABIQ)',peer?.local_bic||ABIQ_ISSUER.abiqCode),
   row('Endpoint',peer?.endpoint_url||peer?.address||'-'),
   row('Messages',String(rows.length)),
   '-'.repeat(92),'',
