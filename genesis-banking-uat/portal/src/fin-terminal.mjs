@@ -251,16 +251,18 @@ export class FinTerminal{
  // settlement account the NOSTRO account's; incoming, the creditor's account and BIC. The NOSTRO's number is used as the register
  // keeps it, without a further check (the bank owner: "Nostro accounts are registered and must select via the listed NOSTROS and
  // no need any further check"), and never its BIC: the bank owner, "the nostro is selected by the currency not by the BIC".
- async #checkSelection(db,selection,form,direction='OUTGOING'){
+ async #checkSelection(db,selection,form,direction='OUTGOING',force=false){
   const incoming=direction==='INCOMING',debit=direction==='DEBIT';
   if(selection.bookingAccountId){
    const row=(await db.query(BOOKING+' AND a.account_id=$2 AND a.currency_code=$3',[RECEIVING_OWNERS,selection.bookingAccountId,form.currency])).rows[0];
    if(!row)fault('FIN_BOOKING_ACCOUNT','bookingAccountId',409);
    // A Debit collects into the chosen account, as an incoming transfer arrives there. Incoming, the chosen account's bank is also the
-   // message's receiver (AppHdr To, InstdAgt) - review finding.
+   // message's receiver (AppHdr To, InstdAgt) - review finding. The forced Suspense booking of a transfer the bank cannot route to a
+   // named account (receiveIncoming) skips this match: the money is held in Suspense for the NOSTRO clearing, whatever the message
+   // named, and the bank never holds it unbooked (the bank owner: "absolute NO transaction [blocked]").
    const [iban,bic]=incoming||debit?['creditorIban','creditorAgentBic']:['debtorIban','debtorAgentBic'];
    // A BIC is compared where the message gives one: not all banks have one (the bank owner).
-   if(form[iban]!==row.abiq_iban||form[bic]&&form[bic]!==row.abiq_bic||incoming&&form.receiverBic&&form.receiverBic!==row.abiq_bic)
+   if(!force&&(form[iban]!==row.abiq_iban||form[bic]&&form[bic]!==row.abiq_bic||incoming&&form.receiverBic&&form.receiverBic!==row.abiq_bic))
     fault(incoming?'FIN_CREDITOR_MISMATCH':debit?'FIN_DEBIT_CREDITOR_MISMATCH':'FIN_BOOKING_MISMATCH','bookingAccountId',409);
   }
   if(selection.nostroAccountId){
@@ -657,9 +659,9 @@ export class FinTerminal{
    [String(actor.id),debit.token_wallet_account_id?'FIN_DEBIT_CONVERTED':'FIN_DEBIT_BOOKED',journalId]);
   return journalId;
  }
- async #book(client,actor,{form,xml,selection,draftId=null,revision,fee=NO_FEE}){
+ async #book(client,actor,{form,xml,selection,draftId=null,revision,fee=NO_FEE,force=false}){
   if(await this.#uetrTaken(client,form.uetr,draftId))fault('FIN_UETR_DUPLICATE','uetr',409);
-  await this.#checkSelection(client,selection,form,'INCOMING');
+  await this.#checkSelection(client,selection,form,'INCOMING',force);
   if(draftId!==null)await this.#opened(client,draftId,revision);
   const nostro=await this.#nostroLedger(client,selection.nostroAccountId,form.currency);
   if(!nostro)fault('FIN_NOSTRO_ACCOUNT','nostroAccountId',409);
@@ -906,6 +908,15 @@ export class FinTerminal{
       return booked(form,converted);
      }catch{await client.query('ROLLBACK TO SAVEPOINT fin_incoming_auto');}
     }
+    // The bank never holds a transfer (the bank owner: "absolute NO transaction [blocked] ... that is Watchdog works"; a held transfer
+    // "is not booked still that is a very bad bug"): a valid transfer not converted is booked at once into the Suspense (cash) account
+    // in its currency, its cash on the bank's NOSTRO, where it waits for the NOSTRO clearing - never parked unbooked. Only a transfer
+    // the bank cannot settle at all - its message not whole, or no NOSTRO of the bank in its currency - is kept for the operator.
+    const suspense=valid&&nostro!==null?(await client.query(BOOKING+" AND a.owner_type='SUSPENSE_INBOUND' AND a.currency_code=$2 ORDER BY a.account_id LIMIT 1",[RECEIVING_OWNERS,form.currency])).rows[0]:null;
+    if(suspense){
+     await this.#book(client,actor,{form,xml,selection:{bookingAccountId:suspense.account_id,nostroAccountId:nostro,tokenWalletId:null},force:true});
+     await client.query('RELEASE SAVEPOINT fin_incoming');return booked(form);
+    }
     try{await this.#hold(client,actor,{form,xml,selection,valid});}
     catch(error){if(valid)throw error;await client.query('ROLLBACK TO SAVEPOINT fin_incoming');return KEPT;}
     await client.query('RELEASE SAVEPOINT fin_incoming');return HELD;
@@ -919,6 +930,28 @@ export class FinTerminal{
    if(!Object.hasOwn(REJECTED,code))throw error;
    return {status:'RJCT',...REJECTED[code]};
   }
+ }
+ // One-time on startup: a transfer that was held before the bank stopped holding is booked now - the bank never leaves a received
+ // transfer unbooked (the bank owner: a held transfer "is not booked still that is a very bad bug"). Each still-held incoming draft is
+ // booked into the Suspense (cash) account in its currency, its cash on the bank's NOSTRO. Idempotent (a booked draft has its journal
+ // and is not picked again) and never breaks startup; one it cannot settle yet - its message not whole, or no NOSTRO in its currency -
+ // is left for the operator.
+ async settleHeldIncoming(){
+  const held=(await this.pool.query(`SELECT draft_id,revision,form FROM avis_core_v2.fin_terminal_drafts
+   WHERE direction='INCOMING' AND registered_journal_id IS NULL ORDER BY created_at`)).rows;
+  let booked=0;
+  for(const draft of held){
+   try{await this.#transaction(async client=>{
+    const form=normalizeForm(draft.form);if(fieldProblems(form).length)return;
+    const nostro=await this.#currencyNostro(client,form);if(nostro===null)return;
+    const suspense=(await client.query(BOOKING+" AND a.owner_type='SUSPENSE_INBOUND' AND a.currency_code=$2 ORDER BY a.account_id LIMIT 1",[RECEIVING_OWNERS,form.currency])).rows[0];
+    if(!suspense)return;
+    await this.#book(client,{id:'system:settle-held'},{form,xml:buildFinMessage(form),
+     selection:{bookingAccountId:suspense.account_id,nostroAccountId:nostro,tokenWalletId:null},draftId:draft.draft_id,revision:draft.revision,force:true});
+    booked++;
+   });}catch{/* left for the operator; never breaks startup */}
+  }
+  return booked;
  }
  // Before a peer's transfer is taken (src/fin-peer.mjs), with no transaction open yet: whether it is converted - ROBOTIC STP active
  // and a wallet routed for AVISPay PLC's account its creditor's IBAN names - and at which live rate.

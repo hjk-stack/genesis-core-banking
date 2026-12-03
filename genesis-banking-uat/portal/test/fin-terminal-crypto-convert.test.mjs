@@ -164,13 +164,14 @@ test('over IP with ROBOTIC STP active, a transfer to a routed account is booked 
  await delivered();assert.equal((await rows()).at(-1).event_text,settled);
 });
 
-test('with MANUAL INTERVENTION the routed account\'s transfer is held for the operator, nothing converted; a rate that cannot be read is answered RJCT and nothing is booked',async()=>{
+test('with MANUAL INTERVENTION the routed account\'s transfer is booked into Suspense at the NOSTRO, not converted (the bank never holds); a rate that cannot be read is answered RJCT and nothing is booked',async()=>{
  await fin.route(admin,{bookingAccountId:suspense.id,tokenWalletId:eurc});await robotic(false);
- const held=transfer(),nostroBefore=await balance(nostro.ledger),walletBefore=await balance(eurc);
- const [answer]=await exchange([buildFinMessage(held)]);
- assert.equal(value(answer,'TxSts'),'ACTC');
- assert.deepEqual([await balance(nostro.ledger),await balance(eurc)],[nostroBefore,walletBefore]);
- await delivered();assert.equal((await rows()).at(-1).event_text,'HELD FOR MANUAL INTERVENTION');
+ const booked=transfer(),nostroBefore=await balance(nostro.ledger),walletBefore=await balance(eurc),suspenseBefore=await balance(suspense.id);
+ const [answer]=await exchange([buildFinMessage(booked)]);
+ // The bank never holds: booked into the Suspense (cash) account at the NOSTRO, not converted into the "+" wallet.
+ assert.equal(value(answer,'TxSts'),'ACSC');
+ assert.deepEqual([await balance(eurc),await balance(nostro.ledger),await balance(suspense.id)],[walletBefore,(Number(nostroBefore)+250000).toFixed(4),(Number(suspenseBefore)+250000).toFixed(4)]);
+ await delivered();assert.equal((await rows()).at(-1).event_text,'CORE_BANKING_&_NOSTRO:+250000.00 EUR');
  // Routed into BTC with no live price: refused, nothing booked.
  await fin.route(admin,{bookingAccountId:suspense.id,tokenWalletId:btc});await robotic(true);priced=false;
  try{
