@@ -78,11 +78,17 @@ export function buildAcknowledgement({text,...head}){
 }
 // The bank's answer to a peer's credit transfer (the FinTerminal specification v3: "returns pacs.002 (ACSC)"): the transfer's
 // status, named by its message, end-to-end id and UETR - ACSC, booked, or RJCT with the reason and why.
-export function buildPaymentStatus({original,endToEndId,uetr,status,reason=null,description=null,...head}){
+export function buildPaymentStatus({original,endToEndId,uetr,status,reason=null,description=null,statement=[],...head}){
+ // The status reason carries the reason code (a reject) or a narrative, and its additional information lines (each at most 105
+ // characters, at most ten) - the status text, then the statement to the sender (the bank owner: a direct IP transfer's answer
+ // must inform the sender which NOSTRO to clear and settle at).
+ const notes=[...(description?[description]:[]),...statement].map(line=>String(line).slice(0,105)).filter(Boolean).slice(0,10);
+ const rsn=reason?['      <Rsn>','        <Cd>'+esc(reason)+'</Cd>','      </Rsn>']:notes.length?['      <Rsn>','        <Prtry>NARR</Prtry>','      </Rsn>']:[];
+ const stsRsn=(reason||notes.length)?['    <StsRsnInf>',...rsn,...notes.map(line=>'      <AddtlInf>'+esc(line)+'</AddtlInf>'),'    </StsRsnInf>']:[];
  return enveloped(head,PACS002,['<FIToFIPmtStsRpt>','  <GrpHdr>','    <MsgId>'+esc(head.businessMessageId)+'</MsgId>','    <CreDtTm>'+stamp(head.at)+'</CreDtTm>','  </GrpHdr>',
   '  <OrgnlGrpInfAndSts>','    <OrgnlMsgId>'+esc(original)+'</OrgnlMsgId>','    <OrgnlMsgNmId>'+PACS008+'</OrgnlMsgNmId>','  </OrgnlGrpInfAndSts>',
   '  <TxInfAndSts>','    <OrgnlEndToEndId>'+esc(endToEndId)+'</OrgnlEndToEndId>','    <OrgnlUETR>'+esc(uetr)+'</OrgnlUETR>','    <TxSts>'+esc(status)+'</TxSts>',
-  ...(reason?['    <StsRsnInf>','      <Rsn>','        <Cd>'+esc(reason)+'</Cd>','      </Rsn>',...(description?['      <AddtlInf>'+esc(description.slice(0,105))+'</AddtlInf>']:[]),'    </StsRsnInf>']:[]),
+  ...stsRsn,
   '  </TxInfAndSts>','</FIToFIPmtStsRpt>']);
 }
 
@@ -701,8 +707,17 @@ export class FinPeers{
     await client.query('BEGIN');
     const settled=transfer&&await this.terminal.receiveIncoming(client,peer,transfer,quote);
     if(settled?.stale&&attempt<2){await client.query('ROLLBACK');continue;}
+    // A direct IP transfer the bank took (booked, converted or held, not a reject) is answered with the preselected NOSTRO the
+    // sender must clear and settle at (the bank owner: "a statement must be sent with a answer: We confirm good receipt of your
+    // transaction and await clearing at our NOSTRO ...... ( the preselected NOSTRO accounts data)", "And account name of the NOSTRO").
+    const nostro=settled&&settled.status!=='RJCT'?await this.terminal.incomingNostroStatement(client,transfer):null;
+    const statement=nostro?['We confirm good receipt of your transaction and await clearing at our NOSTRO '+(nostro.institution||'account')+'.',
+      ...(nostro.accountName?['NOSTRO account name: '+nostro.accountName]:[]),
+      ...(nostro.bic?['NOSTRO BIC: '+nostro.bic]:[]),
+      ...(nostro.account?['NOSTRO account: '+nostro.account]:[]),
+      'Settlement currency: '+(nostro.currency||'')]:[];
     answer=settled?{type:PACS002,code:settled.status,parameters:[transfer.uetr,...(settled.reason?[settled.reason]:[])],text:settled.text,
-      xml:buildPaymentStatus({...head,original:read.original,endToEndId:transfer.endToEndId,uetr:transfer.uetr,status:settled.status,reason:settled.reason,description:settled.text})}
+      xml:buildPaymentStatus({...head,original:read.original,endToEndId:transfer.endToEndId,uetr:transfer.uetr,status:settled.status,reason:settled.reason,description:settled.text,statement})}
      :read.gpi?{type:ADMI004,code:'ACKN',parameters:[],text:'GPI STATUS RECEIVED',xml:buildAcknowledgement({...head,text:'GPI STATUS '+read.code+' RECEIVED '+read.parameters[0]})}
      :read.status==='RECEIVED'&&read.event
      ?{type:ADMI004,code:SESSION_EVENTS[read.event].code,parameters:SESSION_EVENTS[read.event].parameters,text:ANSWERS[read.event],xml:buildSessionMessage({...head,event:read.event,text:ANSWERS[read.event]})}
