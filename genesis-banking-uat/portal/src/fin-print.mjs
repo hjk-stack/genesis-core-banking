@@ -9,7 +9,8 @@ import {buildMt103,buildMt999,isFinMessage} from './fin-mt.mjs';
 import {normalizeForm,PACS003} from '../public/fin-message.mjs';
 import {european} from '../public/european-number.mjs';
 
-const LOGO={data:readFileSync(new URL('./avis-logo.jpg',import.meta.url)),w:180,h:180};
+const LOGO_LIGHT={data:readFileSync(new URL('./avis-logo-light.jpg',import.meta.url)),w:811,h:224};
+const LOGO_DARK={data:readFileSync(new URL('./avis-logo-dark.jpg',import.meta.url)),w:811,h:225};
 const W=78,RULE='='.repeat(W),THIN='-'.repeat(W);
 const row=(label,value)=>' '+String(label).padEnd(24)+(value===''||value==null?'':' : '+value);
 const when=iso=>iso?new Date(iso).toISOString().slice(0,19).replace('T',' ')+' UTC':'—';
@@ -63,7 +64,7 @@ export function transactionSlip({form,direction,status='',registeredAt=null,book
  }
  lines.push(RULE,'End of advice  ·  AVISPay PLC  ·  '+f.uetr);
  const seq=(f.businessMessageId||f.uetr).replace(/[^A-Za-z0-9]/g,'').slice(0,24)||'FIN';
- return {pdf:textPdf(lines,{title:'AVISPay FinTerminal — FIN transaction advice — '+f.uetr,logo:LOGO,bandTitle:'AVISPAY PLC'}),name:'FIN-ADVICE-'+seq+'.pdf'};
+ return {pdf:textPdf(lines,{title:'AVISPay FinTerminal — FIN transaction advice — '+f.uetr,logo:LOGO_LIGHT}),name:'FIN-ADVICE-'+seq+'.pdf'};
 }
 
 // The whole interbank session with a peer as a black terminal proof: the AVIS Leaf and the heading in the band, then the peer, then
@@ -90,6 +91,6 @@ export function sessionProtocol({peer,rows,printedAt=new Date()}){
   lines.push('');
  }
  lines.push('='.repeat(92),'End of protocol  ·  AVISPay PLC  ·  '+name);
- return {pdf:textPdf(lines,{title:'AVISPay FinTerminal — interbank session protocol — '+name,logo:LOGO,dark:true,bandTitle:'AVISPAY PLC — INTERBANK PROTOCOL'}),
+ return {pdf:textPdf(lines,{title:'AVISPay FinTerminal — interbank session protocol — '+name,logo:LOGO_DARK,dark:true}),
   name:'FIN-PROTOCOL-'+String(name).replace(/[^A-Za-z0-9]/g,'').slice(0,24)+'.pdf'};
 }
