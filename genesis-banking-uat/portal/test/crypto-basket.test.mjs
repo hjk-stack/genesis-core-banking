@@ -215,16 +215,16 @@ test('AG and AGi are purchased from the AVIS treasury at 1 Swiss franc each, in 
  const named=await suspenseAccount(db,{currency:'AG',network:'ETHEREUM',walletId:mandate});
  assert.deepEqual((await engine.state(token)).suspenseWallets,[]);
  await assert.rejects(engine.quote(token,{requestKey:key(),asset:'AG',network:'ETHEREUM',quantity:'1',fiat:'CHF',method:'ACCOUNT',suspenseWallet:mandate}),error=>error.code==='BASKET_WALLET'&&error.field==='suspenseWallet');
- // The bank buys from another seller than itself (BASKET_SELF): an institution offering more AG in Swiss francs than the treasury has left.
- const seller=await core.openCustomer(admin,{fullName:'AG seller',accountType:'BUSINESS',currencies:['CHF']},key()),stock=await core.networkAccount(db,'USER','AG','ETHEREUM','CRYPTO',seller.userId);
- await db.query("UPDATE avis_core_v2.sovereign_users SET account_role='INSTITUTION' WHERE user_id=$1",[seller.userId]);
- await core.post(db,admin,key(),'FIXTURE_AG_SELLER','test',[entry(await core.networkAccount(db,'HOT_WALLET','AG','ETHEREUM','TEST_AG'),'DEBIT','30'),entry(stock,'CREDIT','30')]);
- await db.query('INSERT INTO avis_core_v2.crypto_sale_offers(offer_id,stock_account_id,proceeds_account_id,unit_price) VALUES($1,$2,$3,6)',[key(),stock,await core.userFunding(db,seller.userId,'CHF')]);
- await core.post(db,admin,key(),'FIXTURE_CASH','test',[entry(await core.system(db,'CORRESPONDENT_NOSTRO','CHF','TEST','ASSET'),'DEBIT','50'),entry(await core.userFunding(db,'1','CHF'),'CREDIT','50')]);
+ // The bank buys the coin from its own wallet into that named Suspense wallet, paid from a back-office account - no offer, no seller
+ // (the bank owner: "Remove any offer or any similar does not exist", "The AGs sitting in the wallets").
+ const {ensureLedgerAbiq}=await import('../src/avispay-core-accounts.mjs');
+ const commonChf=await core.system(db,'COMMON_POOL','CHF','MANAGED:'+key());await ensureLedgerAbiq(db,commonChf);
+ const heldChf=await core.system(db,'SUSPENSE_INBOUND','CHF','MANAGED:'+key());await ensureLedgerAbiq(db,heldChf);
+ await core.post(db,admin,key(),'FIXTURE_CASH','fund common chf',[entry(await core.system(db,'CORRESPONDENT_NOSTRO','CHF','TEST','ASSET'),'DEBIT','50'),entry(commonChf,'CREDIT','50')]);
  const bank=(await engine.start(admin,'https://bank.example.test')).token;
  assert.ok((await engine.state(bank)).suspenseWallets.some(w=>w.id===mandate&&w.asset==='AG'&&w.reference==='Client Mandate 7'));
  const picked=await engine.quote(bank,{requestKey:key(),asset:'AG',network:'ETHEREUM',quantity:'20',fiat:'CHF',method:'ACCOUNT',suspenseWallet:mandate});
- assert.equal((await engine.confirmAccount(admin,{id:picked.id,total:picked.total})).status,'PAID');
+ assert.equal((await engine.confirmAccount(admin,{id:picked.id,total:picked.total,sourceAccountId:commonChf})).status,'PAID');
  assert.equal(await balance(named),20);
  await assert.rejects(engine.quote(bank,{requestKey:key(),asset:'AGi',network:'ETHEREUM',quantity:'1',fiat:'CHF',method:'ACCOUNT',suspenseWallet:mandate}),error=>error.code==='BASKET_WALLET'&&error.field==='suspenseWallet');
  await assert.rejects(engine.quote(bank,{requestKey:key(),asset:'AG',network:'ETHEREUM',quantity:'1',fiat:'CHF',method:'ACCOUNT',suspenseWallet:'mandate'}),error=>error.code==='INVALID_FIELD');
@@ -273,6 +273,63 @@ test('a bank administrator pays an AVISPay-account purchase from a chosen back-o
  await core.post(db,admin,key(),'FIXTURE_CASH','test',[entry(await core.system(db,'CORRESPONDENT_NOSTRO','EUR','TEST','ASSET'),'DEBIT','50'),entry(await core.userFunding(db,other.userId,'EUR'),'CREDIT','50')]);
  const theirs=await engine.start(otherBuyer),theirQuote=await engine.quote(theirs.token,{requestKey:key(),asset:'AG',network:'ETHEREUM',quantity:'1',fiat:'EUR',method:'ACCOUNT'});
  await assert.rejects(engine.confirmAccount(otherBuyer,{id:theirQuote.id,total:theirQuote.total,sourceAccountId:common}),/BASKET_ORDER/);
+});
+
+// The bank's own Purchase window sells any coin straight from the bank's own wallet. The bank owner: "Remove any offer or any similar
+// does not exist", "The AGs sitting in the wallets", "No default as this must be for all Crypto not for AG only", "There is not credit
+// nothing no balance", "No owner verification nothing just simply 1:1 ... change rate", "How much is in the wallet it is not of your
+// concern". So no sale offer is registered and no coin stock is funded: the coin is sold 1:1 at its change rate (AG and AGi 1 Swiss
+// franc, every other coin its market rate), sourced from the bank's own supply wallet (which may run negative) into the Suspense wallet,
+// paid from a chosen back-office account. The only thing that can stop a booking is that account not holding enough.
+test('the bank Purchase window sells any coin from the bank\'s own wallet with no offer and no coin balance; only the pay-from account must hold enough',async()=>{
+ const {ensureLedgerAbiq}=await import('../src/avispay-core-accounts.mjs');
+ const balance=async id=>Number((await db.query('SELECT available_balance FROM avis_core_v2.ledger_accounts WHERE account_id=$1',[id])).rows[0].available_balance);
+ // A coin the bank has never registered a sale offer for (AG on a fresh network) and a brand-new market coin - neither has any offer or stock.
+ await db.query("INSERT INTO avis_core_v2.crypto_asset_networks(asset_id,network,decimals,approved,verified_at) SELECT asset_id,'POLYGON',18,true,now() FROM avis_core_v2.crypto_assets WHERE currency_code='AG' ON CONFLICT(asset_id,network) DO UPDATE SET approved=true,verified_at=now(),decimals=18");
+ await db.query("INSERT INTO avis_core_v2.crypto_assets(asset_id,currency_code,name,source) VALUES('basket-bnkx','BNKX','Bank coin','TEST') ON CONFLICT(currency_code) DO NOTHING");
+ await db.query("INSERT INTO avis_core_v2.crypto_asset_networks(asset_id,network,decimals,approved,verified_at) SELECT asset_id,'POLYGON',18,true,now() FROM avis_core_v2.crypto_assets WHERE currency_code='BNKX' ON CONFLICT(asset_id,network) DO UPDATE SET approved=true,verified_at=now(),decimals=18");
+ // AVISPay PLC's own Common and Suspense EUR back-office accounts, each with an ABIQ identifier; the Common account is funded.
+ const common=await core.system(db,'COMMON_POOL','EUR','MANAGED:'+key());await ensureLedgerAbiq(db,common);
+ const held=await core.system(db,'SUSPENSE_INBOUND','EUR','MANAGED:'+key());await ensureLedgerAbiq(db,held);
+ await core.post(db,admin,key(),'FIXTURE_CASH','fund common',[entry(await core.system(db,'CORRESPONDENT_NOSTRO','EUR','TEST','ASSET'),'DEBIT','1000'),entry(common,'CREDIT','1000')]);
+ await engine.setPolicy(admin,{markupBps:0,participationBps:0},key());
+ const {token}=await engine.start(admin,'https://bank.example.test');
+ // AG is priced 1 Swiss franc at the day's ECB rate (0.94 CHF per euro) with no offer anywhere.
+ assert.equal(Number((await engine.market(token,{asset:'AG',network:'POLYGON',fiat:'EUR'})).rate).toFixed(6),'1.063830');
+ const agQuote=await engine.quote(token,{requestKey:key(),asset:'AG',network:'POLYGON',quantity:'10',fiat:'EUR',method:'ACCOUNT'});
+ assert.deepEqual([agQuote.status,agQuote.principal,agQuote.fee,agQuote.total],['QUOTED','10.64','0.00','10.64'],'AG quoted from the wallet, no offer');
+ // A market coin the same way, at its market rate (100 here), again with no offer and no stock.
+ const coinQuote=await engine.quote(token,{requestKey:key(),asset:'BNKX',network:'POLYGON',quantity:'3',fiat:'EUR',method:'ACCOUNT'});
+ assert.deepEqual([coinQuote.status,coinQuote.total],['QUOTED','300.00'],'every coin, not AG only');
+ // The order carries no offer and sources from the bank's own supply wallet.
+ const supply=await core.networkAccount(db,'HOT_WALLET','AG','POLYGON','BANK_COIN_SUPPLY');
+ const suspense=await suspenseAccount(db,{currency:'AG',network:'POLYGON'});
+ const before=[await balance(common),await balance(held),await balance(suspense),await balance(supply)];
+ assert.equal(before[3],0,'the supply wallet is empty - no coin is pre-funded');
+ const row=(await db.query('SELECT offer_id,terms FROM avis_core_v2.crypto_basket_orders WHERE order_id=$1',[agQuote.id])).rows[0];
+ assert.equal(row.offer_id,null);assert.equal(row.terms.source,'WALLET');
+ // Paid from the Common account: the whole counter-value leaves Common into the Suspense cash account, the AG into the Suspense wallet;
+ // the bank's own supply wallet simply runs negative - its balance is no gate.
+ assert.equal((await engine.confirmAccount(admin,{id:agQuote.id,total:'10.64',sourceAccountId:common})).status,'PAID');
+ assert.deepEqual([
+  (before[0]-await balance(common)).toFixed(2),(await balance(held)-before[1]).toFixed(2),
+  await balance(suspense)-before[2],await balance(supply)-before[3]
+ ],['10.64','10.64',10,-10],'Common paid, Suspense cash holds it, AG in the Suspense wallet, supply wallet negative');
+ // The purchased coin is kept as the bank's own booking until a bank administrator moves or takes it back.
+ const booked=(await db.query("SELECT quantity::numeric(38,4)::text AS q,state FROM avis_core_v2.crypto_suspense_bookings WHERE source='PURCHASE' AND source_ref=$1",[agQuote.id])).rows;
+ assert.deepEqual(booked.map(b=>[b.q,b.state]),[['10.0000','OPEN']]);
+ // The administrator's purchase fee %, when set, applies to a wallet coin too.
+ await engine.setPolicy(admin,{markupBps:250,participationBps:0},key());
+ assert.ok(Number((await engine.quote(token,{requestKey:key(),asset:'AG',network:'POLYGON',quantity:'10',fiat:'EUR',method:'ACCOUNT'})).fee)>0,'the fee % applies to every coin');
+ await engine.setPolicy(admin,{markupBps:0,participationBps:0},key());
+ // When the pay-from account does not hold enough, the booking cannot happen (nothing is booked, the supply wallet is untouched).
+ const poor=await core.system(db,'COMMON_POOL','EUR','MANAGED:'+key());await ensureLedgerAbiq(db,poor);
+ await core.post(db,admin,key(),'FIXTURE_CASH','fund poor',[entry(await core.system(db,'CORRESPONDENT_NOSTRO','EUR','TEST','ASSET'),'DEBIT','50'),entry(poor,'CREDIT','50')]);
+ const big=await engine.quote(token,{requestKey:key(),asset:'BNKX',network:'POLYGON',quantity:'3',fiat:'EUR',method:'ACCOUNT'});
+ const supplyBnkx=await core.networkAccount(db,'HOT_WALLET','BNKX','POLYGON','BANK_COIN_SUPPLY');
+ await assert.rejects(engine.confirmAccount(admin,{id:big.id,total:'300.00',sourceAccountId:poor}),e=>e.code==='INSUFFICIENT_FUNDS');
+ assert.equal(await balance(supplyBnkx),0,'no coin left the supply wallet when the account was short');
+ assert.equal((await engine.orderForBuyer(admin,big.id)).status,'QUOTED');
 });
 
 test('a security wallet purchase session binds the quote and settlement to its Solana custody account',async()=>{
