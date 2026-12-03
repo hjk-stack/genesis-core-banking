@@ -191,6 +191,7 @@ const messages={...BASKET_MESSAGES,...ROBOT_MESSAGES,...CRYPTO_MESSAGES,...INDEX
  FIN_BOOKING_ACCOUNT:'Select a Common or Suspense account in the message\'s currency.',FIN_NOSTRO_ACCOUNT:'Select an active NOSTRO account in the message\'s currency.',
  FIN_TOKEN_WALLET:'Select a "+" wallet.',
  FIN_BANK_FEE:'The bank fee is taken from an incoming transfer or a Debit.',
+ FIN_DUPLICATE_MESSAGE:'The same session message was just sent; it is not sent again.',
  FIN_CLEARING_NOT_FOUND:'This transfer has no NOSTRO clearing waiting.',
  FIN_BOOKING_MISMATCH:'The debtor\'s account and BIC are not those of the chosen Common or Suspense account.',
  FIN_NOSTRO_MISMATCH:'INDA and the settlement account are not those of the chosen NOSTRO account.',

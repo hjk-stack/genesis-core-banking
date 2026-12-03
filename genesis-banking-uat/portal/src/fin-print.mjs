@@ -71,26 +71,44 @@ export function transactionSlip({form,direction,status='',registeredAt=null,book
 // every message of the stream in order - its sequence, time, direction, type and status code - with the frame as it was sent or
 // received, headers and all (the intercommunication: INIT/heartbeat/end, the credit transfer and its pacs.002 answer).
 export function sessionProtocol({peer,rows,printedAt=new Date()}){
- const name=peer?.display_name||peer?.name||'peer',dash=W2=>'-'.repeat(W2);
+ const name=peer?.display_name||peer?.name||'peer';
  const lines=[
-  'INTERBANK SESSION PROTOCOL — PROOF OF COMMUNICATION','-'.repeat(92),
+  'INTERBANK SESSION PROTOCOL - PROOF OF COMMUNICATION','-'.repeat(92),
   row('Printed',when(printedAt.toISOString())),
   row('Peer server',name),
-  row('Peer BIC',peer?.peer_bic||'—'),
-  row('Our BIC',peer?.local_bic||'—'),
-  row('Endpoint',peer?.endpoint_url||peer?.address||'—'),
+  row('Peer BIC',peer?.peer_bic||'-'),
+  row('Our BIC',peer?.local_bic||'-'),
+  row('Endpoint',peer?.endpoint_url||peer?.address||'-'),
   row('Messages',String(rows.length)),
   '-'.repeat(92),'',
  ];
  if(!rows.length)lines.push('  (no messages exchanged with this peer yet)');
+ // The readable content of a message - its session text, or the values of its ISO 20022 frame with the tags taken out so no angle
+ // brackets are printed (the bank owner: "In the pdf remove all the > and the <").
+ const readable=r=>{
+  if(r.event_text)return String(r.event_text);
+  const body=String(r.content||'').replace(/<\?xml[^>]*\?>/g,'').replace(/<[^>]*>/g,' ').replace(/[ \t]+/g,' ').trim();
+  return body||'(no content)';
+ };
+ // The same message in a row (a resend by mistake or a bad connection) is shown once, with how many times it repeated (the bank
+ // owner: "Remove the duplicated text that has been created by non functional system").
+ const seen=[];
  for(const r of rows){
-  const seq=String(r.sequence).padStart(6,'0'),dir=r.direction==='IN'?'<< IN  (received)':'>> OUT (sent)    ';
+  const sig=[r.direction,r.message_type,r.status,r.event_code,r.event_text||r.content||''].join('|');
+  const last=seen[seen.length-1];
+  if(last&&last.sig===sig){last.count++;last.r=r;}else seen.push({sig,count:1,r});
+ }
+ for(const {r,count} of seen){
+  const seq=String(r.sequence).padStart(6,'0'),dir=r.direction==='IN'?'IN  (received)':'OUT (sent)   ';
+  const codes=[r.event_code,...(Array.isArray(r.event_parameters)?r.event_parameters:[])].filter(Boolean).join(' ');
   lines.push('-'.repeat(92),
-   '#'+seq+'   '+when(r.created_at)+'   '+dir+'   '+(r.message_type||'message')+'   ['+(r.status||'')+']','');
-  lines.push(...String(r.content||'').split(/\r?\n/));
+   '#'+seq+'   '+when(r.created_at)+'   '+dir+'   '+(r.message_type||'message')+'   ['+(r.status||'')+']'+(codes?'   '+codes:'')+(count>1?'   (repeated '+count+' times)':''),'');
+  lines.push(...readable(r).split(/\r?\n/));
   lines.push('');
  }
- lines.push('='.repeat(92),'End of protocol  ·  AVISPay PLC  ·  '+name);
- return {pdf:textPdf(lines,{title:'AVISPay FinTerminal — interbank session protocol — '+name,logo:LOGO_DARK,dark:true}),
+ lines.push('='.repeat(92),'End of protocol  -  AVISPay PLC  -  '+name);
+ // No angle brackets anywhere in the printout (the bank owner: "remove all the > and the <").
+ const clean=lines.map(line=>line.replace(/[<>]/g,''));
+ return {pdf:textPdf(clean,{title:'AVISPay FinTerminal - interbank session protocol - '+name,logo:LOGO_DARK,dark:true}),
   name:'FIN-PROTOCOL-'+String(name).replace(/[^A-Za-z0-9]/g,'').slice(0,24)+'.pdf'};
 }
