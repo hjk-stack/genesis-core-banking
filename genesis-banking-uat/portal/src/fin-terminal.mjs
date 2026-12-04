@@ -840,7 +840,8 @@ export class FinTerminal{
    agMoved:r.asset?four(r.conv_net)+' '+r.asset:null,
    wallet:r.wallet_ref||null,
    walletAddress,
-   clearing:r.clearing_at?(r.clearing_cleared_at?'CLEARED at the NOSTRO':'PENDING - awaiting clearing at the NOSTRO'):null};
+   clearing:r.clearing_at?(r.clearing_cleared_at?'CLEARED at the NOSTRO':'PENDING - awaiting clearing at the NOSTRO'):null,
+   clearingRef:r.form?.settlementAccount||null};
   return out;
  }
  // A transfer taken before is answered as it was - booked or converted, or held - when every field that makes the payment is the
