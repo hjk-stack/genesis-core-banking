@@ -56,9 +56,10 @@ test('a draft keeps the form as written and its message as built; saved again, i
  assert.deepEqual(saved.form,normalizeForm(written));assert.equal(saved.xml,buildFinMessage(normalizeForm(written)));
  assert.equal(saved.updatedBy,admin.id);assert.equal(saved.creditorName,'Example Creditor SARL');
  const listed=(await fin.drafts(admin)).find(row=>row.draftId===saved.draftId);
+ assert.match(listed.number,/^\d{8}-\d{4}-\d{4}$/,'logistic number format YYYYMMDD-HHMM-NNNN');
  assert.deepEqual(listed,{draftId:saved.draftId,revision:1,uetr:written.uetr,messageType:'pacs.008.001.08',amount:'1250000.00',currency:'EUR',
   creditorName:'Example Creditor SARL',debtorName:'Example Debtor GmbH',schemaValid:true,direction:'OUTGOING',registered:false,updatedAt:saved.updatedAt,updatedBy:admin.id,
-  conversion:null,transacted:null});
+  conversion:null,transacted:null,number:listed.number,clearing:null});
  assert.deepEqual(await fin.draft(admin,saved.draftId),saved);
  const changed=await fin.save(admin,{draftId:saved.draftId,revision:1,form:{...saved.form,amount:'990.50'}});
  assert.equal(changed.revision,2);assert.equal(changed.draftId,saved.draftId);assert.match(changed.xml,/<IntrBkSttlmAmt Ccy="EUR">990\.50<\/IntrBkSttlmAmt>/);
@@ -247,6 +248,16 @@ test('over HTTP: a signed-in bank administrator with the session\'s CSRF token s
   const chosen=await post('/api/fin-terminal/drafts',{form:form(),selection:{nostroAccountId:nostroUsd.id}});
   assert.equal(chosen.status,409);assert.deepEqual((({code,field,message})=>({code,field,message}))(await chosen.json()),
    {code:'FIN_NOSTRO_ACCOUNT',field:'nostroAccountId',message:'Select an active NOSTRO account in the message\'s currency.'});
+  // Logistic numbering: each listed row carries a date+time+sequence number.
+  const numberRow=listed.rows.find(row=>row.draftId===draft.draftId);
+  assert.ok(numberRow.number,'listed row has a logistic number');
+  assert.match(numberRow.number,/^\d{8}-\d{4}-\d{4}$/,'logistic number format YYYYMMDD-HHMM-NNNN');
+  // Search by creditor name narrows the listing.
+  const searched=await (await fetch(base+'/api/fin-terminal/drafts?q='+encodeURIComponent(written.creditorName),{headers:{cookie}})).json();
+  assert.ok(searched.rows.some(row=>row.draftId===draft.draftId),'search finds the draft by creditor name');
+  // Search with a non-matching term returns no rows.
+  const empty=await (await fetch(base+'/api/fin-terminal/drafts?q=ZZZZNOTFOUND999',{headers:{cookie}})).json();
+  assert.equal(empty.rows.length,0,'non-matching search returns no rows');
   // Changed to a customer's workspace, the same sign-in no longer reaches the terminal.
   await pool.query('UPDATE avis_core_v2.operator_sessions SET workspace_user_id=$2 WHERE actor_id=$1',[admin.id,holder]);
   assert.equal((await fetch(base+'/api/fin-terminal/drafts',{headers:{cookie}})).status,403);
