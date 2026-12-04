@@ -14,6 +14,7 @@ import {IndexServiceAuthenticator} from './src/index-service-auth.mjs';
 import {marketEvidence} from './src/trading/market-evidence.mjs';
 import {CheckoutPosAuthenticator,CheckoutIpHandlerAuthenticator,WorkstationAdmissionAuthenticator,AdminActivityAuthenticator} from './src/checkout-pos-auth.mjs';
 import {recordActivity,activityProtocol} from './src/admin-activity.mjs';
+import {verifyDevRead,devReadEthMap} from './src/dev-read.mjs';
 import {createEthNodeStatus} from './src/eth-node.mjs';
 import {registerHandlerDraft,handlerDraftPdf} from './src/ip-handler-drafts.mjs';
 import {IP_PROOF_MAX_BYTES} from './src/checkout-ip-processing.mjs';
@@ -292,6 +293,14 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
     let input;try{input=JSON.parse(raw.toString('utf8'));}catch{fault('INVALID_FIELD',null,400);}
     if(!input||typeof input!=='object'||Array.isArray(input))fault('INVALID_FIELD',null,400);
     return send(res,200,{entries:await activityProtocol(pool,input)});
+   }
+   // Read-only developer diagnostic (src/dev-read.mjs): the Ethereum wallet structure, Ed25519-signed by the developer, no
+   // workstation. The bank owner (4 Dec 2026): "developer has its own access not the admin". Selects only; writes nothing.
+   if(path==='/api/services/dev-read/eth-map'){
+    if(!privateDesk)return send(res,404,{code:'NOT_FOUND'});
+    if(req.method!=='GET')return send(res,405,{code:'METHOD_NOT_ALLOWED'});
+    verifyDevRead(req);
+    return send(res,200,await devReadEthMap(pool));
    }
    // The bank owner: "The bank must have login and log off operative" and "The sign in and out must be manually". Sign out ends
    // this browser's bank session and its sign-in, in whatever state they are - one that already ended included - so it never fails
