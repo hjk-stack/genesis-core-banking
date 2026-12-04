@@ -128,10 +128,11 @@ describe('Protocol button grouped with refresh on the right',()=>{
 });
 
 describe('PDF window has no visual frame',()=>{
- it('dialog style has no border-radius and no box-shadow',async()=>{
+ it('dialog style has no border-radius, no box-shadow, and no outline',async()=>{
   const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-pdf-window.mjs',import.meta.url),'utf8'));
   assert.ok(source.includes('border-radius:0'),'dialog must have border-radius:0 (no rounded corners)');
   assert.ok(!source.includes('box-shadow:'),'dialog must not have box-shadow (no framing shadow)');
+  assert.ok(source.includes('outline:none'),'dialog must have outline:none (no browser default black frame)');
  });
  it('bar padding is minimal (no thick white frame)',async()=>{
   const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-pdf-window.mjs',import.meta.url),'utf8'));
