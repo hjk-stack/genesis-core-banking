@@ -33,7 +33,21 @@ export async function devReadMergeFootprint(pool){
    WHERE c.contype='f' AND c.confrelid='avis_core_v2.sovereign_users'::regclass ORDER BY 1,2`);
  const user3_references=[];
  for(const f of fks){const n=(await pool.query(`SELECT count(*)::int n FROM ${f.tbl} WHERE ${f.col}=$1`,[3])).rows[0].n;if(n)user3_references.push({table:f.tbl,column:f.col,user3_rows:n});}
+ // Everything that references a ledger account by account_id, so we know what blocks deleting or re-owning
+ // user 3's own ledger accounts (ledger_entries history among them). Counts only rows pointing at a user-3 account.
+ const afks=await q(`SELECT (c.conrelid::regclass)::text AS tbl,a.attname AS col
+   FROM pg_constraint c JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attnum=c.conkey[1]
+   WHERE c.contype='f' AND c.confrelid='avis_core_v2.ledger_accounts'::regclass
+   AND (SELECT attname FROM pg_attribute WHERE attrelid=c.confrelid AND attnum=c.confkey[1])='account_id' ORDER BY 1,2`);
+ const user3_account_references=[];
+ for(const f of afks){const n=(await pool.query(`SELECT count(*)::int n FROM ${f.tbl} t WHERE t.${f.col} IN
+   (SELECT account_id FROM avis_core_v2.ledger_accounts WHERE user_id=3)`)).rows[0].n;if(n)user3_account_references.push({table:f.tbl,column:f.col,rows:n});}
  return {
+  portfolio_positions:await q("SELECT p.user_id,p.quantity::text AS quantity,p.reserved_quantity::text AS reserved,p.issuing_price::text AS issuing_price,p.market_price::text AS market_price,s.name AS security,s.security_id FROM avis_core_v2.portfolio_positions p JOIN avis_core_v2.portfolio_securities s ON s.security_id=p.security_id WHERE p.user_id=ANY($1) ORDER BY p.user_id",[users]),
+  abiq_bridge:await q("SELECT user_id,participant_code,currency_code,abiq_iban,status,ledger_account_id FROM avis_core_v2.abiq_routing_bridge WHERE user_id=ANY($1) ORDER BY user_id,currency_code",[users]),
+  abiq_customer:await q("SELECT user_id,customer_number FROM avis_core_v2.abiq_customer_numbers WHERE user_id=ANY($1) ORDER BY user_id",[users]),
+  portfolio_abiq:await q("SELECT user_id,identifier FROM avis_core_v2.portfolio_abiq_accounts WHERE user_id=ANY($1) ORDER BY user_id",[users]),
+  user3_account_references,
   sovereign:await q("SELECT user_id,full_name,account_role,kyc_status,avis_account_no FROM avis_core_v2.sovereign_users WHERE user_id=ANY($1) ORDER BY user_id",[users]),
   holder_accounts:await q("SELECT user_id,account_id,owner_type,currency_code,network,sub_account_code,wallet_scope,account_category,wallet_visible,available_balance::text AS available,locked_balance::text AS locked FROM avis_core_v2.ledger_accounts WHERE user_id=ANY($1) ORDER BY user_id,currency_code,network NULLS FIRST,wallet_scope",[users]),
   internal_accounts:await q("SELECT owner_type,user_id,currency_code,network,sub_account_code,wallet_scope,account_category,available_balance::text AS available,locked_balance::text AS locked FROM avis_core_v2.ledger_accounts WHERE owner_type<>'USER' ORDER BY owner_type,currency_code,network NULLS FIRST,wallet_scope"),
