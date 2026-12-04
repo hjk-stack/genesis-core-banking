@@ -6,7 +6,7 @@ import {nostroRegisterTable,nostroMovementsTable,intermediaryFields,bindIntermed
 import {CUSTODIAL} from './custody-connections.mjs';
 import {checkoutIpRegister,checkoutIpAdminControls,createCheckoutIpAdminControls,bindCheckoutIp,checkoutIpHandlerUrl,checkoutIpFingerprint,replaceCheckoutIpRegister,createCheckoutIpProof,expireCheckoutIpControls} from './checkout-ip.mjs';
 import {finTerminalControls,createFinTerminalSwitch,FIN_TERMINAL_CHANNEL,FIN_TERMINAL_PATH,FIN_TERMINAL_RETURN} from './fin-terminal-switch.mjs';
-import {accountTypes,accountSummaryTable,backofficeAccountTable,createAccountStatements,accountTiles,accountGroupTitle,createAccountGroups} from './accounts.mjs';
+import {accountTypes,accountSummaryTable,backofficeAccountTable,createAccountStatements,accountTiles,accountGroupTitle,createAccountGroups,isInstitutionHolder} from './accounts.mjs';
 import {holderRegisterField,connectAccountHolderRegister,buildAccountOpeningRequest,openAccountCurrencyField} from './open-account-register.mjs';
 import {frontendUsersTile,createFrontendUsers} from './frontend-users.mjs';
 import {createCardManager,cardAccountTable,cardProducts} from './cards.mjs';
@@ -288,7 +288,7 @@ clearing:[['provider_reference','Statement'],['currency_code','Currency'],['open
 });
 const pages={
 fx:{title:'Fiat converter',subtitle:'AVISPay treasury quotes, commission and settlement between your currency accounts.',actions:[['fxquote','Get quote'],['fxexecute','Execute conversion'],['fxcancel','Cancel quote'],['fxrefresh','Refresh reference rates']],views:[['fxquotes','Conversion quotes & settlements'],['fxrates','Published reference rates']]},
-accounts:{title:'Accounts & ABIQ',subtitle:'Account summaries, currency accounts and backoffice account management.',actions:[['customer','Open account'],['currency','Add currencies'],['abiqgenerator','Generate ABIQ number'],['accountcleanup','Review legacy accounts'],['customerprofile','Account holder details'],['suspense','Move to suspense'],['cashaccount','Register NOSTRO']],views:[['accountsummaries','Account summary'],['backofficeaccounts','Backoffice accounts'],['nostroclearing','NOSTRO Clearing'],['nostromovements','Internal clearing ledger'],['custodytickets','Trade tickets']]},
+accounts:{title:'Accounts & ABIQ',subtitle:'Account summaries, currency accounts and backoffice account management.',actions:[['customer','Open account'],['currency','Add currencies'],['abiqgenerator','Generate ABIQ number'],['accountcleanup','Review legacy accounts'],['customerprofile','Account holder details'],['suspense','Move to suspense'],['cashaccount','Register NOSTRO']],views:[['accountsummaries','Account summary'],['backofficeaccounts','AVISPay Core Institution'],['nostroclearing','NOSTRO Clearing'],['nostromovements','Internal clearing ledger'],['custodytickets','Trade tickets']]},
 portfolio:{title:'Portfolio management',subtitle:'Securities, investment values and exchange orders.',actions:[['recordsecurity','Record holding'],['buysecurity','Buy'],['sellsecurity','Sell'],['syncsecurities','Refresh Green Bond catalogue']],views:[['treasurypositions','AVISPay PLC Treasury opening positions'],['securitypositions','Securities portfolio'],['securityorders','Exchange orders'],['exchangebook','AVISPay Exchange'],['portfolio','Coins Holdings']]},
 // The bank owner: "There must be about 50 connections to activate the payment checkout from all the towers. The Switch from all the
 // checkouts was connected to the payments for accepting and activating", and "Yes re-install all": the checkouts' POS switches (the
@@ -349,7 +349,7 @@ if(key==='payments'&&identity.admin){ipAdminControls.bind($('#view'));finTermina
 const frontendRead=key==='accounts'&&identity.admin&&!accountTypeFilter?api('frontend-users/status').catch(()=>null):null;
 const results=await Promise.allSettled(page.views.map(([v])=>getRows(v)));if(serial!==loading)return;let html='';
 const frontendStatus=await frontendRead;if(serial!==loading)return;
-if(key==='accounts'&&identity.admin&&!accountTypeFilter&&results.slice(0,2).every(r=>r.status==='fulfilled'))html=`<div class="metrics"><div class="metric"><p>Account holders</p><strong>${new Set(results[0].value.map(a=>String(a.user_id))).size}</strong></div><div class="metric"><p>ABIQ currency accounts</p><strong>${results[0].value.length}</strong></div><div class="metric"><p>Backoffice accounts</p><strong>${results[1].value.length}</strong></div></div>`;
+if(key==='accounts'&&identity.admin&&!accountTypeFilter&&results.slice(0,2).every(r=>r.status==='fulfilled'))html=`<div class="metrics"><div class="metric"><p>Account holders</p><strong>${new Set(results[0].value.map(a=>String(a.user_id))).size}</strong></div><div class="metric"><p>ABIQ currency accounts</p><strong>${results[0].value.length}</strong></div><div class="metric"><p>AVISPay Core Institution</p><strong>${results[1].value.length}</strong></div></div>`;
 if(key==='pos')html+=`<div class="rail-grid"><div class="rail"><p class="eyebrow">AVIS PROPRIETARY</p><h2>Own-network processing</h2><p>Authorization · capture · reversal · merchant settlement</p></div><div class="rail"><p class="eyebrow">GLOBAL CARD SCHEMES</p><h2>Scheme gateway bridge</h2><p>Separate issuing, acquiring and clearing routes</p></div><div class="rail"><p class="eyebrow">POS & INDUSTRIAL</p><h2>Terminal network</h2><p>Merchant ownership and terminal registration</p></div></div>`;
 // The bank owner: "the account section must be edited into tiles forming" (accounts.mjs): the administrator's accounts, each
 // holder and each back-office group a tile; a view not read shows its error as before.
@@ -582,7 +582,8 @@ const frontendUsersWindow=createFrontendUsers({api});
 // A tile's window on Accounts & ABIQ: its accounts as the page showed them, with their statements and NOSTRO tools.
 const accountGroups=createAccountGroups({bind:root=>{accountStatements.bind(root);nostroStatements.bind(root);bindNostroActions(root);},content:key=>{
  if(key==='NOSTRO')return {title:'NOSTRO',subtitle:'Clearing · Settlement network',html:nostroRegisterTable(cache.nostroclearing||[])+nostroMovementsTable(cache.nostromovements||[])+custodyTicketsTable(cache.custodytickets||[])};
- if(key==='COMMON'||key==='SUSPENSE')return {title:accountGroupTitle(key),subtitle:'Backoffice accounts',html:backofficeAccountTable((cache.backofficeaccounts||[]).filter(a=>a.account_type===key))};
+ if(key==='COMMON'||key==='SUSPENSE')return {title:accountGroupTitle(key),subtitle:'AVISPay Core Institution',html:backofficeAccountTable((cache.backofficeaccounts||[]).filter(a=>a.account_type===key))};
+ if(key==='INSTITUTION'){const inst=(cache.accountsummaries||[]).filter(isInstitutionHolder);return inst.length?{title:'AVISPay Core Institution',subtitle:'Core banking · Institution',html:accountSummaryTable(inst,'Accounts')}:null;}
  const rows=(cache.accountsummaries||[]).filter(a=>String(a.user_id)===key);
  return rows.length?{title:rows[0].full_name,subtitle:(rows[0].account_role==='INSTITUTION'?'Institution':accountGroupTitle(rows[0].account_type))+' · User '+key,html:accountSummaryTable(rows,'Accounts')}:null;
 }});

@@ -17,7 +17,7 @@ function groups(rows,isBackoffice){
  return [...grouped.values()].map((accounts,i)=>{const a=accounts[0],title=isBackoffice?name(a.account_type):a.full_name;return `<details class="account-group" ${i===0?'open':''}><summary><span>${esc(title)}${isBackoffice?'':` · User ${esc(a.user_id)}`}</span><span>${accounts.length} accounts</span></summary><div class="table-wrap"><table><thead><tr><th>ABIQ IBAN</th><th>Type</th><th>Currency / asset</th><th>Credit</th><th>Debit</th><th>Reference</th><th>Available</th><th>Reserved</th><th></th></tr></thead><tbody>${accountRows(accounts)}</tbody></table></div></details>`;}).join('');
 }
 export function accountSummaryTable(rows,title='Account summary'){return `<section class="panel account-summary"><div class="panel-header"><h2>${esc(title)}</h2><span>${rows.length} accounts</span></div>${groups(rows,false)}</section>`;}
-export function backofficeAccountTable(rows){return `<section class="panel account-summary"><div class="panel-header"><h2>Backoffice accounts</h2><span>${rows.length} accounts</span></div>${groups(rows,true)}${rows.length?'':'<p class="panel-empty">No accounts of this type yet.</p>'}</section>`;}
+export function backofficeAccountTable(rows){return `<section class="panel account-summary"><div class="panel-header"><h2>AVISPay Core Institution</h2><span>${rows.length} accounts</span></div>${groups(rows,true)}${rows.length?'':'<p class="panel-empty">No accounts of this type yet.</p>'}</section>`;}
 // The bank owner: "the account section must be edited into tiles forming". Each back-office group (Common, Suspense, NOSTRO)
 // and each account holder is one tile, as on the Treasury page; a tap opens its accounts in a window of their own
 // (createAccountGroups), with every tool they had on the page.
@@ -26,13 +26,20 @@ const assets=rows=>[...new Set(rows.map(r=>r.currency_code))].join(' · ');
 const tile=(attrs,label,kicker,title,value,meta)=>`<article class="treasury-tile"><button type="button" class="treasury-tile-open" ${attrs} aria-label="${esc(label)}"><span class="treasury-tile-kicker">${esc(kicker)}</span><strong>${esc(title)}</strong><span class="treasury-tile-value">${esc(value)}</span><span class="treasury-tile-meta">${esc(meta)}</span></button></article>`;
 const tileGroup=(id,title,count,tiles,empty)=>`<section class="treasury-group" data-account-tiles="${id}"><div class="treasury-group-head"><h2>${esc(title)}</h2><span>${esc(count)}</span></div>${tiles.length?`<div class="treasury-tiles">${tiles.join('')}</div>`:`<p class="panel-empty">${esc(empty)}</p>`}</section>`;
 export const accountGroupTitle=key=>key==='NOSTRO'?'NOSTRO':name(key);
+// AVISPay PLC is the core institution and platform developer, not a frontend account holder. The institution user
+// and the duplicate "AVISPay PLC" record are shown merged into one tile in the AVISPay Core Institution section,
+// alongside the bank's own Common, Suspense and NOSTRO groups. Display only - no account, owner or balance is changed.
+export const isInstitutionHolder=a=>a.account_role==='INSTITUTION'||a.full_name==='AVISPay PLC';
 export function accountTiles({holders=[],backoffice=[],nostro=[],type='',after=''}){
  const office=[['COMMON',backoffice.filter(a=>a.account_type==='COMMON')],['SUSPENSE',backoffice.filter(a=>a.account_type==='SUSPENSE')],['NOSTRO',nostro]]
-  .filter(([key])=>!type||type===key).map(([key,rows])=>tile(`data-account-group="${key}"`,'Open '+accountGroupTitle(key),'Backoffice',accountGroupTitle(key),plural(rows.length,'account'),assets(rows)));
- const byHolder=new Map();for(const a of holders){const id=String(a.user_id);if(!byHolder.has(id))byHolder.set(id,[]);byHolder.get(id).push(a);}
+  .filter(([key])=>!type||type===key).map(([key,rows])=>tile(`data-account-group="${key}"`,'Open '+accountGroupTitle(key),'AVISPay Core',accountGroupTitle(key),plural(rows.length,'account'),assets(rows)));
+ // The institution's own accounts, every AVISPay PLC record folded into one tile (only in the full, unfiltered view).
+ const institution=holders.filter(isInstitutionHolder);
+ const core=(!type&&institution.length?[tile('data-account-group="INSTITUTION"','Open AVISPay Core Institution accounts','AVISPay Core','AVISPay PLC',plural(institution.length,'account'),assets(institution))]:[]).concat(office);
+ const byHolder=new Map();for(const a of holders){if(isInstitutionHolder(a))continue;const id=String(a.user_id);if(!byHolder.has(id))byHolder.set(id,[]);byHolder.get(id).push(a);}
  const people=[...byHolder].filter(([,rows])=>!type||rows[0].account_type===type).map(([id,rows])=>tile(`data-account-holder="${esc(id)}"`,'Open accounts of '+rows[0].full_name,
-  (rows[0].account_role==='INSTITUTION'?'Institution':name(rows[0].account_type))+' · User '+id,rows[0].full_name,plural(rows.length,'account'),assets(rows)));
- return (['','COMMON','SUSPENSE'].includes(type)?tileGroup('backoffice','Backoffice accounts',plural(office.length,'group'),office,'No accounts of this type yet.'):'')+
+  name(rows[0].account_type)+' · User '+id,rows[0].full_name,plural(rows.length,'account'),assets(rows)));
+ return (['','COMMON','SUSPENSE'].includes(type)?tileGroup('backoffice','AVISPay Core Institution',plural(core.length,'group'),core,'No accounts of this type yet.'):'')+
   after+(['','PERSONAL','BUSINESS'].includes(type)?tileGroup('holders','Account holders',plural(people.length,'holder'),people,'No account holders yet.'):'');
 }
 // A window moved by its heading, kept on the screen.

@@ -20,29 +20,35 @@ function setup(){
 const account=(id,user,name,type,role,currency)=>({account_id:id,user_id:user,full_name:name,display_name:name,account_type:type,account_role:role,
  wallet_scope:'FUNDING',status:'ACTIVE',currency_code:currency,network:null,abiq_iban:null,account_reference:'INTERNAL-'+id,available_balance:'10',locked_balance:'0',credit:'10',debit:'0'});
 const plcEur=account('plc-eur','1','AVISPay PLC','BUSINESS','INSTITUTION','EUR'),plcUsd=account('plc-usd','1','AVISPay PLC','BUSINESS','INSTITUTION','USD');
+// The duplicate "AVISPay PLC" record (a second user, kept as data) must fold into the same institution tile.
+const plcDupChf=account('plc-dup-chf','3','AVISPay PLC','PERSONAL','CUSTOMER','CHF');
 const person=account('person-eur','2','Fixture <b>holder</b>','PERSONAL','CUSTOMER','EUR');
 const common=account('common-eur',null,'Common settlement','COMMON',null,'EUR'),suspenseEur=account('suspense-eur',null,'Suspense review','SUSPENSE',null,'EUR'),
  suspenseChf=account('suspense-chf',null,'Suspense review','SUSPENSE',null,'CHF');
 const nostro={cash_account_id:'nostro-usd',institution_name:'Fixture correspondent',currency_code:'USD'};
 const labels=main=>[...main.querySelectorAll('.treasury-tile-open')].map(button=>button.getAttribute('aria-label'));
 
-test('the administrator\'s accounts are tiles: one per back-office group and one per account holder, no account rows on the page',()=>{
+test('AVISPay PLC is the Core Institution: its accounts (and the duplicate record) merge into one tile, the real people are account holders',()=>{
  const doc=setup(),main=doc.querySelector('main');
- main.innerHTML=accountTiles({holders:[plcEur,plcUsd,person],backoffice:[common,suspenseEur,suspenseChf],nostro:[nostro]});
- assert.deepEqual([...main.querySelectorAll('.treasury-group-head h2')].map(h=>h.textContent),['Backoffice accounts','Account holders']);
- assert.deepEqual(labels(main),['Open Common Account','Open Suspense Account','Open NOSTRO','Open accounts of AVISPay PLC','Open accounts of Fixture <b>holder</b>']);
+ main.innerHTML=accountTiles({holders:[plcEur,plcUsd,plcDupChf,person],backoffice:[common,suspenseEur,suspenseChf],nostro:[nostro]});
+ // The owner: call the back-office section "AVISPay Core Institution" and merge AVISPay into one row of it.
+ assert.deepEqual([...main.querySelectorAll('.treasury-group-head h2')].map(h=>h.textContent),['AVISPay Core Institution','Account holders']);
+ assert.deepEqual(labels(main),['Open AVISPay Core Institution accounts','Open Common Account','Open Suspense Account','Open NOSTRO','Open accounts of Fixture <b>holder</b>']);
  const tile=selector=>{const button=main.querySelector(selector);return [...button.children].map(part=>part.textContent);};
- assert.deepEqual(tile('[data-account-group="SUSPENSE"]'),['Backoffice','Suspense Account','2 accounts','EUR · CHF']);
- assert.deepEqual(tile('[data-account-group="NOSTRO"]'),['Backoffice','NOSTRO','1 account','USD']);
- assert.deepEqual(tile('[data-account-holder="1"]'),['Institution · User 1','AVISPay PLC','2 accounts','EUR · USD']);
+ // One institution tile for both AVISPay PLC records (users 1 and 3), three accounts, their currencies merged.
+ assert.deepEqual(tile('[data-account-group="INSTITUTION"]'),['AVISPay Core','AVISPay PLC','3 accounts','EUR · USD · CHF']);
+ assert.deepEqual(tile('[data-account-group="SUSPENSE"]'),['AVISPay Core','Suspense Account','2 accounts','EUR · CHF']);
+ assert.deepEqual(tile('[data-account-group="NOSTRO"]'),['AVISPay Core','NOSTRO','1 account','USD']);
+ assert.equal(main.querySelector('[data-account-holder="1"]'),null,'the institution is not a frontend account holder');
+ assert.equal(main.querySelector('[data-account-holder="3"]'),null,'the duplicate is not a frontend account holder');
  assert.deepEqual(tile('[data-account-holder="2"]'),['Personal · User 2','Fixture <b>holder</b>','1 account','EUR']);
  assert.equal(main.querySelector('b'),null,'names are shown as text');
  assert.equal(main.querySelectorAll('[data-account-row],table').length,0);
 });
 
-test('the account type filter keeps only the tiles of that type',()=>{
+test('the account type filter keeps only the tiles of that type (the institution tile shows in the full view)',()=>{
  const doc=setup(),main=doc.querySelector('main');
- for(const [type,expected] of [['PERSONAL',['Open accounts of Fixture <b>holder</b>']],['BUSINESS',['Open accounts of AVISPay PLC']],['COMMON',['Open Common Account']],['SUSPENSE',['Open Suspense Account']]]){
+ for(const [type,expected] of [['PERSONAL',['Open accounts of Fixture <b>holder</b>']],['BUSINESS',[]],['COMMON',['Open Common Account']],['SUSPENSE',['Open Suspense Account']]]){
   main.innerHTML=accountTiles({holders:[plcEur,plcUsd,person],backoffice:[common,suspenseEur],nostro:[nostro],type});
   assert.deepEqual(labels(main),expected,type);
   assert.equal(main.querySelectorAll('.treasury-group').length,1,type);
