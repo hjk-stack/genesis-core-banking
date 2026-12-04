@@ -358,7 +358,8 @@ export class FinTerminal{
   if(!UETR.test(String(draftId)))fault('FIN_DRAFT_NOT_FOUND','draftId',404);
   const row=(await this.pool.query(DRAFT_ROWS+' WHERE d.draft_id=$1',[draftId])).rows[0];
   if(!row)fault('FIN_DRAFT_NOT_FOUND','draftId',404);
-  return draftOf(row);
+  const numbers=await this.#numbers(this.pool,[draftId]);
+  return {...draftOf(row),number:numbers[draftId]||null};
  }
  // A transaction's advice as a PDF in FIN format (src/fin-print.mjs), for the FinTerminal's drafts: the message and, where it was
  // bought at once, the booking - the coins, the fees, the Suspense wallet and account, and the NOSTRO clearing.
@@ -437,12 +438,14 @@ export class FinTerminal{
   if(draftId!==null&&!UETR.test(String(draftId)))fault('FIN_DRAFT_NOT_FOUND','draftId',404);
   if(draftId!==null&&!Number.isInteger(body?.revision))fault('INVALID_FIELD','revision');
   const valid=(await validateFinMessage(xml,form.messageType)).valid&&!fieldProblems(form).length,fee=this.#fee(body?.bankFeeBps,form,direction);
-  return this.#transaction(async client=>{
+  const draft=await this.#transaction(async client=>{
    if(await this.#uetrTaken(client,form.uetr,draftId))fault('FIN_UETR_DUPLICATE','uetr',409);
    await this.#checkSelection(client,selection,form,direction);
    if(draftId!==null)await this.#opened(client,draftId,body.revision);
    return draftOf(await this.#keep(client,actor,draftId,{form,xml,valid,selection,direction,fee}));
   });
+  const numbers=await this.#numbers(this.pool,[draft.draftId]);
+  return {...draft,number:numbers[draft.draftId]||null};
  }
  // The specification v3's mode: ROBOTIC STP, an incoming credit taken and booked by the bank at once, or MANUAL INTERVENTION,
  // held for a bank administrator.
@@ -483,9 +486,11 @@ export class FinTerminal{
   // nothing will arrive at the NOSTRO instead will be the wallet loaded").
   if(selection.tokenWalletId){
    const wallet=await this.#wallet(this.pool,selection.tokenWalletId,PAGE_ASSETS),quote=await this.#rate(form.currency,wallet),gas=await this.#gas(wallet,form.currency);
-   return this.#transaction(async client=>draftOf((await this.#convert(client,actor,{form,xml,selection,wallet,quote,mode:'MANUAL',draftId,revision:body.revision,fee,gas})).row));
+   const reg=await this.#transaction(async client=>draftOf((await this.#convert(client,actor,{form,xml,selection,wallet,quote,mode:'MANUAL',draftId,revision:body.revision,fee,gas})).row));
+   const rn=await this.#numbers(this.pool,[reg.draftId]);return {...reg,number:rn[reg.draftId]||null};
   }
-  return this.#transaction(async client=>draftOf(await this.#book(client,actor,{form,xml,selection,draftId,revision:body.revision,fee})));
+  const reg=await this.#transaction(async client=>draftOf(await this.#book(client,actor,{form,xml,selection,draftId,revision:body.revision,fee})));
+  const rn=await this.#numbers(this.pool,[reg.draftId]);return {...reg,number:rn[reg.draftId]||null};
  }
  // A wallet the converter loads: a "+" wallet in one of its assets (Screen B's routes: the specification's five; page 1: AG and AGi
  // too), with the address its tokens are received at on its chain - none, no conversion (review finding).
@@ -632,7 +637,7 @@ export class FinTerminal{
  async clearNostro(actor,body){
   this.#administrator(actor);
   const draftId=body?.draftId;if(!UETR.test(String(draftId)))fault('FIN_DRAFT_NOT_FOUND','draftId',404);
-  return this.#transaction(async client=>{
+  const cleared=await this.#transaction(async client=>{
    const row=(await client.query('SELECT * FROM avis_core_v2.fin_terminal_nostro_clearings WHERE draft_id=$1 FOR UPDATE',[draftId])).rows[0];
    if(!row)fault('FIN_CLEARING_NOT_FOUND','draftId',404);
    if(!row.cleared_at){
@@ -643,6 +648,7 @@ export class FinTerminal{
    }
    return draftOf((await client.query(DRAFT_ROWS+' WHERE d.draft_id=$1',[draftId])).rows[0]);
   });
+  const cn=await this.#numbers(this.pool,[draftId]);return {...cleared,number:cn[draftId]||null};
  }
  // Sent, a Debit's message is kept for good as the draft it was written in, closed by its debit (src/fin-peer.mjs, transact): never
  // changed or sent again. Nothing is booked before the debtor's bank answered (bookDebit); the NOSTRO's ledger account is kept with it.

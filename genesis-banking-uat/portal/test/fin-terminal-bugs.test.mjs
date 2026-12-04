@@ -196,4 +196,74 @@ describe('Transaction numbering shows on slip and listing',()=>{
   assert.ok(slipBlock.includes('#numbers'),'slip() must call #numbers for the transaction number');
   assert.ok(slipBlock.includes('number:numbers'),'slip() must pass number to transactionSlip');
  });
+ it('server draft() returns number',async()=>{
+  const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../src/fin-terminal.mjs',import.meta.url),'utf8'));
+  const draftBlock=source.slice(source.indexOf('async draft('));
+  assert.ok(draftBlock.includes('#numbers'),'draft() must call #numbers');
+  assert.ok(draftBlock.includes('number:numbers'),'draft() must return the number');
+ });
+ it('server save() returns number',async()=>{
+  const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../src/fin-terminal.mjs',import.meta.url),'utf8'));
+  const saveBlock=source.slice(source.indexOf('async save('));
+  assert.ok(saveBlock.includes('#numbers'),'save() must call #numbers');
+  assert.ok(saveBlock.includes('number:numbers'),'save() must return the number');
+ });
+ it('server register() returns number',async()=>{
+  const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../src/fin-terminal.mjs',import.meta.url),'utf8'));
+  const regBlock=source.slice(source.indexOf('async register('));
+  assert.ok(regBlock.includes('#numbers'),'register() must call #numbers');
+  assert.ok(regBlock.includes('number:'),'register() must return the number');
+ });
+ it('server clearNostro() returns number',async()=>{
+  const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../src/fin-terminal.mjs',import.meta.url),'utf8'));
+  const block=source.slice(source.indexOf('async clearNostro('));
+  assert.ok(block.includes('#numbers'),'clearNostro() must call #numbers');
+  assert.ok(block.includes('number:'),'clearNostro() must return the number');
+ });
+});
+
+describe('Transaction number visible on screen',()=>{
+ it('composer has a number state variable',async()=>{
+  const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-composer.mjs',import.meta.url),'utf8'));
+  assert.ok(/\bnumber\s*=\s*null\b/.test(source),'composer must declare number=null');
+ });
+ it('closed() includes the transaction number in its text',async()=>{
+  const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-composer.mjs',import.meta.url),'utf8'));
+  const closedBlock=source.slice(source.indexOf('const closed='));
+  assert.ok(closedBlock.includes("'#'+number"),'closed() must prefix the number with #');
+ });
+ it('paintState() includes the number for saved drafts',async()=>{
+  const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-composer.mjs',import.meta.url),'utf8'));
+  const paintBlock=source.slice(source.indexOf('function paintState()'));
+  assert.ok(paintBlock.includes("'#'+number"),'paintState() must show the number for drafts');
+ });
+ it('start() clears the number',async()=>{
+  const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-composer.mjs',import.meta.url),'utf8'));
+  const startBlock=source.slice(source.indexOf('function start()'));
+  assert.ok(startBlock.includes('number=null'),'start() must reset number to null');
+ });
+ it('open() sets the number from the loaded draft',async()=>{
+  const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-composer.mjs',import.meta.url),'utf8'));
+  const openBlock=source.slice(source.indexOf('async function open('));
+  assert.ok(openBlock.includes('number=loaded.number'),'open() must set number from loaded.number');
+ });
+ it('save() captures the number from the response',async()=>{
+  const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-composer.mjs',import.meta.url),'utf8'));
+  const saveBlock=source.slice(source.indexOf('async function save()'));
+  assert.ok(saveBlock.includes('number=saved.number'),'save() must set number from saved.number');
+ });
+ it('registerIncoming() captures the number from the response',async()=>{
+  const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-composer.mjs',import.meta.url),'utf8'));
+  const regBlock=source.slice(source.indexOf('async function registerIncoming()'));
+  assert.ok(regBlock.includes('number=kept.number'),'registerIncoming() must set number from kept.number');
+ });
+ it('transactMessage() captures the number before start() clears it',async()=>{
+  const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-composer.mjs',import.meta.url),'utf8'));
+  const transactBlock=source.slice(source.indexOf('async function transactMessage()'));
+  assert.ok(transactBlock.includes('number=kept.number'),'transactMessage() must set number from kept.number');
+ });
+ it('clearNostro handler captures the number',async()=>{
+  const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-composer.mjs',import.meta.url),'utf8'));
+  assert.ok(source.includes('number=updated.number'),'clearNostro handler must capture number from updated.number');
+ });
 });

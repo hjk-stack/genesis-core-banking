@@ -39,7 +39,7 @@ export function createFinComposer({root=document,request,view=root.defaultView||
  let direction='OUTGOING',registered=false,converted=null,clearing=null;
  // Transact (the bank owner: "When the transaction is filled, then add a button for press Transact for the transaction executed"):
  // the message as it passed Validate XML (passed, its edit), the Peer Server chosen above it, 4-Eyes, and what became of it.
- let passed=-1,peer=null,fourEyes=false,transacted=null;
+ let passed=-1,peer=null,fourEyes=false,transacted=null,number=null;
  let accounts={bookingAccounts:[],nostroAccounts:[],tokenWallets:[]},allDraftRows=[];
 
  // A choice the XML holds that the list does not offer is shown as a choice of its own: the form shows what the XML says.
@@ -72,10 +72,11 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   if(named.has('bankFeeBps'))feeInput.setAttribute('aria-invalid','true');else feeInput.removeAttribute('aria-invalid');
  }
  const coins=()=>converted?[european(converted.quantity)+' '+converted.asset]:[];
- const closed=()=>direction==='OUTGOING'?'Transacted · '+(transacted||'SENDING'):direction==='DEBIT'?['Debit',transacted||'SENDING',...coins()].join(' · ')
-  :converted?['Incoming converted','ACSC',...coins()].join(' · '):'Incoming booked · ACSC';
+ const closed=()=>{const n=number?'#'+number+' · ':'';return direction==='OUTGOING'?n+'Transacted · '+(transacted||'SENDING'):direction==='DEBIT'?n+['Debit',transacted||'SENDING',...coins()].join(' · ')
+  :converted?n+['Incoming converted','ACSC',...coins()].join(' · '):n+'Incoming booked · ACSC';};
  function paintState(){
-  state.textContent=registered?closed():draft?(dirty?'Draft · changes not saved':'Draft saved · revision '+draft.revision):(dirty?'New message · not saved':'New message');
+  const n=number?'#'+number+' · ':'';
+  state.textContent=registered?closed():draft?(dirty?n+'Draft · changes not saved':n+'Draft saved · revision '+draft.revision):(dirty?'New message · not saved':'New message');
   list.value=draft?.draftId||'';
   paintAdvice();
  }
@@ -356,7 +357,7 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   flush();
   if(broken)throw Object.assign(new Error('XML: '+broken),{code:'FIN_MESSAGE_INVALID'});
   const at=edits,typed=feeEdits,{draft:saved}=await request('POST','/api/fin-terminal/drafts',{form,selection,direction,...charged(),...(draft?{draftId:draft.draftId,revision:draft.revision}:{})});
-  draft={draftId:saved.draftId,revision:saved.revision};
+  draft={draftId:saved.draftId,revision:saved.revision};number=saved.number||null;
   // A bank fee typed while it saved is not saved yet (review finding).
   if(edits===at){form=whole(saved.form);selection=chosen(saved.selection);dirty=feeEdits!==typed;paint();paintChoices();xml.value=saved.xml;}
   await listDrafts();paintState();
@@ -368,7 +369,7 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   if(broken)throw Object.assign(new Error('XML: '+broken),{code:'FIN_MESSAGE_INVALID'});
   walletChosen();
   const at=edits,typed=feeEdits,{draft:kept}=await request('POST','/api/fin-terminal/incoming',{form,selection,...charged(),...(draft?{draftId:draft.draftId,revision:draft.revision}:{})});
-  draft={draftId:kept.draftId,revision:kept.revision};registered=kept.registered===true;converted=kept.conversion||null;clearing=kept.clearing||null;
+  draft={draftId:kept.draftId,revision:kept.revision};registered=kept.registered===true;converted=kept.conversion||null;clearing=kept.clearing||null;number=kept.number||null;
   if(edits===at){form=whole(kept.form);selection=chosen(kept.selection);converter=!!selection.tokenWalletId;if(feeEdits===typed)fee=feeOf(kept);dirty=false;paint();paintChoices();xml.value=kept.xml;show('passed','XSD: PASSED');}
   await listDrafts();paintState();paintDirection();
  }
@@ -383,7 +384,7 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   const at=edits,typed=feeEdits,to=peer;let result;
   try{result=await request('POST','/api/fin-terminal/peers/'+encodeURIComponent(to)+'/transact',body);}
   catch(error){if(['FIN_PIN','FIN_PIN_MISSING'].includes(error?.code))onRefused();throw error;}
-  const kept=result.draft;draft={draftId:kept.draftId,revision:kept.revision};registered=kept.registered===true;converted=kept.conversion||null;clearing=kept.clearing||null;
+  const kept=result.draft;draft={draftId:kept.draftId,revision:kept.revision};registered=kept.registered===true;converted=kept.conversion||null;clearing=kept.clearing||null;number=kept.number||null;
   transacted=kept.transacted||result.wire?.status||result.debit?.status||null;
   if(edits===at){form=whole(kept.form);selection=chosen(kept.selection);converter=!!selection.tokenWalletId;if(feeEdits===typed)fee=feeOf(kept);dirty=false;paint();paintChoices();xml.value=kept.xml;show('passed','XSD: PASSED');}
   await listDrafts();paintState();paintDirection();onTransacted(to,result);
@@ -395,14 +396,14 @@ export function createFinComposer({root=document,request,view=root.defaultView||
  function start(){
   form=blankForm(new Date());selection=noChoice();draft=null;dirty=false;broken=null;refused=null;direction='OUTGOING';registered=false;converted=null;
   converter=false;fee='';quoted=null;clearing=null;
-  passed=-1;transacted=null;preselect();clearAmount();paint();paintChoices();write();show('unchecked','XSD: not checked');paintState();paintDirection();
+  passed=-1;transacted=null;number=null;preselect();clearAmount();paint();paintChoices();write();show('unchecked','XSD: not checked');paintState();paintDirection();
  }
  async function open(draftId){
   const {draft:loaded}=await request('GET','/api/fin-terminal/drafts/'+encodeURIComponent(draftId));
   form=whole(loaded.form);selection=chosen(loaded.selection);draft={draftId:loaded.draftId,revision:loaded.revision};dirty=false;broken=null;refused=null;
   direction=['INCOMING','DEBIT'].includes(loaded.direction)?loaded.direction:'OUTGOING';registered=loaded.registered===true;converted=loaded.conversion||null;clearing=loaded.clearing||null;
   converter=!!selection.tokenWalletId;fee=feeOf(loaded);quoted=null;
-  passed=-1;transacted=loaded.transacted||null;clearAmount();paint();paintChoices();xml.value=loaded.xml;paintState();paintDirection();track();await check();
+  passed=-1;transacted=loaded.transacted||null;number=loaded.number||null;clearAmount();paint();paintChoices();xml.value=loaded.xml;paintState();paintDirection();track();await check();
  }
  async function listAccounts(){
   let listed;try{listed=(await request('GET','/api/fin-terminal/accounts'))?.accounts;}catch{return;}
@@ -437,7 +438,7 @@ export function createFinComposer({root=document,request,view=root.defaultView||
  clearNostro.addEventListener('click',()=>void act(async()=>{
   if(!draft?.draftId)return;
   const {draft:updated}=await request('POST','/api/fin-terminal/nostro-clearing',{draftId:draft.draftId});
-  clearing=updated.clearing||null;converted=updated.conversion||converted;paintState();await listDrafts();
+  clearing=updated.clearing||null;converted=updated.conversion||converted;number=updated.number||null;paintState();await listDrafts();
  },clearNostro));
  transact.addEventListener('click',()=>{if(!transact.disabled)void act(transactMessage,transact);});
 
