@@ -56,6 +56,23 @@ describe('composer resets after a completed transaction',()=>{
  });
 });
 
+describe('Settlement Account is a NOSTRO selector',()=>{
+ it('fin-terminal.html uses a <select> for settlementAccount',async()=>{
+  const html=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-terminal.html',import.meta.url),'utf8'));
+  assert.ok(/<select[^>]*data-fin-field="settlementAccount"/.test(html),
+   'settlementAccount must be a <select> element, not an <input>');
+  assert.ok(!/<input[^>]*data-fin-field="settlementAccount"/.test(html),
+   'settlementAccount must not be a readonly <input>');
+ });
+ it('composer populates the settlement select from NOSTRO accounts',async()=>{
+  const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-composer.mjs',import.meta.url),'utf8'));
+  assert.ok(source.includes('settlementSelect'),
+   'composer must reference the settlementAccount select for NOSTRO population');
+  assert.ok(source.includes('settlementSelect.replaceChildren'),
+   'composer must populate settlementSelect with NOSTRO account options');
+ });
+});
+
 describe('openPdfWindow iOS data-URL fallback',()=>{
  it('module exports openPdfWindow',async()=>{
   const mod=await import('../public/fin-pdf-window.mjs');

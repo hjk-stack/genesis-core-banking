@@ -50,6 +50,7 @@ export function createFinComposer({root=document,request,view=root.defaultView||
  // The amount is shown the European way (1.234,56); the message keeps it as 1234.56. An amount typed another way stays as it was
  // typed, red, while the message has none (take), until it is written right or another message is opened (start, open).
  const amountInput=inputs.find(input=>input.dataset.finField==='amount');
+ const settlementSelect=inputs.find(input=>input.dataset.finField==='settlementAccount');
  function paint(){for(const input of inputs){const value=form[input.dataset.finField]??'';
   if(input.tagName==='SELECT')choose(input,value);
   else if(input!==amountInput){if(input.value!==value)input.value=value;}
@@ -90,7 +91,7 @@ export function createFinComposer({root=document,request,view=root.defaultView||
  // Registered, an incoming transfer is not saved or registered again; transacted, an outgoing message or a Debit is not saved or sent
  // again. The mandate is a Debit's.
  function paintDirection(){
-  turn.value=direction;turn.disabled=type.disabled=registered;register.hidden=direction!=='INCOMING'||registered;keep.hidden=registered;mandate.hidden=direction!=='DEBIT';
+  turn.value=direction;turn.disabled=type.disabled=settlementSelect.disabled=registered;register.hidden=direction!=='INCOMING'||registered;keep.hidden=registered;mandate.hidden=direction!=='DEBIT';
   paintTransact();paintConverter();
  }
  // For an incoming transfer and a Debit, where money comes in: the FIAT Converter, off at first, and the bank fee. Off, the transfer
@@ -193,6 +194,10 @@ export function createFinComposer({root=document,request,view=root.defaultView||
    if(selection[name]&&!items.some(([value])=>value===selection[name]))select.append(option(selection[name],'Not available'));
    select.value=selection[name];
   }
+  // The Settlement Account shows the NOSTRO accounts as a selector (the bank owner: "Add the settlement account the Nostro selector").
+  const nostros=usable().filter(account=>account.currency===currency);
+  settlementSelect.replaceChildren(option('','—'),...nostros.map(account=>option(account.account,[account.institution,account.account,account.currency].join(' · '),account.active!==false)));
+  choose(settlementSelect,form.settlementAccount??'');
  }
  // A chosen account writes the message's fields it stands for. Outgoing, the Common or Suspense account is the debtor's account
  // at the bank and the NOSTRO account the account the transfer settles through (INDA, SttlmAcct). The NOSTRO never writes a bank's
