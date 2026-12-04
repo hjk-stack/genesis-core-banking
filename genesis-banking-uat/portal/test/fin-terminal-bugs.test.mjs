@@ -128,11 +128,18 @@ describe('Protocol button grouped with refresh on the right',()=>{
 });
 
 describe('PDF window has no visual frame',()=>{
- it('dialog style has no border-radius, no box-shadow, and no outline',async()=>{
+ it('dialog has border:none, outline:none, box-shadow:none — no visible frame at all',async()=>{
   const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-pdf-window.mjs',import.meta.url),'utf8'));
+  assert.ok(source.includes('border:none'),'dialog must use border:none (not border:0) to fully remove the browser default');
   assert.ok(source.includes('border-radius:0'),'dialog must have border-radius:0 (no rounded corners)');
-  assert.ok(!source.includes('box-shadow:'),'dialog must not have box-shadow (no framing shadow)');
   assert.ok(source.includes('outline:none'),'dialog must have outline:none (no browser default black frame)');
+  assert.ok(source.includes('box-shadow:none'),'dialog must have box-shadow:none');
+ });
+ it('iframe has border:none and outline:none',async()=>{
+  const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-pdf-window.mjs',import.meta.url),'utf8'));
+  const iframeLine=source.slice(source.indexOf("frame.style.cssText="));
+  assert.ok(iframeLine.includes('border:none'),'iframe must use border:none');
+  assert.ok(iframeLine.includes('outline:none'),'iframe must have outline:none');
  });
  it('bar padding is minimal (no thick white frame)',async()=>{
   const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-pdf-window.mjs',import.meta.url),'utf8'));

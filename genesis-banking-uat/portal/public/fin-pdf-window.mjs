@@ -12,7 +12,7 @@ export function openPdfWindow(root,blob,{title='Document'}={}){
  // The floating window itself: fixed over the page, large and readable, white to the edge like the document it holds, no border and
  // no black (the bank owner: "Remove the black pdf handling window").
  own.style.cssText='position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(900px,94vw);height:min(90vh,1150px);'
-  +'max-width:94vw;max-height:92vh;margin:0;padding:0;border:0;border-radius:0;outline:none;background:#ffffff;'
+  +'max-width:94vw;max-height:92vh;margin:0;padding:0;border:none;border-radius:0;outline:none;box-shadow:none;background:#ffffff;'
   +'overflow:hidden;z-index:2147483000;display:flex;flex-direction:column';
  // A thin strip, the colour of the page, holds only the print and close buttons - no title text (the bank owner: "Remove the header
  // text").
@@ -24,7 +24,7 @@ export function openPdfWindow(root,blob,{title='Document'}={}){
  bar.append(print,shut);
  // The PDF fills the rest of the window, edge to edge, white, no frame.
  const frame=root.createElement('iframe');frame.title=esc(title);
- frame.style.cssText='flex:1 1 auto;width:100%;border:0;background:#ffffff;display:block';
+ frame.style.cssText='flex:1 1 auto;width:100%;border:none;outline:none;background:#ffffff;display:block';
  own.append(bar,frame);root.body.append(own);own.show();
  const close=()=>{try{view.URL.revokeObjectURL(url);}catch{/* already gone */}own.remove();};
  own.oncancel=event=>{event.preventDefault();close();};
