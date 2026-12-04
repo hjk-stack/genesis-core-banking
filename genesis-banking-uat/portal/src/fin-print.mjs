@@ -43,7 +43,7 @@ const amount=(value,unit)=>value==null||value===''?'—':european(String(value))
 
 // A transaction's advice as lines: the header, the MT message, and the booking where there is one. The AVIS Leaf and "AVISPAY PLC"
 // sit in the first page's band (src/text-pdf.mjs).
-export function transactionSlip({form,direction,status='',registeredAt=null,booking=null,finText=null,printedAt=new Date()}){
+export function transactionSlip({form,direction,status='',registeredAt=null,booking=null,finText=null,number=null,printedAt=new Date()}){
  const f=normalizeForm(form),incoming=direction==='INCOMING',debit=direction==='DEBIT';
  const type=f.messageType===PACS003?'pacs.003.001.08 · MT104 (direct debit)':'pacs.008.001.08 · MT103 (customer credit transfer)';
  let mt;try{mt=finText&&isFinMessage(finText)?finText:buildMt103(f);}catch{mt=finText||buildMt999({senderBic:f.senderBic,receiverBic:f.receiverBic,reference:f.businessMessageId,text:'MESSAGE'});}
@@ -53,6 +53,7 @@ export function transactionSlip({form,direction,status='',registeredAt=null,book
   row('Transaction reference',f.businessMessageId||'—'),
   row('End-to-end reference',f.endToEndId||'—'),
   row('UETR (gpi)',f.uetr),
+  ...(number?[row('Transaction number',number)]:[]),
   row('Message type',type),
   row('Direction',incoming?'INCOMING — received from the sending bank':debit?'DEBIT — collected':'OUTGOING — sent'),
   row('Value date',f.valueDate||'—'),

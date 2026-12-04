@@ -321,7 +321,7 @@ export function createFinComposer({root=document,request,view=root.defaultView||
  function paintListing(){
   const filter=listingFilter?listingFilter.value:'all';
   const visible=filter==='all'?allDraftRows:filter==='transacted'?allDraftRows.filter(row=>row.transacted||row.registered):allDraftRows.filter(row=>!row.transacted&&!row.registered);
-  list.replaceChildren(choice('','New message'),...visible.map(row=>choice(row.draftId,[row.schemaValid?'XSD ✓':'XSD ✗',...draftStatus(row),
+  list.replaceChildren(choice('','New message'),...visible.map(row=>choice(row.draftId,[...(row.number?[row.number,'·']:[]),row.schemaValid?'XSD ✓':'XSD ✗',...draftStatus(row),
    '·',row.amount?balance(row.amount):'—',row.currency,'·',(incoming(row)||debit(row)?row.debtorName:row.creditorName)||'—','·',when(row.updatedAt)].join(' '))));
   list.value=draft?.draftId||'';
  }
