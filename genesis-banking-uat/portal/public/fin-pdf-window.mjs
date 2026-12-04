@@ -12,11 +12,11 @@ export function openPdfWindow(root,blob,{title='Document'}={}){
  // The floating window itself: fixed over the page, large and readable, white to the edge like the document it holds, no border and
  // no black (the bank owner: "Remove the black pdf handling window").
  own.style.cssText='position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(900px,94vw);height:min(90vh,1150px);'
-  +'max-width:94vw;max-height:92vh;margin:0;padding:0;border:0;border-radius:10px;background:#ffffff;box-shadow:0 24px 70px rgba(0,0,0,.35);'
+  +'max-width:94vw;max-height:92vh;margin:0;padding:0;border:0;border-radius:0;background:#ffffff;'
   +'overflow:hidden;z-index:2147483000;display:flex;flex-direction:column';
  // A thin strip, the colour of the page, holds only the print and close buttons - no title text (the bank owner: "Remove the header
  // text").
- const bar=root.createElement('div');bar.style.cssText='display:flex;justify-content:flex-end;gap:8px;padding:7px 8px;background:#ffffff;cursor:move;touch-action:none;flex:0 0 auto';
+ const bar=root.createElement('div');bar.style.cssText='display:flex;justify-content:flex-end;gap:8px;padding:2px 4px;background:#ffffff;cursor:move;touch-action:none;flex:0 0 auto';
  const print=root.createElement('button'),shut=root.createElement('button');
  print.type='button';print.textContent='Print';
  shut.type='button';shut.setAttribute('aria-label','Close');shut.textContent='✕';
