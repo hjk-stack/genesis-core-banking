@@ -42,6 +42,9 @@ export function openPdfWindow(root,blob,{title='Document'}={}){
   const release=move=>{if(bar.hasPointerCapture(move.pointerId))bar.releasePointerCapture(move.pointerId);bar.onpointermove=null;};
   bar.onpointerup=release;bar.onpointercancel=release;
  };
- frame.src=url;
+ // iOS Safari does not render PDFs in iframes from blob: URLs; a base64 data URL works everywhere.
+ const iOS=/iPad|iPhone|iPod/.test(view.navigator?.userAgent)||(view.navigator?.platform==='MacIntel'&&view.navigator?.maxTouchPoints>1);
+ if(iOS){const reader=new view.FileReader();reader.onload=()=>{frame.src=reader.result;};reader.readAsDataURL(blob);}
+ else frame.src=url;
  return {dialog:own,close};
 }

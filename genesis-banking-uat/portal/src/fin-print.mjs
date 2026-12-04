@@ -83,7 +83,6 @@ export function transactionSlip({form,direction,status='',registeredAt=null,book
    row('Reference (sender)',booking.label||'—'),
    row('Suspense cash account',booking.cashAccount||'—'),
    row('NOSTRO account',booking.nostro||'—'),
-   row('NOSTRO clearing',booking.clearing==='CLEARED'?'CLEARED at the NOSTRO · '+when(booking.clearedAt):booking.clearing==='PENDING'?'PENDING — awaiting the NOSTRO clearing':'—'),
    row('On-chain reference',booking.txHash||'—'),
   );
  }
@@ -170,7 +169,7 @@ export function sessionProtocol({peer,rows,printedAt=new Date()}){
     if(b.walletAddress)lines.push(row('Suspense wallet address',b.walletAddress));
     if(b.agMoved)lines.push(row('AG moved into Suspense',b.agMoved));
     lines.push(row('Clearing',b.clearing||'PENDING - awaiting clearing at the NOSTRO'),
-     row('On clearing','Out of suspense into Treasury - our own assets, we pay ourselves'),
+     row('Clearing',b.clearingRef||'Not registered'),
      row('Status Conversion','Ethereum AG manual intervention'),
      row('Bank Fee','Calculation on success'),
      row('Gas','Calculation on success'),
