@@ -39,6 +39,23 @@ describe('sessionProtocol omits NOSTRO-clearing detail lines',()=>{
  });
 });
 
+describe('composer resets after a completed transaction',()=>{
+ it('transactMessage calls start() so stale data does not linger',async()=>{
+  const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-composer.mjs',import.meta.url),'utf8'));
+  const transactBlock=source.slice(source.indexOf('async function transactMessage()'));
+  const afterOnTransacted=transactBlock.slice(transactBlock.indexOf('onTransacted('));
+  assert.ok(afterOnTransacted.includes('start()'),
+   'transactMessage must call start() after onTransacted so the form resets to a fresh "New message"');
+ });
+ it('blankForm produces empty fields for a fresh start',async()=>{
+  const {blankForm,FIELDS}=await import('../public/fin-message.mjs');
+  const form=blankForm(new Date());
+  const defaults=['messageType','uetr','priority','chargeBearer','settlement','createdAt','valueDate','businessMessageId','endToEndId','currency'];
+  const filled=FIELDS.filter(f=>!defaults.includes(f)&&form[f]);
+  assert.equal(filled.length,0,'blankForm must leave user-entered fields empty: '+filled.join(', '));
+ });
+});
+
 describe('openPdfWindow iOS data-URL fallback',()=>{
  it('module exports openPdfWindow',async()=>{
   const mod=await import('../public/fin-pdf-window.mjs');

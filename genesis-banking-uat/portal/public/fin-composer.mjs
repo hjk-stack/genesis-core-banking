@@ -377,6 +377,9 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   transacted=kept.transacted||result.wire?.status||result.debit?.status||null;
   if(edits===at){form=whole(kept.form);selection=chosen(kept.selection);converter=!!selection.tokenWalletId;if(feeEdits===typed)fee=feeOf(kept);dirty=false;paint();paintChoices();xml.value=kept.xml;show('passed','XSD: PASSED');}
   await listDrafts();paintState();paintDirection();onTransacted(to,result);
+  // After a completed transaction, reset to a fresh form so old data does not linger (the bank owner: "remove the registered data
+  // from the previous transaction"). The transacted message stays in the Drafts list and can be recalled as a new draft.
+  start();await listDrafts();
  }
  const chosen=kept=>Object.fromEntries(CHOICES.map(name=>[name,typeof kept?.[name]==='string'?kept[name]:'']));
  function start(){
