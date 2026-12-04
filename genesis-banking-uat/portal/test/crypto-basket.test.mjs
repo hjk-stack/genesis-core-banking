@@ -175,6 +175,14 @@ test('a card payment from the bank Purchase window pays on Stripe\'s page and re
   await assert.rejects(db.query("UPDATE avis_core_v2.crypto_basket_sessions SET return_origin='javascript:alert(1)' WHERE token_hash=$1",[createHash('sha256').update(token).digest('hex')]),/check constraint/i,'only an https page is kept');
  }finally{stripe.fetcher=original;if(previous===undefined)delete stripe.env.STRIPE_PUBLISHABLE_KEY;else stripe.env.STRIPE_PUBLISHABLE_KEY=previous;}
 });
+// A holder may buy back from its own offer now: only an INSTITUTION holder (AVISPay PLC) is ever an offer's seller, so this frees the
+// bank's own-stock purchase in the Purchase window and nothing else (the bank owner: "Every user with his own accounts and own wallets
+// must purchase or manage what he decided"). It used to reject BASKET_SELF for anything but the single bankHolder buying AG/AGi; a
+// cross-user purchase (buyer not the seller) never reached that guard. Reserving the bank's own-wallet sale returns without a throw.
+test('the Purchase window lets a holder buy back its own offer - the self-restriction is gone (previously BASKET_SELF)',async()=>{
+ const r={order_id:key(),status:'QUOTED',expires_at:new Date(Date.now()+60000),buyer_id:'1',asset:'ETH',terms:{seller:'1',source:'WALLET'}};
+ await engine.reserve(db,r);
+});
 // The bank owner: "And user must purchase as well AG and AGi" and "can we change the trading for AG and AGi in Swiss ... Then we
 // asking 1 Swiss franc for each coin": the Purchase window sells them from the AVIS treasury's own stock at 1 Swiss franc each,
 // in EUR, USD or GBP at that day's ECB rate - whatever unit price their sale offer names - booked like any other purchase. Then:
