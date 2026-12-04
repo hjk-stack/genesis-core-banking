@@ -21,7 +21,7 @@ export function createFinComposer({root=document,request,view=root.defaultView||
  const screen=root.querySelector('[data-fin-composer]');if(!screen)return null;
  const $=selector=>screen.querySelector(selector),inputs=[...screen.querySelectorAll('[data-fin-field]')];
  const xml=$('[data-fin-xml]'),verdict=$('[data-fin-xsd]'),problems=$('[data-fin-errors]'),state=$('[data-fin-draft-state]'),list=$('[data-fin-drafts]');
- const listingFilter=$('[data-fin-listing-filter]');
+ const listingFilter=$('[data-fin-listing-filter]'),searchInput=$('[data-fin-search]');
  const controls=[...screen.querySelectorAll('.fin-actions button,.fin-actions select,[data-fin-new-uetr],[data-fin-transact]')],choices=[...screen.querySelectorAll('[data-fin-choice]')];
  const turn=$('[data-fin-direction]'),type=$('[data-fin-field="messageType"]'),mandate=$('[data-fin-mandate]'),register=$('[data-fin-register]'),keep=$('[data-fin-save]');
  const transact=$('[data-fin-transact]'),pinBox=$('[data-fin-transact-pins]'),pins=[...screen.querySelectorAll('[data-fin-transact-pin]')];
@@ -327,11 +327,13 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   list.value=draft?.draftId||'';
  }
  async function listDrafts(){
-  let rows;try{rows=(await request('GET','/api/fin-terminal/drafts'))?.rows;}catch{return;}
+  const q=searchInput?searchInput.value.trim():'';
+  let rows;try{rows=(await request('GET','/api/fin-terminal/drafts'+(q?'?q='+encodeURIComponent(q):'')))?.rows;}catch{return;}
   allDraftRows=Array.isArray(rows)?rows:[];
   paintListing();
  }
  if(listingFilter)listingFilter.addEventListener('change',paintListing);
+ if(searchInput){let t;searchInput.addEventListener('input',()=>{clearTimeout(t);t=setTimeout(listDrafts,300);});}
  // One action at a time; a refusal is shown with its reason and its field. The button pressed shows it is pressed until its action
  // is done (the bank owner: "all buttons must be interactive, showing that they are pressed").
  async function act(work,pressed=null){

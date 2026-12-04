@@ -658,7 +658,7 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
    if(req.method==='GET'&&finSlip){const {pdf,name}=await finTerminal.slip(actor,finSlip[1]);
     res.writeHead(200,{'content-type':'application/pdf','content-disposition':'attachment; filename="'+name+'"','cache-control':'no-store'});return res.end(pdf);}
    const finDraft=/^\/api\/fin-terminal\/drafts(?:\/([0-9a-f-]{36}))?$/.exec(path);
-   if(req.method==='GET'&&finDraft)return send(res,200,finDraft[1]?{draft:await finTerminal.draft(actor,finDraft[1])}:{rows:await finTerminal.drafts(actor)});
+   if(req.method==='GET'&&finDraft)return send(res,200,finDraft[1]?{draft:await finTerminal.draft(actor,finDraft[1])}:{rows:await finTerminal.drafts(actor,url.searchParams.get('q')||undefined)});
    if(req.method==='GET'&&path==='/api/fin-terminal/accounts')return send(res,200,{accounts:await finTerminal.accounts(actor)});
    // Screen A's peer banks (src/fin-peer.mjs): the IP-to-IP connectors, and the session messages sent to each with its answers.
    // A stream message as a PDF in FIN format (src/fin-peer.mjs, messagePdf).

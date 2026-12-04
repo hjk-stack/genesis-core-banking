@@ -336,20 +336,30 @@ export class FinTerminal{
   if(await this.#uetrTaken(this.pool,form.uetr,typeof body?.draftId==='string'&&UETR.test(body.draftId)?body.draftId:null))problems.push('uetr: already used by another payment or draft.');
   return {valid:checked.valid&&!problems.length,errors:[...problems,...checked.errors]};
  }
- // Each draft's traceable transaction number: its place in the book of all transactions, by the order they were kept.
+ // Logistic transaction number: date + time + sequential position (e.g. 20261204-2255-0001).
+ // Reported directly: "Needs a drop down and a logistic numbering starting by date and time and numbering."
+ static #logisticNumber(createdAt,seq){
+  const d=new Date(createdAt),p=n=>String(n).padStart(2,'0');
+  return d.getUTCFullYear()+p(d.getUTCMonth()+1)+p(d.getUTCDate())+'-'+p(d.getUTCHours())+p(d.getUTCMinutes())+'-'+String(seq).padStart(4,'0');
+ }
  async #numbers(db,draftIds){
   if(!draftIds.length)return {};
   const out={};
-  for(const r of (await db.query(`SELECT d.draft_id,
+  for(const r of (await db.query(`SELECT d.draft_id,d.created_at,
     (SELECT count(*) FROM avis_core_v2.fin_terminal_drafts x
       WHERE x.created_at<d.created_at OR (x.created_at=d.created_at AND x.draft_id<=d.draft_id)) AS n
     FROM avis_core_v2.fin_terminal_drafts d WHERE d.draft_id=ANY($1::uuid[])`,[draftIds])).rows)
-   out[r.draft_id]=String(r.n).padStart(10,'0');
+   out[r.draft_id]=FinTerminal.#logisticNumber(r.created_at,r.n);
   return out;
  }
- async drafts(actor){
+ async drafts(actor,search){
   this.#administrator(actor);
-  const rows=(await this.pool.query(DRAFT_ROWS+' ORDER BY d.updated_at DESC LIMIT 200')).rows;
+  const params=[];let where='';
+  if(typeof search==='string'&&search.trim()){
+   const q='%'+search.trim().replace(/[%_\\]/g,c=>'\\'+c)+'%';params.push(q);
+   where=` WHERE (d.form->>'creditorName' ILIKE $1 OR d.form->>'debtorName' ILIKE $1 OR d.uetr::text ILIKE $1 OR d.form->>'amount' ILIKE $1 OR d.form->>'currency' ILIKE $1 OR to_char(d.created_at,'YYYYMMDD-HH24MI') ILIKE $1)`;
+  }
+  const rows=(await this.pool.query(DRAFT_ROWS+where+' ORDER BY d.updated_at DESC LIMIT 200',params)).rows;
   const numbers=await this.#numbers(this.pool,rows.map(r=>r.draft_id));
   return rows.map(row=>({...draftOf(row,false),number:numbers[row.draft_id]||null}));
  }
