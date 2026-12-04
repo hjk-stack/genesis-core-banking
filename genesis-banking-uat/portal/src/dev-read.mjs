@@ -21,6 +21,29 @@ export function verifyDevRead(request,now=Date.now()){
  if(!payload||typeof payload!=='object'||payload.path!==request.url||!Number.isSafeInteger(payload.exp)||payload.exp<=nowSec||payload.exp>nowSec+120)fault('DEV_READ_AUTH',null,401);
 }
 
+// Full footprint for the AVISPay duplicate-holder merge: the two AVISPay holders, every ledger account they own,
+// the bank's internal counterpart accounts (COMMON_POOL, SUSPENSE, HOT_WALLET, MIGRATION_OFFSET) so the double
+// entry is visible, their deposit addresses and routes, logins, and every row in the schema that references the
+// duplicate (user 3) so nothing is orphaned when it is removed. Read-only.
+export async function devReadMergeFootprint(pool){
+ const q=async(sql,params=[])=>(await pool.query(sql,params)).rows;
+ const users=[1,3];
+ const fks=await q(`SELECT (c.conrelid::regclass)::text AS tbl,a.attname AS col
+   FROM pg_constraint c JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attnum=ANY(c.conkey)
+   WHERE c.contype='f' AND c.confrelid='avis_core_v2.sovereign_users'::regclass ORDER BY 1,2`);
+ const user3_references=[];
+ for(const f of fks){const n=(await pool.query(`SELECT count(*)::int n FROM ${f.tbl} WHERE ${f.col}=$1`,[3])).rows[0].n;if(n)user3_references.push({table:f.tbl,column:f.col,user3_rows:n});}
+ return {
+  sovereign:await q("SELECT user_id,full_name,account_role,kyc_status,avis_account_no FROM avis_core_v2.sovereign_users WHERE user_id=ANY($1) ORDER BY user_id",[users]),
+  holder_accounts:await q("SELECT user_id,account_id,owner_type,currency_code,network,sub_account_code,wallet_scope,account_category,wallet_visible,available_balance::text AS available,locked_balance::text AS locked FROM avis_core_v2.ledger_accounts WHERE user_id=ANY($1) ORDER BY user_id,currency_code,network NULLS FIRST,wallet_scope",[users]),
+  internal_accounts:await q("SELECT owner_type,user_id,currency_code,network,sub_account_code,wallet_scope,account_category,available_balance::text AS available,locked_balance::text AS locked FROM avis_core_v2.ledger_accounts WHERE owner_type<>'USER' ORDER BY owner_type,currency_code,network NULLS FIRST,wallet_scope"),
+  addresses:await q("SELECT user_id,address_id,network,public_address,is_primary FROM avis_core_v2.user_deposit_addresses WHERE user_id=ANY($1) ORDER BY user_id,network,address_id",[users]),
+  routes:await q("SELECT user_id,asset_id,network,address_id FROM avis_core_v2.crypto_asset_wallet_routes WHERE user_id=ANY($1) ORDER BY user_id,network,asset_id",[users]),
+  logins:await q("SELECT principal_id,user_id,created_by FROM avis_core_v2.customer_logins WHERE user_id=ANY($1)",[users]),
+  user3_references
+ };
+}
+
 export async function devReadEthMap(pool){
  const q=async(sql)=>(await pool.query(sql)).rows;
  return {
