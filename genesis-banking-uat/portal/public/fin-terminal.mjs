@@ -62,7 +62,7 @@ export async function startFinTerminal({root=document,fetcher=fetch,windowApi=ro
   terminal.hidden=false;csrf=session.csrf||'';
   // A wire dispatched, or a message transacted, shows at once in the ledgers and in Screen A's stream; the PINs of both follow the
   // 4-Eyes switch, and Transact goes to the Peer Server chosen above the composer.
-  if(!composer){composer=createFinComposer({root,request,onTransacted:()=>{void settlement?.refresh();void peer?.look();},onRefused:()=>void access?.refresh()});composer?.start();
+  if(!composer){composer=createFinComposer({root,request,onTransacted:()=>{void settlement?.refresh();peer?.clear();},onRefused:()=>void access?.refresh()});composer?.start();
    peer=createFinPeer({root,request,onRegistered:peers=>wire?.setPeers(peers),onChosen:chosen=>composer?.peer(chosen)});void peer?.start();settlement=createFinSettlement({root,request});settlement?.start();createFinConverter({root,request})?.start();
    wire=createFinWire({root,request,onDispatched:()=>{void settlement?.refresh();void peer?.look();},onRefused:()=>void access?.refresh()});
    access=createFinAccess({root,request,onState:state=>{wire?.access(state);composer?.access(state);}});access?.start();void wire?.start();

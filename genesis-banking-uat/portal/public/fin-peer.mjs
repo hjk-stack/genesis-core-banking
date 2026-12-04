@@ -244,5 +244,6 @@ export function createFinPeer({root=document,request,view=root.defaultView||glob
   peers=Array.isArray(listed)?listed:[];paintPeers();suggest();paintLink();await lookListener();await look();
   if(timer===null)timer=view.setInterval(tick,1000);
  }
- return {start,look,stop(){view.clearInterval(timer);timer=null;}};
+ function clear(){server.value='';node.textContent='—';say('');suggested='';text.value='';current=null;paintStream([]);paintLink();paintAddresses();onChosen(null);}
+ return {start,look,clear,stop(){view.clearInterval(timer);timer=null;}};
 }
