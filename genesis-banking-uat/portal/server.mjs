@@ -146,6 +146,7 @@ const messages={...BASKET_MESSAGES,...ROBOT_MESSAGES,...CRYPTO_MESSAGES,...INDEX
  ABIQ_INVALID_IDENTIFIER:'Check the ABIQ account number.',ABIQ_CURRENCY_MISMATCH:'The account currency does not match.',
  BUSINESS_ACCOUNT_REQUIRED:'Select a business account for this shop.',SHOP_NOT_FOUND:'Select an active shop.',
  BANK_WORKSTATION_REQUIRED:'Use the bank desk on an approved workstation.',ADMIN_ACTIVITY_AUTH:'The protocol is read for the Super Admin by avis.land alone.',
+ NO_ENVIRONMENT_ACCESS:'You have no authorisation to this environment.',
  SIGN_IN_FAILED:'Check your username and password.',OPERATOR_ACCESS_REQUIRED:'Use an administrator account.',
  SIGN_IN_SERVICE:'Sign-in could not be completed. Please try again.',UNAUTHORIZED:'Sign in to continue.',
  IDEMPOTENCY_CONFLICT:'This request reference was already used for different details.',SAME_ACCOUNT:'Select a different receiving account.',
@@ -325,46 +326,20 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
     return send(res,200,{});
    }
    const deskPolicy=privateDesk || process.env.BANK_DESK_ENFORCE==='1';
-   // An unsigned browser landing on the private bank starts the existing, signed
-   // AVIS email/Authenticator handoff. Do not require a physical workstation
-   // certificate merely to reach the login screen. JSON/API routes retain their
-   // separate admission rules and never redirect to browser authentication.
-   const bankLanding=privateDesk&&req.method==='GET'&&['/','/fin-terminal'].includes(path)&&isStaffAccessDocument(req);
-   const beginBankLogin=({clearOldAdmission=false}={})=>{
-    if(clearOldAdmission)res.setHeader('Set-Cookie',clearWorkstationAdmissionCookie());
-    res.writeHead(303,{'location':'/access/start','cache-control':'private, no-store','referrer-policy':'no-referrer'});
-    return res.end();
-   };
+   // An unsigned browser landing on the private bank now reaches the bank's own sign-in page (index.html, served below),
+   // never a redirect to avis.land: the bank is self-contained (the owner: "the bank must have its own login", "The problem
+   // is caused from the redirection to Avis.land and back to bank"). An administrator signs in here with their bank password.
    let deviceAdmission=null;
-   if(privateDesk){
-    try{deviceAdmission=await workstationAdmission.fromRequest(req);}
-    catch(error){
-     // An expired or revoked login token must restart sign-in, not strand a
-     // signed-in administrator behind the obsolete 403 workstation page.
-     if(bankLanding&&error?.code==='BANK_WORKSTATION_REQUIRED')return beginBankLogin({clearOldAdmission:true});
-     throw error;
-    }
-   }
-   if(bankLanding&&!deviceAdmission)return beginBankLogin();
-   // A sign-in's answer says at once whether its administrator has FinTerminal access, as /api/session does (src/fin-access.mjs).
+   // Bank-native sign-in (hotfix: the avis.land device handoff "rolling" never completed and locked administrators out).
+   // The private bank desk no longer redirects to avis.land and no longer requires a workstation device admission:
+   // an authorized administrator signs in here with their bank password, on bank.avispay.online itself (Face ID and the
+   // authenticator are added on top as the next step). A still-valid device admission, if one is present, is honoured.
+   if(privateDesk){try{deviceAdmission=await workstationAdmission.fromRequest(req);}catch{deviceAdmission=null;}}
+   // A sign-in's answer says at once whether its administrator has FinTerminal access (src/fin-access.mjs): the person named by
+   // the workstation admission. A bank-native sign-in has no admission, so no FinTerminal yet - that source is still to be moved
+   // into the bank (open design point: the FinTerminal / Payment GUI grant lives in the avis.land register today).
    const finTerminalOf=async admin=>admin===true&&(await finTerminalAccess(req,deviceAdmission))?.finTerminal===true;
-   // Read inside the try below, so a missing certificate still reaches the FinTerminal handoff; the mobile
-   // login, the phone approval and the session check further down use the same value.
    let fingerprint=null;
-   if(privateDesk&&!deviceAdmission) {
-    // An approved bank session may open the FinTerminal in a new browser window
-    // without the original browser workstation admission (for example after
-    // the domain migration). Start the existing one-time device handoff rather
-    // than show the generic denial inside that terminal. The handoff itself
-    // validates the administrator and device on AVIS.Land.
-    try {
-     fingerprint=workstationFingerprint(req);
-     const admission=await contactIncubator('admit',{fp:fingerprint});
-     if(admission.approved!==true)fault('BANK_WORKSTATION_REQUIRED',null,403);
-    } catch(error) {
-     throw error;
-    }
-   }
    if(req.method==='GET'&&path==='/api/crypto/trading/index-receipt')return send(res,200,engineStatus.indexReceipt||{producer:'AVIS_W_EFFECT_ROBOT',source:'AVIS_PRESS_ROBOT',sequence:null,receivedAt:null});
    // The AVIS Greens coins' market through the bank's node, read by the press robot for the Global INDEX (the index job).
    if(path==='/api/services/press-index/market'){if(req.method!=='GET')return send(res,405,{code:'METHOD_NOT_ALLOWED'});await indexService.authenticate(req);return send(res,200,await marketEvidence(core));}
@@ -512,7 +487,10 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
     attempts.set(bucket,previous&&now-previous.since<60000?{since:previous.since,count:previous.count+1}:{since:now,count:1});
     const actor=await authenticate(username,password);if(!actor?.id)fault('FORBIDDEN',null,403);
     if(trail.who)trail.who.actorId=actor.id;
-    if(privateDesk&&!actor.admin)fault('FORBIDDEN',null,403);
+    // A real AVIS/Fineract user who is not a bank administrator reaches the bank sign-in but has no access here: the sign-in
+    // page shows "You have no authorisation to this environment" (the owner: "if not stop + popup alert that you have no
+    // authorisation to this environment message").
+    if(privateDesk&&!actor.admin)fault('NO_ENVIRONMENT_ACCESS',null,403);
     if(privateDesk&&deviceAdmission){
      // Frontend admission proves an approved device, not a bank identity. Only
      // the existing Fineract password/permission check above supplies this actor.
@@ -522,6 +500,17 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
      if(!(life>0))fault('BANK_WORKSTATION_REQUIRED',null,403);
      await pool.query('DELETE FROM avis_core_v2.operator_sessions WHERE expires_at<now()');
      await pool.query("INSERT INTO avis_core_v2.operator_sessions(token_hash,csrf_hash,actor_id,username,is_admin,expires_at,workstation_admission_id) VALUES($1,$2,$3,$4,true,$6,$5)",[digest(token),digest(csrf),actor.id,actor.username,deviceAdmission.id,ends.toISOString()]);
+     res.setHeader('Set-Cookie',`avis_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${life}`);
+     return send(res,200,{username:actor.username,csrf,admin:true,customerUserId:null,canSwitchWorkspace:true,finTerminal:await finTerminalOf(true)});
+    }
+    if(privateDesk&&actor.admin){
+     // Bank-native admin sign-in: an authorized administrator (checked above by the Fineract password and admin role)
+     // signs in directly on bank.avispay.online, no avis.land device handoff. The browser stays signed in up to 90 days
+     // (the owner: it "stays signed in the full 90 days the server allows"). A non-administrator was already refused at
+     // the admin check above - the sign-in page shows "You have no authorisation to this environment" on that refusal.
+     const token=randomBytes(32).toString('base64url'),csrf=sessionCsrf(token),life=90*24*3600;
+     await pool.query('DELETE FROM avis_core_v2.operator_sessions WHERE expires_at<now()');
+     await pool.query("INSERT INTO avis_core_v2.operator_sessions(token_hash,csrf_hash,actor_id,username,is_admin,expires_at) VALUES($1,$2,$3,$4,true,now()+($5||' seconds')::interval)",[digest(token),digest(csrf),actor.id,actor.username,String(life)]);
      res.setHeader('Set-Cookie',`avis_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${life}`);
      return send(res,200,{username:actor.username,csrf,admin:true,customerUserId:null,canSwitchWorkspace:true,finTerminal:await finTerminalOf(true)});
     }
@@ -555,7 +544,9 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
      await pool.query('DELETE FROM avis_core_v2.operator_sessions WHERE token_hash=$1',[digest(token)]);
      fault('UNAUTHORIZED',null,401);
     }
-   }else if(session.is_admin&&(deskPolicy||session.workstation_sha256)){
+   }else if(session.is_admin&&session.workstation_sha256){
+    // An older session created under the avis.land device handoff keeps its device re-check. A bank-native sign-in
+    // (no workstation_admission_id and no workstation_sha256) is a valid administrator session on its own.
     if(!privateDesk||!session.workstation_approval||session.workstation_sha256!==fingerprint)fault('BANK_WORKSTATION_REQUIRED',null,403);
     const admission=await contactIncubator('admit',{fp:fingerprint,actor:session.actor_id,generation:session.workstation_approval});
     if(admission.approved!==true)fault('BANK_WORKSTATION_REQUIRED',null,403);
@@ -563,6 +554,8 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
    const holder=session.is_admin?session.workspace_user_id:session.customer_user_id;
    if(!session.is_admin){const binding=(await pool.query('SELECT user_id FROM avis_core_v2.customer_logins WHERE principal_id=$1',[session.actor_id])).rows[0];if(!binding||String(binding.user_id)!==String(holder))fault('FORBIDDEN',null,403);}
    const actor={id:session.actor_id+(session.is_admin&&holder?':customer:'+holder:''),username:session.username,admin:session.is_admin&&!holder,customerUserId:holder?String(holder):null,identityUserId:holder?String(session.identity_user_id):null};
+   // FinTerminal access is still decided by the workstation admission's named person; a bank-native session has none yet (the
+   // FinTerminal / Payment GUI grant lives in the avis.land register - moving that source into the bank is the open next step).
    const finPerson=actor.admin?await finTerminalAccess(req,deviceAdmission):null;
    // Each action a bank administrator sends, in their protocol: AVIS's principal and name for the sign-in, the bank's user name.
    if(session.is_admin&&req.method==='POST'){const person=deviceAdmission?.person||finPerson;
