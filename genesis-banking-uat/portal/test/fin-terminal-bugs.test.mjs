@@ -267,3 +267,15 @@ describe('Transaction number visible on screen',()=>{
   assert.ok(source.includes('number=updated.number'),'clearNostro handler must capture number from updated.number');
  });
 });
+
+describe('peer server clears after a transaction completes',()=>{
+ it('fin-peer.mjs exposes a clear method alongside start, look and stop',async()=>{
+  const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-peer.mjs',import.meta.url),'utf8'));
+  assert.ok(/return\s*\{[^}]*\bclear\b[^}]*\}/.test(source),'createFinPeer must return an object with a clear method');
+ });
+ it('onTransacted calls peer?.clear() so the peer name resets',async()=>{
+  const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-terminal.mjs',import.meta.url),'utf8'));
+  assert.ok(source.includes('peer?.clear()'),
+   'onTransacted must call peer?.clear() to remove the peer server name after a transaction');
+ });
+});
