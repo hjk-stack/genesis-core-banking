@@ -97,3 +97,20 @@ test('090 points ETH at the coin address even when AG receives via its primary, 
  await pool.query(await readFile(new URL('../migrations/090_eth_route_to_coin_address_primary.sql',import.meta.url),'utf8'));
  assert.equal((await assetReceivingWallet(pool,'1','ETHEREUM','ethereum')).public_address.toLowerCase(),coin.public_address.toLowerCase(),'ETH now receives at the coin address 0x5e30...92');
 });
+test('091 points ETH at the exact address AG resolves to, even when AG receives via its primary with no route',async()=>{
+ // Live institution case (4 Dec 2026): AG and AGi receive at their primary deposit address (no AG route), so 089
+ // had nothing to read; 090 pointed at a hardcoded address that did not match the live wallet, so it changed
+ // nothing. Reproduce it: AG with no route receives at its primary coin address; ETH sits on its own stray route.
+ await pool.query("DELETE FROM avis_core_v2.crypto_asset_wallet_routes WHERE user_id=1 AND network='ETHEREUM' AND asset_id IN ('avis-green','avis-green-investment')");
+ await pool.query("UPDATE avis_core_v2.user_deposit_addresses SET is_primary=false WHERE user_id=1 AND network='ETHEREUM'");
+ const coin=(await pool.query("INSERT INTO avis_core_v2.user_deposit_addresses(user_id,network,public_address,is_primary) VALUES(1,'ETHEREUM',$1,true) RETURNING *",['0x'+'7'.repeat(40)])).rows[0];
+ const stray=(await pool.query("INSERT INTO avis_core_v2.user_deposit_addresses(user_id,network,public_address,is_primary) VALUES(1,'ETHEREUM',$1,false) RETURNING *",['0x'+'8'.repeat(40)])).rows[0];
+ await pool.query("INSERT INTO avis_core_v2.crypto_asset_wallet_routes(user_id,asset_id,network,address_id) VALUES(1,'ethereum','ETHEREUM',$1) ON CONFLICT (user_id,asset_id,network) DO UPDATE SET address_id=EXCLUDED.address_id",[stray.address_id]);
+ // Precondition: AG (no route) receives at its primary coin address; ETH (its own route) is on the stray address.
+ assert.equal((await assetReceivingWallet(pool,'1','ETHEREUM','avis-green')).public_address,coin.public_address,'AG receives at the coin address via its primary');
+ assert.equal((await assetReceivingWallet(pool,'1','ETHEREUM','ethereum')).public_address,stray.public_address,'ETH starts on the stray address');
+ await pool.query(await readFile(new URL('../migrations/091_eth_route_follows_ag_resolved.sql',import.meta.url),'utf8'));
+ // ETH now receives at exactly AG's address, and AG itself is unchanged.
+ assert.equal((await assetReceivingWallet(pool,'1','ETHEREUM','ethereum')).public_address,coin.public_address,'ETH now receives at AG\'s address');
+ assert.equal((await assetReceivingWallet(pool,'1','ETHEREUM','avis-green')).public_address,coin.public_address,'AG unchanged');
+});
