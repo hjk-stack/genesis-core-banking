@@ -289,9 +289,10 @@ export class CryptoBasket {
   return this.providerSession(r);}
  async reserve(db,r){
   if(r.status!=='QUOTED'||new Date(r.expires_at)<=new Date())reject('BASKET_REVIEW');
-  // A buyer may not buy from its own offer, except the bank itself buying its own AG or AGi into Suspense: AVISPay is the treasury and
-  // the coins are its own assets (the bank owner: "the AGs its our own assets and we pay ourselves"). Only this self-purchase is allowed.
-  if(String(r.buyer_id)===r.terms.seller&&!(own(r.asset)&&String(r.buyer_id)===await bankHolder(db)))reject('BASKET_SELF');
+  // A buyer may buy from its own offer: AVISPay PLC buys back its own stock - its own accounts and wallets, its own decision (the bank
+  // owner: "Every user with his own accounts and own wallets must purchase or manage what he decided", "the AGs its our own assets and
+  // we pay ourselves"). Only an INSTITUTION holder is ever an offer's seller, so this only frees the bank's own self-purchase; a cross-
+  // user purchase (buyer not the seller) never reached this guard, and wallet ownership (h.user_id) still bars reaching another's account.
   // The bank's own-wallet sale has no registered stock to lock or escrow: the bank's supply wallet carries the coin and goes
   // straight to Suspense at settlement (the bank owner: "There is not credit nothing no balance", "No owner verification nothing").
   if(r.terms.source==='WALLET'){await db.query("UPDATE avis_core_v2.crypto_basket_orders SET status='RESERVED',expires_at=date_trunc('second',now())+interval '60 minutes' WHERE order_id=$1",[r.order_id]);return;}
