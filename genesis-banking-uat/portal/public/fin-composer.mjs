@@ -21,6 +21,7 @@ export function createFinComposer({root=document,request,view=root.defaultView||
  const screen=root.querySelector('[data-fin-composer]');if(!screen)return null;
  const $=selector=>screen.querySelector(selector),inputs=[...screen.querySelectorAll('[data-fin-field]')];
  const xml=$('[data-fin-xml]'),verdict=$('[data-fin-xsd]'),problems=$('[data-fin-errors]'),state=$('[data-fin-draft-state]'),list=$('[data-fin-drafts]');
+ const listingFilter=$('[data-fin-listing-filter]');
  const controls=[...screen.querySelectorAll('.fin-actions button,.fin-actions select,[data-fin-new-uetr],[data-fin-transact]')],choices=[...screen.querySelectorAll('[data-fin-choice]')];
  const turn=$('[data-fin-direction]'),type=$('[data-fin-field="messageType"]'),mandate=$('[data-fin-mandate]'),register=$('[data-fin-register]'),keep=$('[data-fin-save]');
  const transact=$('[data-fin-transact]'),pinBox=$('[data-fin-transact-pins]'),pins=[...screen.querySelectorAll('[data-fin-transact-pin]')];
@@ -39,7 +40,7 @@ export function createFinComposer({root=document,request,view=root.defaultView||
  // Transact (the bank owner: "When the transaction is filled, then add a button for press Transact for the transaction executed"):
  // the message as it passed Validate XML (passed, its edit), the Peer Server chosen above it, 4-Eyes, and what became of it.
  let passed=-1,peer=null,fourEyes=false,transacted=null;
- let accounts={bookingAccounts:[],nostroAccounts:[],tokenWallets:[]};
+ let accounts={bookingAccounts:[],nostroAccounts:[],tokenWallets:[]},allDraftRows=[];
 
  // A choice the XML holds that the list does not offer is shown as a choice of its own: the form shows what the XML says.
  function choose(select,value){
@@ -314,18 +315,22 @@ export function createFinComposer({root=document,request,view=root.defaultView||
 
  const when=iso=>{const date=new Date(iso);return Number.isNaN(date.getTime())?'':date.toLocaleString(undefined,{dateStyle:'short',timeStyle:'short'});};
  const choice=(value,text)=>{const option=root.createElement('option');option.value=value;option.textContent=text;return option;};
- async function listDrafts(){
-  let rows;try{rows=(await request('GET','/api/fin-terminal/drafts'))?.rows;}catch{return;}
-  if(!Array.isArray(rows))rows=[];
-  // An incoming transfer and a Debit are listed with their debtor, an outgoing one with its creditor; a transacted one with what
-  // became of it.
-  const incoming=row=>row.direction==='INCOMING',debit=row=>row.direction==='DEBIT';
-  const status=row=>incoming(row)?['·',row.registered?(row.conversion?'Incoming converted':'Incoming booked'):'Incoming']
-   :debit(row)?['·','Debit',...(row.transacted?[row.transacted]:[])]:row.registered?['·','Transacted',...(row.transacted?[row.transacted]:[])]:[];
-  list.replaceChildren(choice('','New message'),...rows.map(row=>choice(row.draftId,[row.schemaValid?'XSD ✓':'XSD ✗',...status(row),
+ const incoming=row=>row.direction==='INCOMING',debit=row=>row.direction==='DEBIT';
+ const draftStatus=row=>incoming(row)?['·',row.registered?(row.conversion?'Incoming converted':'Incoming booked'):'Incoming']
+  :debit(row)?['·','Debit',...(row.transacted?[row.transacted]:[])]:row.registered?['·','Transacted',...(row.transacted?[row.transacted]:[])]:[];
+ function paintListing(){
+  const filter=listingFilter?listingFilter.value:'all';
+  const visible=filter==='all'?allDraftRows:filter==='transacted'?allDraftRows.filter(row=>row.transacted||row.registered):allDraftRows.filter(row=>!row.transacted&&!row.registered);
+  list.replaceChildren(choice('','New message'),...visible.map(row=>choice(row.draftId,[row.schemaValid?'XSD ✓':'XSD ✗',...draftStatus(row),
    '·',row.amount?balance(row.amount):'—',row.currency,'·',(incoming(row)||debit(row)?row.debtorName:row.creditorName)||'—','·',when(row.updatedAt)].join(' '))));
   list.value=draft?.draftId||'';
  }
+ async function listDrafts(){
+  let rows;try{rows=(await request('GET','/api/fin-terminal/drafts'))?.rows;}catch{return;}
+  allDraftRows=Array.isArray(rows)?rows:[];
+  paintListing();
+ }
+ if(listingFilter)listingFilter.addEventListener('change',paintListing);
  // One action at a time; a refusal is shown with its reason and its field. The button pressed shows it is pressed until its action
  // is done (the bank owner: "all buttons must be interactive, showing that they are pressed").
  async function act(work,pressed=null){

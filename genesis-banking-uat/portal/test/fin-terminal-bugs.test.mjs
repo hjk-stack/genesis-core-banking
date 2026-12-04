@@ -79,3 +79,79 @@ describe('openPdfWindow iOS data-URL fallback',()=>{
   assert.ok(typeof mod.openPdfWindow==='function','openPdfWindow must be a function');
  });
 });
+
+describe('Clearing system SWIFT, SEPA, Other',()=>{
+ it('SETTLEMENTS includes SWIFT, SEPA and OTHER entries',async()=>{
+  const {SETTLEMENTS}=await import('../public/fin-message.mjs');
+  assert.deepStrictEqual(SETTLEMENTS.SWIFT,['CLRG','SWF']);
+  assert.deepStrictEqual(SETTLEMENTS.SEPA,['CLRG','SCL']);
+  assert.deepStrictEqual(SETTLEMENTS.OTHER,['CLRG','']);
+ });
+ it('fin-terminal.html has SWIFT, SEPA and Other options in the clearing system select',async()=>{
+  const html=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-terminal.html',import.meta.url),'utf8'));
+  assert.ok(html.includes('<option value="SWIFT">SWIFT</option>'));
+  assert.ok(html.includes('<option value="SEPA">SEPA</option>'));
+  assert.ok(html.includes('<option value="OTHER">Other</option>'));
+ });
+ it('buildFinMessage encodes SWIFT as CLRG + SWF',async()=>{
+  const {buildFinMessage,blankForm}=await import('../public/fin-message.mjs');
+  const form={...blankForm(new Date()),settlement:'SWIFT',amount:'1000.00',currency:'EUR',
+   senderBic:'ABIQCHZZ',receiverBic:'TESTUS33',debtorName:'Test',creditorName:'Test',debtorIban:'CH1234',creditorIban:'DE5678'};
+  const xml=buildFinMessage(form);
+  assert.ok(xml.includes('<SttlmMtd>CLRG</SttlmMtd>'),'SWIFT settlement method must be CLRG');
+  assert.ok(xml.includes('<Cd>SWF</Cd>'),'SWIFT clearing code must be SWF');
+ });
+ it('buildFinMessage encodes SEPA as CLRG + SCL',async()=>{
+  const {buildFinMessage,blankForm}=await import('../public/fin-message.mjs');
+  const form={...blankForm(new Date()),settlement:'SEPA',amount:'1000.00',currency:'EUR',
+   senderBic:'ABIQCHZZ',receiverBic:'TESTUS33',debtorName:'Test',creditorName:'Test',debtorIban:'CH1234',creditorIban:'DE5678'};
+  const xml=buildFinMessage(form);
+  assert.ok(xml.includes('<SttlmMtd>CLRG</SttlmMtd>'),'SEPA settlement method must be CLRG');
+  assert.ok(xml.includes('<Cd>SCL</Cd>'),'SEPA clearing code must be SCL');
+ });
+});
+
+describe('Protocol button grouped with refresh on the right',()=>{
+ it('fin-terminal.html wraps protocol and refresh buttons in fin-peer-in-buttons',async()=>{
+  const html=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-terminal.html',import.meta.url),'utf8'));
+  assert.ok(html.includes('class="fin-peer-in-buttons"'),'buttons must be wrapped in .fin-peer-in-buttons');
+  const wrap=html.slice(html.indexOf('class="fin-peer-in-buttons"'));
+  const inner=wrap.slice(0,wrap.indexOf('</span>'));
+  assert.ok(inner.includes('data-fin-peer-protocol'),'protocol button must be inside the wrapper');
+  assert.ok(inner.includes('data-fin-peer-refresh'),'refresh button must be inside the wrapper');
+ });
+ it('fin-terminal.css has .fin-peer-in-buttons with margin-left:auto',async()=>{
+  const css=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-terminal.css',import.meta.url),'utf8'));
+  assert.ok(css.includes('.fin-peer-in-buttons'),'CSS must have .fin-peer-in-buttons rule');
+  assert.ok(css.includes('margin-left:auto'),'buttons group must be pushed to the right with margin-left:auto');
+ });
+});
+
+describe('PDF window has no visual frame',()=>{
+ it('dialog style has no border-radius and no box-shadow',async()=>{
+  const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-pdf-window.mjs',import.meta.url),'utf8'));
+  assert.ok(source.includes('border-radius:0'),'dialog must have border-radius:0 (no rounded corners)');
+  assert.ok(!source.includes('box-shadow:'),'dialog must not have box-shadow (no framing shadow)');
+ });
+ it('bar padding is minimal (no thick white frame)',async()=>{
+  const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-pdf-window.mjs',import.meta.url),'utf8'));
+  const barMatch=source.match(/padding:(\d+)px\s+(\d+)px/);
+  assert.ok(barMatch,'bar must have padding');
+  assert.ok(Number(barMatch[1])<=4,'bar vertical padding must be 4px or less');
+ });
+});
+
+describe('Transaction listing selector',()=>{
+ it('fin-terminal.html has a listing filter select',async()=>{
+  const html=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-terminal.html',import.meta.url),'utf8'));
+  assert.ok(html.includes('data-fin-listing-filter'),'must have a listing filter select');
+  assert.ok(html.includes('value="transacted"'),'filter must have a Transacted option');
+  assert.ok(html.includes('value="drafts"'),'filter must have a Drafts option');
+ });
+ it('composer wires listingFilter and stores allDraftRows',async()=>{
+  const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-composer.mjs',import.meta.url),'utf8'));
+  assert.ok(source.includes('listingFilter'),'composer must reference listingFilter');
+  assert.ok(source.includes('allDraftRows'),'composer must store all draft rows for filtering');
+  assert.ok(source.includes('paintListing'),'composer must have a paintListing function');
+ });
+});

@@ -28,7 +28,7 @@
 <div class="fin-peer-send"><select data-fin-peer-event aria-label="Session message"><option value="INIT">INIT_SESSION / READY</option><option value="HEARTBEAT">HEARTBEAT</option><option value="END">END_SESSION</option></select><span class="fin-peer-go"><button type="button" data-fin-peer-send disabled>Send to Peer Server</button><span class="fin-transact-pins" data-fin-transact-pins hidden><input class="fin-code" type="password" inputmode="numeric" maxlength="12" autocomplete="off" data-fin-transact-pin="1" aria-label="PIN 1" placeholder="PIN 1"><input class="fin-code" type="password" inputmode="numeric" maxlength="12" autocomplete="off" data-fin-transact-pin="2" aria-label="PIN 2" placeholder="PIN 2"></span><button type="button" class="fin-primary" data-fin-transact hidden disabled>Transact</button></span></div>
 <p class="fin-peer-problem" role="alert" data-fin-peer-problem hidden></p>
 </div>
-<div class="fin-peer-in"><div class="fin-peer-in-head"><h3 id="fin-peer-stream-title">Peer Server Response / ACK Stream</h3><button type="button" class="fin-peer-pdf" data-fin-peer-protocol title="Protocol proof (PDF)">Protocol (PDF)</button><button type="button" data-fin-peer-refresh aria-label="Refresh" title="Refresh">↻</button></div><ol class="fin-code fin-peer-stream" aria-labelledby="fin-peer-stream-title" data-fin-peer-stream></ol></div>
+<div class="fin-peer-in"><div class="fin-peer-in-head"><h3 id="fin-peer-stream-title">Peer Server Response / ACK Stream</h3><span class="fin-peer-in-buttons"><button type="button" class="fin-peer-pdf" data-fin-peer-protocol title="Protocol proof (PDF)">Protocol (PDF)</button><button type="button" data-fin-peer-refresh aria-label="Refresh" title="Refresh">↻</button></span></div><ol class="fin-code fin-peer-stream" aria-labelledby="fin-peer-stream-title" data-fin-peer-stream></ol></div>
 </section>
 <dialog class="fin-peer-register" aria-labelledby="fin-peer-register-title" data-fin-peer-register>
 <form class="fin-peer-register-form" data-fin-peer-register-form autocomplete="off" novalidate>
@@ -70,7 +70,7 @@
 <label><span>Interbank Settlement Amount</span><input class="fin-code" data-fin-field="amount" maxlength="25" inputmode="decimal" spellcheck="false"></label>
 <label><span>Value Date</span><input class="fin-code" data-fin-field="valueDate" maxlength="10" placeholder="YYYY-MM-DD" spellcheck="false"></label>
 <label><span>Charge Bearer</span><select data-fin-field="chargeBearer"><option>SHAR</option><option>DEBT</option><option>CRED</option><option>SLEV</option></select></label>
-<label><span>Clearing System</span><select data-fin-field="settlement"><option value="CLRG/TGT">CLRG · TGT2 / T2</option><option value="INDA">INDA · instructed agent</option><option value="INGA">INGA · instructing agent</option></select></label>
+<label><span>Clearing System</span><select data-fin-field="settlement"><option value="CLRG/TGT">CLRG · TGT2 / T2</option><option value="INDA">INDA · instructed agent</option><option value="INGA">INGA · instructing agent</option><option value="SWIFT">SWIFT</option><option value="SEPA">SEPA</option><option value="OTHER">Other</option></select></label>
 <label><span>Settlement Account</span><select class="fin-code" data-fin-field="settlementAccount"><option value="">—</option></select></label>
 </fieldset>
 </div>
@@ -123,7 +123,7 @@
 <ul class="fin-errors" data-fin-errors hidden></ul>
 </section>
 <footer class="fin-actions">
-<label class="fin-drafts"><span>Drafts</span><select data-fin-drafts><option value="">New message</option></select></label>
+<label class="fin-drafts"><span>Listing</span><select data-fin-listing-filter><option value="all">All</option><option value="transacted">Transacted</option><option value="drafts">Drafts</option></select><select data-fin-drafts><option value="">New message</option></select></label>
 <button type="button" data-fin-new>New</button>
 <button type="button" data-fin-save>Save Draft</button>
 <button type="button" class="fin-primary" data-fin-validate>Validate XML</button>

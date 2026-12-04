@@ -8,7 +8,8 @@
 export const HEAD='head.001.001.02',PACS008='pacs.008.001.08',PACS003='pacs.003.001.08';
 const namespace=type=>'urn:iso:std:iso:20022:tech:xsd:'+type;
 export const PRIORITIES={'HIGH/URGP':['HIGH','URGP'],'NORM/NURG':['NORM','NURG']};
-export const SETTLEMENTS={'CLRG/TGT':['CLRG','TGT'],INDA:['INDA',''],INGA:['INGA','']};
+export const SETTLEMENTS={'CLRG/TGT':['CLRG','TGT'],INDA:['INDA',''],INGA:['INGA',''],SWIFT:['CLRG','SWF'],SEPA:['CLRG','SCL'],OTHER:['CLRG','']};
+// The clearing code read from a pacs.008: SWIFT (SWF), SEPA (SCL), TARGET2 (TGT) or the settlement method alone.
 export const CHARGE_BEARERS=['SHAR','DEBT','CRED','SLEV'];
 // The debtor's and the creditor's accounts keep their former field names (debtorIban, creditorIban): an IBAN or any other account
 // number (normalizeForm). The bank owner: "Remove LEI register as many companies do not have LEI, instead must be address".
