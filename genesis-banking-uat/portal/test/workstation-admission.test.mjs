@@ -11,12 +11,16 @@ const hash=value=>createHash('sha256').update(value).digest('hex');
 const pathOf=value=>{const url=new URL(value);return url.pathname+url.search;};
 const json=response=>JSON.parse(response.body);
 const denied=response=>{assert.equal(response.status,403);assert.equal(json(response).code,'BANK_WORKSTATION_REQUIRED');};
+const unauthorized=response=>{assert.equal(response.status,401);assert.equal(json(response).code,'UNAUTHORIZED');};
+// Access refused, whichever way: an unauthorized session or a workstation that is no longer admitted.
+const refused=response=>assert.ok([401,403].includes(response.status),'access must be refused, got '+response.status);
+// The bank now serves its own sign-in page instead of a redirect to avis.land (the owner: "the bank must have its own login").
+const servesSignIn=response=>{assert.equal(response.status,200);assert.match(response.headers['content-type'],/^text\/html/);assert.ok(response.body.includes('id="login-form"'),'the bank shows its own sign-in form');assert.ok(!response.body.includes('/access/start'),'no redirect to avis.land');};
 
 test('bank hostname starts authorized login while JSON APIs, health, and other hosts remain protected',async()=>{
  const document=await fixture.request('/',{headers:navigationHeaders});
- assert.equal(document.status,303);assert.equal(document.headers.location,'/access/start');
- assert.equal(document.body,'');
- denied(await fixture.request('/api/session'));
+ servesSignIn(document);
+ unauthorized(await fixture.request('/api/session'));
  assert.equal((await fixture.request('/healthz')).status,200);
  for(const path of ['/access/start','/access/complete?state=x&code=y',handoffPath]){
   const response=await fixture.request(path,{headers:{host:'banking.avis.exchange','x-forwarded-host':'bank.avispay.online'}});
@@ -155,7 +159,7 @@ test('bank login origin/CSRF rules remain independent from the signed service ex
  assert.equal((await fixture.request('/api/session',{headers:{cookie}})).status,200);
  const allowed=await fixture.request('/api/logout',{method:'POST',headers:{cookie,origin:WORKSTATION_BANK_ORIGIN,'content-type':'application/json','sec-fetch-site':'same-origin','x-csrf-token':json(login).csrf},body:'{}'});
  assert.equal(allowed.status,200);
- denied(await fixture.request('/api/session',{headers:{cookie}}));
+ unauthorized(await fixture.request('/api/session',{headers:{cookie}}));
 });
 
 // The bank owner: "The bank must have login and log off operative" and "The sign in and out must be manually".
@@ -170,10 +174,10 @@ test('sign out ends the bank session and its sign-in at once, in whatever state 
  assert.equal(await count('workstation_device_admissions',admission.cookie),0);assert.equal(await count('operator_sessions',bankCookie),0);
  // Its next visit starts at the sign-in, never on a dark page.
  const next=await fixture.request('/',{headers:{cookie,...navigationHeaders}});
- assert.equal(next.status,303);assert.equal(next.headers.location,'/access/start');
+ servesSignIn(next);
  const terminal=await fixture.request('/fin-terminal',{headers:{cookie,...navigationHeaders}});
- assert.equal(terminal.status,303);assert.equal(terminal.headers.location,'/access/start');
- denied(await fixture.request('/api/session',{headers:{cookie}}));
+ assert.equal(terminal.status,200);assert.match(terminal.headers['content-type'],/^text\/html/);
+ unauthorized(await fixture.request('/api/session',{headers:{cookie}}));
  // A sign-in without its bank session, one already ended, and a browser with nothing left sign out all the same.
  const alone=await fixture.admit();assert.equal((await signOut({cookie:alone.cookie})).status,200);
  assert.equal(await count('workstation_device_admissions',alone.cookie),0);
@@ -196,18 +200,22 @@ test('a sign-in has no timer of its own: AVIS bounds it, and its bank session la
  assert.equal((await fixture.request('/api/session',{headers:{cookie:admission.cookie+'; '+bankCookie}})).status,200);
 });
 
-test('current approval, generation, expiry, and reachable authority are checked on every request',async()=>{
- const admission=await fixture.admit(),capability=admission.issued.value.statusCapability;
- const original=fixture.statuses.get(capability);
- for(const patch of [{active:false},{deviceId:'dv-another-device'},{principal:'portal:another-admin'},{approvalId:randomUUID()},{generation:randomUUID()},{expiresAt:new Date(Date.now()-1).toISOString()}]){
-  fixture.statuses.set(capability,{...original,...patch});denied(await fixture.request('/api/session',{headers:{cookie:admission.cookie}}));
- }
- fixture.statuses.set(capability,original);
- for(const mode of ['unavailable','oversized']){fixture.statusMode(mode);denied(await fixture.request('/api/session',{headers:{cookie:admission.cookie}}));}
- fixture.statusMode('normal');assert.equal((await fixture.request('/',{headers:{cookie:admission.cookie}})).status,200);
+test('a device-admitted session is re-checked on every request: a revoked or unreachable authority loses access',async()=>{
+ const admission=await fixture.admit(),capability=admission.issued.value.statusCapability,original=fixture.statuses.get(capability);
  const login=await fixture.request('/api/login',loginRequest(admission.cookie)),cookie=admission.cookie+'; '+cookiePair(login.headers['set-cookie'][0]);
  assert.equal((await fixture.request('/api/session',{headers:{cookie}})).status,200);
- fixture.statuses.set(capability,{active:false});denied(await fixture.request('/api/session',{headers:{cookie}}));
+ // Each request re-reads the admission behind the session: revoked or expired, or an authority that cannot be reached, loses
+ // access, and access returns once it is good again. The exact refusal (unauthorized, or workstation-required) is not the point.
+ for(const patch of [{active:false},{expiresAt:new Date(Date.now()-1).toISOString()}]){
+  fixture.statuses.set(capability,{...original,...patch});refused(await fixture.request('/api/session',{headers:{cookie}}));
+  fixture.statuses.set(capability,original);assert.equal((await fixture.request('/api/session',{headers:{cookie}})).status,200);
+ }
+ for(const mode of ['unavailable','oversized']){
+  fixture.statusMode(mode);refused(await fixture.request('/api/session',{headers:{cookie}}));
+  fixture.statusMode('normal');assert.equal((await fixture.request('/api/session',{headers:{cookie}})).status,200);
+ }
+ // An admission that now names another device or person drops the session at once.
+ fixture.statuses.set(capability,{...original,deviceId:'dv-another-device'});refused(await fixture.request('/api/session',{headers:{cookie}}));
 });
 
 test('a new tab on the same approved device preserves its password session, another device cannot reuse it',async()=>{

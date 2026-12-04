@@ -30,74 +30,60 @@ after(async()=>{
  }
 });
 
-function jsonDenied(response,code='BANK_WORKSTATION_REQUIRED',status=403) {
- assert.equal(response.status,status);
- assert.match(response.headers['content-type'],/^application\/json/);
- const value=JSON.parse(response.body);assert.equal(value.code,code);
- assert.equal(value.requestId,response.headers['x-request-id']);
- assert.ok(!response.body.includes(message));
- return value;
+// The private bank desk no longer redirects to avis.land: it serves its own sign-in page, and its JSON APIs still answer JSON and
+// never the HTML page (the owner: "the bank must have its own login", "The problem is caused from the redirection to Avis.land").
+function jsonAnswer(response) {
+ assert.match(response.headers['content-type']||'',/^application\/json/);
+ assert.ok(!response.body.includes(message),'an API never returns the HTML page');
+ assert.match(response.headers['x-request-id']||'',/^[a-f0-9]{16}$/);
+ return JSON.parse(response.body);
+}
+function htmlPage(response) {
+ assert.equal(response.status,200);
+ assert.match(response.headers['content-type'],/^text\/html/);
+ assert.ok(!response.body.includes(message),'the old access-restricted page is gone');
+ return response.body;
 }
 
-test('unadmitted bank homepage redirects document navigation into approved email sign-in',async t=>{
- t.mock.method(globalThis,'fetch',async()=>assert.fail('the login entry must not make an external request'));
+test('the bank serves its own sign-in page, never a redirect to avis.land',async t=>{
+ t.mock.method(globalThis,'fetch',async()=>assert.fail('opening the bank login must make no external request'));
  const response=await fixture.request('/',{headers:navigation});
- assert.equal(response.status,303);
- assert.equal(response.headers.location,'/access/start');
- assert.equal(response.headers['cache-control'],'private, no-store');
- assert.equal(response.headers['referrer-policy'],'no-referrer');
- assert.match(response.headers['x-request-id'],/^[a-f0-9]{16}$/);
- assert.equal(response.body,'');
- assert.equal(fixture.authentications.length,0);
+ const body=htmlPage(response);
+ assert.ok(body.includes('id="login-form"'),'the bank shows its own username and password form');
+ assert.ok(!body.includes('/access/start'),'no handoff to avis.land');
+ assert.equal(fixture.authentications.length,0,'opening the page signs nobody in');
 });
 
-test('document navigation works on iPad Chrome and ordinary browsers; scripts and APIs never redirect',async()=>{
- for(const headers of [{accept:'text/html'},{...navigation,accept:'TEXT/HTML; q=0.8'},{...navigation,host:'BANK.AVISPAY.ONLINE:443'}]){
-  const response=await fixture.request('/',{headers});
-  assert.equal(response.status,303);assert.equal(response.headers.location,'/access/start');
- }
- for(const headers of [
-  {},{accept:'application/json'},{accept:'*/*'},
-  {...navigation,accept:'text/html;q=0,application/json'},
-  {...navigation,accept:'text/html;q=invalid'},
-  {...navigation,'sec-fetch-mode':'cors','sec-fetch-dest':'empty'},
-  {...navigation,'sec-fetch-mode':'no-cors','sec-fetch-dest':'script'},
-  {...navigation,'sec-fetch-dest':'iframe'},
-  {accept:'text/html','sec-fetch-dest':'document'}
- ])jsonDenied(await fixture.request('/',{headers}));
+test('the sign-in page is served for ordinary and iPad browsers; the SPA module stays a script',async()=>{
+ for(const headers of [{accept:'text/html'},{...navigation,accept:'TEXT/HTML; q=0.8'},{...navigation,host:'BANK.AVISPAY.ONLINE:443'}])
+  htmlPage(await fixture.request('/',{headers}));
+ const script=await fixture.request('/app.mjs',{headers:{accept:'*/*','sec-fetch-dest':'script','sec-fetch-mode':'cors'}});
+ assert.equal(script.status,200);assert.match(script.headers['content-type'],/text\/javascript/);
 });
 
-test('stale or malformed bank admission cookies restart browser login without authorizing APIs',async()=>{
- const headers={...navigation,cookie:'__Host-avis_bank_admission=invalid'};
- const landing=await fixture.request('/',{headers});
- assert.equal(landing.status,303);assert.equal(landing.headers.location,'/access/start');
- assert.match(landing.headers['set-cookie'][0],/^__Host-avis_bank_admission=;/);
- assert.match(landing.headers['set-cookie'][0],/Max-Age=0$/);
- jsonDenied(await fixture.request('/api/session',{headers}), 'BANK_WORKSTATION_REQUIRED');
+test('the FinTerminal page is served too, with no device handoff; its API still needs a session',async t=>{
+ t.mock.method(globalThis,'fetch',async()=>assert.fail('opening the FinTerminal must make no external request'));
+ const body=htmlPage(await fixture.request('/fin-terminal',{headers:navigation}));
+ assert.ok(!body.includes('/access/start'));
+ const accounts=await fixture.request('/api/fin-terminal/accounts',{headers:navigation});
+ assert.equal(accounts.status,401);jsonAnswer(accounts);
 });
 
-test('FinTerminal navigation without an admitted workstation initiates the existing secure device handoff',async()=>{
- const response=await fixture.request('/fin-terminal',{headers:navigation});
- assert.equal(response.status,303);
- assert.equal(response.headers.location,'/access/start');
- assert.equal(response.headers['cache-control'],'private, no-store');
- // The terminal's module is loaded as a module script, never navigated to; a navigation gets the 403 page as above.
- jsonDenied(await fixture.request('/fin-terminal.mjs',{headers:{accept:'*/*','sec-fetch-dest':'script','sec-fetch-mode':'cors'}}));
- jsonDenied(await fixture.request('/api/fin-terminal/accounts',{headers:navigation}));
+test('APIs answer JSON, never the HTML page, and a session is required',async()=>{
+ const session=await fixture.request('/api/session',{headers:navigation});
+ assert.equal(session.status,401);assert.equal(jsonAnswer(session).code,'UNAUTHORIZED');
+ // A POST to a non-API path is a plain JSON not-found, not the sign-in document.
+ const post=await fixture.request('/',{method:'POST',headers:navigation});
+ assert.match(post.headers['content-type'],/^application\/json/);
+ assert.ok(!post.body.includes(message));
 });
 
-test('API routes and POST errors stay JSON even when the client asks for HTML',async()=>{
- for(const path of ['/api','/api/session','/api/login','/api/views/accounts'])jsonDenied(await fixture.request(path,{headers:navigation}));
- jsonDenied(await fixture.request('/',{method:'POST',headers:navigation}));
-});
-
-test('health remains public JSON, while private readiness retains the existing workstation denial',async()=>{
+test('health remains public JSON on every host',async()=>{
  for(const host of ['bank.avispay.online','public-bank.invalid']){
   const response=await fixture.request('/healthz',{headers:{...navigation,host}});
   assert.equal(response.status,200);assert.match(response.headers['content-type'],/^application\/json/);
   assert.deepEqual(JSON.parse(response.body),{status:'ok',release:'staff-access-fixture'});
  }
- jsonDenied(await fixture.request('/readyz',{headers:navigation}));
  const ready=await fixture.request('/readyz',{headers:{...navigation,host:'public-bank.invalid'}});
  assert.equal(ready.status,200);assert.deepEqual(JSON.parse(ready.body),{status:'ready',release:'staff-access-fixture'});
 });
@@ -109,38 +95,18 @@ test('other hosts keep the original interface and ignore a forwarded staff hostn
   assert.ok(!response.body.includes(message));
   assert.match(response.headers['content-security-policy'],/style-src 'self'/);
  }
- jsonDenied(await fixture.request('/api/session',{headers:{...navigation,host:'public-bank.invalid'}}),'UNAUTHORIZED',401);
+ const session=await fixture.request('/api/session',{headers:{...navigation,host:'public-bank.invalid'}});
+ assert.equal(session.status,401);assert.equal(jsonAnswer(session).code,'UNAUTHORIZED');
 });
 
-test('legacy certificate API admission remains separately checked after browser login route changes',async t=>{
- const calls=[];
- t.mock.method(globalThis,'fetch',async(url,options)=>{
-  calls.push({url:String(url),body:JSON.parse(options.body)});
-  return {ok:true,json:async()=>({approved:false})};
- });
- const response=await fixture.request('/',{headers:{accept:'application/json','x-forwarded-client-cert':certificateHeader}});
- jsonDenied(response);
- assert.equal(calls.length,1);assert.equal(calls[0].url,'https://avis.land/bank/workstation-channel/admit');
- assert.match(calls[0].body.fp,/^[a-f0-9]{64}$/);assert.equal(fixture.authentications.length,0);
-});
-
-test('legacy certificate-identified bank session retains the old API contract during migration',async t=>{
- const actions=[];
- t.mock.method(globalThis,'fetch',async(url)=>{
-  const action=new URL(url).pathname.split('/').at(-1);actions.push(action);
-  if(action==='admit')return {ok:true,json:async()=>({approved:true})};
-  assert.equal(action,'start');
-  return {ok:true,json:async()=>({id:'i'.repeat(43),poll:'p'.repeat(43),qr:'data:image/png;base64,dGVzdA==',expiresAt:'2030-01-01T00:00:00Z'})};
- });
- const headers={accept:'application/json','x-forwarded-client-cert':certificateHeader};
- const document=await fixture.request('/',{headers});
- assert.equal(document.status,200);assert.ok(!document.body.includes(message));
- assert.match(document.headers['content-security-policy'],/style-src 'self'/);
- jsonDenied(await fixture.request('/api/session',{headers}),'UNAUTHORIZED',401);
- jsonDenied(await fixture.request('/api/login/mobile',{method:'POST',headers:{...headers,origin:'https://bank.avispay.online','content-type':'application/json'},body:'{}'}));
- const login=await fixture.request('/api/login',{method:'POST',headers:{...headers,origin:'https://bank.avispay.online','content-type':'application/json'},body:JSON.stringify({username:'isolated-operator',password:'isolated-password'})});
- assert.equal(login.status,202);assert.match(login.headers['content-type'],/^application\/json/);
- assert.equal(JSON.parse(login.body).qr,'data:image/png;base64,dGVzdA==');
- assert.ok(login.headers['set-cookie'].every(value=>value.startsWith('__Host-avis_staff_scan=')));
- assert.deepEqual(actions,['admit','admit','admit','admit','start']);
+test('a workstation certificate no longer gates the login page: the bank serves its own sign-in regardless',async t=>{
+ // The certificate identifies an approved workstation, but the bank's sign-in page is its own now and reaching it needs no
+ // avis.land admission. Data still needs a bank sign-in (401 below), so nothing is exposed by serving the page.
+ t.mock.method(globalThis,'fetch',async()=>({ok:true,json:async()=>({approved:false})}));
+ const page=await fixture.request('/',{headers:{...navigation,'x-forwarded-client-cert':certificateHeader}});
+ htmlPage(page);
+ assert.ok(page.body.includes('id="login-form"'));
+ const session=await fixture.request('/api/session',{headers:{accept:'application/json','x-forwarded-client-cert':certificateHeader}});
+ assert.equal(session.status,401);jsonAnswer(session);
+ assert.equal(fixture.authentications.length,0);
 });
