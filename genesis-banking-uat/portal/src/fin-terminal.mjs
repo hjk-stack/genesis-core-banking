@@ -336,9 +336,22 @@ export class FinTerminal{
   if(await this.#uetrTaken(this.pool,form.uetr,typeof body?.draftId==='string'&&UETR.test(body.draftId)?body.draftId:null))problems.push('uetr: already used by another payment or draft.');
   return {valid:checked.valid&&!problems.length,errors:[...problems,...checked.errors]};
  }
+ // Each draft's traceable transaction number: its place in the book of all transactions, by the order they were kept.
+ async #numbers(db,draftIds){
+  if(!draftIds.length)return {};
+  const out={};
+  for(const r of (await db.query(`SELECT d.draft_id,
+    (SELECT count(*) FROM avis_core_v2.fin_terminal_drafts x
+      WHERE x.created_at<d.created_at OR (x.created_at=d.created_at AND x.draft_id<=d.draft_id)) AS n
+    FROM avis_core_v2.fin_terminal_drafts d WHERE d.draft_id=ANY($1::uuid[])`,[draftIds])).rows)
+   out[r.draft_id]=String(r.n).padStart(10,'0');
+  return out;
+ }
  async drafts(actor){
   this.#administrator(actor);
-  return (await this.pool.query(DRAFT_ROWS+' ORDER BY d.updated_at DESC LIMIT 200')).rows.map(row=>draftOf(row,false));
+  const rows=(await this.pool.query(DRAFT_ROWS+' ORDER BY d.updated_at DESC LIMIT 200')).rows;
+  const numbers=await this.#numbers(this.pool,rows.map(r=>r.draft_id));
+  return rows.map(row=>({...draftOf(row,false),number:numbers[row.draft_id]||null}));
  }
  async draft(actor,draftId){
   this.#administrator(actor);
@@ -372,8 +385,9 @@ export class FinTerminal{
    clearing:row.clearing_cleared_at?'CLEARED':row.clearing_at?'PENDING':null,clearedAt:row.clearing_cleared_at?new Date(row.clearing_cleared_at).toISOString():null,
    txHash:row.tx_hash,
   }:null;
+  const numbers=await this.#numbers(this.pool,[draftId]);
   return transactionSlip({form:row.form,direction:row.direction,status,registeredAt:row.registered_at?new Date(row.registered_at).toISOString():null,
-   finText:isFinMessage(row.message)?row.message:null,booking});
+   finText:isFinMessage(row.message)?row.message:null,booking,number:numbers[draftId]||null});
  }
  // The PDF proof printer the terminal has at all times (the bank owner: "Thermal must have all time for all details a pdf proof
  // printer. Remove that check"): a saved draft's full advice (with its booking), or a proof of the current composer content as it

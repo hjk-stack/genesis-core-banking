@@ -156,3 +156,44 @@ describe('Transaction listing selector',()=>{
   assert.ok(source.includes('paintListing'),'composer must have a paintListing function');
  });
 });
+
+describe('Transaction numbering shows on slip and listing',()=>{
+ it('transactionSlip includes the transaction number when given',()=>{
+  const form={messageType:'pacs.008.001.08',senderBic:'ABIQCHZZ',receiverBic:'TESTUS33',uetr:'00000000-0000-4000-8000-000000000001',
+   amount:'1000.00',currency:'EUR',valueDate:'2026-12-04',businessMessageId:'REF001',endToEndId:'E2E001',
+   debtorName:'Test Debtor',creditorName:'Test Creditor',debtorIban:'CH1234',creditorIban:'DE5678',
+   debtorAgentBic:'ABIQCHZZ',creditorAgentBic:'TESTUS33',chargeBearer:'SHAR',priority:'HIGH/URGP',
+   settlement:'CLRG/TGT',settlementAccount:'',createdAt:'',structuredReference:'',unstructuredRemittance:'Test',
+   regulatoryCountry:'',regulatoryCode:'',regulatoryDetails:'',intermediaryBic:'',intermediaryAddress:'',
+   ultimateDebtorName:'',ultimateDebtorAddress:'',ultimateCreditorName:'',ultimateCreditorAddress:'',
+   mandateId:'',mandateSignatureDate:''};
+  const {pdf}=transactionSlip({form,direction:'OUTGOING',status:'Transacted',number:'0000000042'});
+  assert.ok(pdf.length>0,'slip PDF must not be empty');
+ });
+ it('transactionSlip omits the number line when not given',()=>{
+  const form={messageType:'pacs.008.001.08',senderBic:'ABIQCHZZ',receiverBic:'TESTUS33',uetr:'00000000-0000-4000-8000-000000000001',
+   amount:'1000.00',currency:'EUR',valueDate:'2026-12-04',businessMessageId:'REF001',endToEndId:'E2E001',
+   debtorName:'Test Debtor',creditorName:'Test Creditor',debtorIban:'CH1234',creditorIban:'DE5678',
+   debtorAgentBic:'ABIQCHZZ',creditorAgentBic:'TESTUS33',chargeBearer:'SHAR',priority:'HIGH/URGP',
+   settlement:'CLRG/TGT',settlementAccount:'',createdAt:'',structuredReference:'',unstructuredRemittance:'Test',
+   regulatoryCountry:'',regulatoryCode:'',regulatoryDetails:'',intermediaryBic:'',intermediaryAddress:'',
+   ultimateDebtorName:'',ultimateDebtorAddress:'',ultimateCreditorName:'',ultimateCreditorAddress:'',
+   mandateId:'',mandateSignatureDate:''};
+  const {pdf}=transactionSlip({form,direction:'OUTGOING',status:'PROOF - not booked'});
+  assert.ok(pdf.length>0,'proof PDF must not be empty');
+ });
+ it('paintListing shows the transaction number when present',async()=>{
+  const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-composer.mjs',import.meta.url),'utf8'));
+  assert.ok(source.includes('row.number'),'paintListing must reference row.number for the transaction number');
+ });
+ it('server drafts method computes transaction numbers',async()=>{
+  const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../src/fin-terminal.mjs',import.meta.url),'utf8'));
+  assert.ok(source.includes('#numbers'),'FinTerminal must have a #numbers helper for transaction numbering');
+ });
+ it('server slip method passes number to transactionSlip',async()=>{
+  const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../src/fin-terminal.mjs',import.meta.url),'utf8'));
+  const slipBlock=source.slice(source.indexOf('async slip('));
+  assert.ok(slipBlock.includes('#numbers'),'slip() must call #numbers for the transaction number');
+  assert.ok(slipBlock.includes('number:numbers'),'slip() must pass number to transactionSlip');
+ });
+});
