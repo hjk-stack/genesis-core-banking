@@ -91,18 +91,22 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
   host.innerHTML=securityCards().map(s=>{
    const title=securityTitle(s),slot=securitySlot(s),account=securityAccount(s),source=securitySource(s),available=allocationUnits(account?.available_balance),reserved=allocationUnits(account?.locked_balance);
    const solana=s.network==='SOLANA'||s.state!=='BOOKED'&&(!s.network||s.symbol==='aAVISP'||(!slot&&source));
+   const holder=(data.customers||[]).find(u=>String(u.user_id)===String(s.user_id||source?.userId));
    if(solana){
     if(account?.wallet_visible===false)return '';
     const tool=(action,label,glyph,enabled=true)=>`<button type="button" data-security-${action} aria-label="${esc(label+' · '+title)}" title="${esc(label)}" ${enabled?'':'disabled'}>${glyph}</button>`;
     const art=/^[a-f0-9]{64}$/.test(s.artId||'')?`<img class="coin-icon" alt="" src="https://avis.land/exchange/converter/art/${s.artId}.png?w=64">`:'<span class="security-symbol" aria-hidden="true">◈</span>';
+    const walletAddr=s.wallet_public_address||(s.solanaWallets?.length===1?s.solanaWallets[0].address:null)||s.institutional_address||null;
     return `<article class="crypto-wallet security-wallet solana-card ${selected===s.card_id?'selected':''}" role="listitem" tabindex="0" data-security="${esc(s.card_id)}" aria-label="${esc(title)} wallet">
      <button type="button" class="crypto-wallet-title security-holding-title" data-security-details aria-label="Select ${esc(title)}">${art}<strong>${esc(title)}</strong></button>
-     <span>Solana · SPL</span>${source?.quantity!=null?details([['Source holding',fmt(source.quantity)+' units']]):''}
+     <span>Solana · SPL</span>${holder?`<p class="crypto-holder">${esc(holder.full_name)}</p>`:''}
+     <dl><dt>Available</dt><dd>${available!==null&&reserved!==null?fmt(unitsText(available-reserved)):'—'}</dd><dt>Reserved</dt><dd>${reserved===null?'—':fmt(unitsText(reserved))}</dd>${source?.quantity!=null?`<dt>Source holding</dt><dd>${fmt(source.quantity)} units</dd>`:''}</dl>
      <p class="wallet-robot-frozen">Trade allowance: ${tradeAllowance(account)}</p>
+     ${!slot?walletStandards(account,{deliveryTerms:source?.deliveryTerms||s.delivery_terms||'',sellingTerms:source?.sellingTerms||s.selling_terms||''},s.contract_address?s.network:null):''}
+     <div class="security-wallet-receiving"><span>Receiving wallet</span><code class="security-wallet-address">${esc(walletAddr||'—')}</code></div>
      <div class="crypto-wallet-actions">${tool('delegate','Trade allowance','◈',!!account)}${tool('buy','Buy','⇄',!!account)}${tool('solana-receive','Receive','▦')}${isAdmin()?tool('hide','Remove wallet card','×',!!account):''}${tool('send','Send','↗',!!account&&canSend(account))}</div>
      <p class="form-error" role="alert" data-security-wallet-error></p></article>`;
    }
-   const holder=(data.customers||[]).find(u=>String(u.user_id)===String(s.user_id||source?.userId));
    return `<article class="crypto-wallet security-wallet ${selected===s.card_id?'selected':''}" role="listitem" tabindex="0" data-security="${esc(s.card_id)}" aria-label="${esc(title)} wallet" ${selected===s.card_id?'aria-current="true"':''}>
     <div class="security-wallet-top">${/^[a-f0-9]{64}$/.test(s.artId||'')?`<img width="44" height="44" alt="" src="https://avis.land/exchange/converter/art/${s.artId}.png?w=64">`:s.symbol==='aAVISP'?'<img class="security-brand-logo" src="/crypto-icons/avispay.webp" alt="AVISPay">':'<span class="security-symbol" aria-hidden="true">◈</span>'}<span class="crypto-badge">${esc(s.network||'')}</span></div>
     <strong>${esc(title)}</strong><span>${slot?'Security wallet':esc(s.symbol)+' · '+esc(s.dossier?.assetType||'Security')}</span>${holder?`<p class="crypto-holder">${esc(holder.full_name)}</p>`:''}
