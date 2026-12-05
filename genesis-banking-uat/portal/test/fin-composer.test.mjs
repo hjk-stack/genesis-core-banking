@@ -61,7 +61,16 @@ async function composer(){
  const $=selector=>doc.querySelector(selector),field=name=>$('[data-fin-field="'+name+'"]');
  // No action under way: Transact is not counted, as it waits for a message to transact (paintTransact).
  const idle=()=>![...doc.querySelectorAll('.fin-actions button:not([data-fin-transact])')].some(button=>button.disabled);
- const page={dom,doc,$,field,terminal,xml:$('[data-fin-xml]'),verdict:()=>$('[data-fin-xsd]').textContent,state:()=>$('[data-fin-draft-state]').textContent,
+ const page={dom,doc,$,field,terminal,xml:$('[data-fin-xml]'),verdict:()=>$('[data-fin-xsd]').textContent,state(){
+   const status=$('[data-fin-draft-state]').textContent;
+   const list=$('[data-fin-drafts]');
+   if(!list.value)return status;
+   const number=list.selectedOptions[0].textContent.split(' · ')[0];
+   assert.match(number,/^\d{8}-\d{4}-\d{4,}$/);
+   const prefix='#'+number+' · ';
+   assert.ok(status.startsWith(prefix),status);
+   return status.slice(prefix.length);
+  },
   errors:()=>[...doc.querySelectorAll('[data-fin-errors] li')].map(item=>item.textContent),
   type(name,value){const input=field(name);input.value=value;input.dispatchEvent(new dom.window.Event(input.tagName==='SELECT'?'change':'input',{bubbles:true}));},
   // The amount as a person types it, the European way (1.250.000,00); the message keeps 1250000.00.
@@ -202,13 +211,22 @@ test('addresses instead of LEIs, any account number, and the Authority Country\'
  }finally{page.close();}
 });
 
-test('the settlement account is the chosen NOSTRO\'s only: read-only, written by the NOSTRO account chosen and gone with it; the Receiver BIC is never the NOSTRO\'s',async()=>{
+test('the settlement account is the chosen NOSTRO\'s only: selected by either control and gone with it; the Receiver BIC is never the NOSTRO\'s',async()=>{
  // The bank owner: "Nostro accounts are registered and must select via the listed NOSTROS and no need any further check", and "the
  // nostro is selected by the currency not by the BIC".
  const page=await composer();try{
   const nostro=page.$('[data-fin-choice="nostroAccountId"]'),values=()=>['receiverBic','settlement','settlementAccount'].map(name=>page.field(name).value);
   await until(()=>nostro.value===nostroEur.id,'the default NOSTRO');
-  assert.equal(page.field('settlementAccount').readOnly,true);assert.deepEqual(values(),['','INDA','NOSTRO-EXAMPLE-1']);
+  const settlement=page.field('settlementAccount');
+  assert.equal(settlement.tagName,'SELECT');
+  assert.deepEqual([...settlement.options].map(item=>item.value),['','NOSTRO-EXAMPLE-1']);
+  assert.deepEqual(values(),['','INDA','NOSTRO-EXAMPLE-1']);
+  page.type('settlementAccount','');
+  assert.equal(nostro.value,'');
+  assert.doesNotMatch(page.xml.value,/<SttlmAcct>/);
+  page.type('settlementAccount','NOSTRO-EXAMPLE-1');
+  assert.equal(nostro.value,nostroEur.id);
+  assert.match(page.xml.value,/<Id>NOSTRO-EXAMPLE-1<\/Id>/);
   // Another settlement method written lets the NOSTRO go with its account; chosen again, it writes them, the Receiver BIC as written.
   page.fill(exampleForm());assert.deepEqual([nostro.value,...values()],['','SMPLFRPPXXX','CLRG/TGT','']);
   page.pick('nostroAccountId',nostroEur.id);
@@ -245,7 +263,7 @@ test('drafts: saved, saved again with its revision, listed, opened again - and a
   await page.press('[data-fin-save]');
   assert.equal(page.state(),'Draft saved · revision 1');assert.equal(page.verdict(),'XSD: PASSED');
   const list=page.$('[data-fin-drafts]'),draftId=list.value,uetr=page.field('uetr').value;
-  assert.match(draftId,/^[0-9a-f-]{36}$/);assert.match(list.selectedOptions[0].textContent,/^XSD ✓ · 1\.250\.000,00 EUR · Example Creditor SARL · .+$/);
+  assert.match(draftId,/^[0-9a-f-]{36}$/);assert.match(list.selectedOptions[0].textContent,/^\d{8}-\d{4}-\d{4,} · XSD ✓ · 1\.250\.000,00 EUR · Example Creditor SARL · .+$/);
   page.type('amount','2.000,00');assert.equal(page.state(),'Draft · changes not saved');
   await page.press('[data-fin-save]');assert.equal(page.state(),'Draft saved · revision 2');
   await page.press('[data-fin-new]');
@@ -300,7 +318,8 @@ test('Accounts: a Common or Suspense account and a NOSTRO account write the mess
   const account=(await new FinTerminal(pool).accounts(admin)).bookingAccounts.find(item=>item.accountId===commonEur.id);
   assert.deepEqual(['debtorName','debtorIban','debtorAgentBic'].map(name=>page.field(name).value),[account.institution,account.iban,account.bic]);
   assert.ok(page.xml.value.includes('<IBAN>'+account.iban+'</IBAN>'));
-  page.pick('nostroAccountId',nostroEur.id);
+  page.type('settlementAccount','NOSTRO-EXAMPLE-1');
+  assert.equal(select('nostroAccountId').value,nostroEur.id);
   assert.deepEqual(['receiverBic','settlement','settlementAccount'].map(name=>page.field(name).value),['SMPLFRPPXXX','INDA','NOSTRO-EXAMPLE-1']);
   assert.ok(page.xml.value.replace(/\n\s*/g,'').includes('<SttlmInf><SttlmMtd>INDA</SttlmMtd><SttlmAcct><Id><Othr><Id>NOSTRO-EXAMPLE-1</Id></Othr></Id></SttlmAcct></SttlmInf>'));
   assert.equal(page.state(),'New message · not saved');
@@ -346,7 +365,7 @@ test('Incoming: the chosen account is the creditor; the NOSTRO is where the bank
   assert.deepEqual([page.state(),page.verdict()],['Incoming booked · ACSC','XSD: PASSED']);
   assert.deepEqual([register.hidden,save.hidden,turn.disabled],[true,true,true]);
   const list=page.$('[data-fin-drafts]'),draftId=list.value;
-  assert.match(list.selectedOptions[0].textContent,/^XSD ✓ · Incoming booked · 1\.250\.000,00 EUR · Example Debtor GmbH · /);
+  assert.match(list.selectedOptions[0].textContent,/^\d{8}-\d{4}-\d{4,} · XSD ✓ · Incoming booked · 1\.250\.000,00 EUR · Example Debtor GmbH · /);
   // A new message is outgoing again; the registered transfer opens as it was kept.
   await page.press('[data-fin-new]');
   assert.deepEqual([turn.value,turn.disabled,register.hidden,save.hidden],['OUTGOING',false,true,false]);
