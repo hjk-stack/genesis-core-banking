@@ -1,10 +1,13 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {chromium} from 'playwright';
+import {chromium,webkit} from 'playwright';
+
+const launchBrowser=()=>process.env.AVIS_TEST_BROWSER==='webkit' ? webkit.launch() :
+ chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});
 
 test('bank service windows retain edits, move, raise, close and preserve modal approval',async()=>{
- const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});
+ const browser=await launchBrowser();
  try {
   for(const width of [390,1280]){
    const page=await browser.newPage({viewport:{width,height:800}});

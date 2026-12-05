@@ -1,3 +1,4 @@
+import {servePublicAsset} from './support/public-assets.mjs';
 // Isolated localhost browser fixture only. All identifiers and credentials below
 // are synthetic test data; these tests do not connect to a payment or card network.
 import {test,before,after} from 'node:test';
@@ -16,7 +17,7 @@ before(async()=>{
   if(req.url.startsWith('/api/views/')){const view=req.url.split('/').at(-1),fixtures={accounts:[account],customers:[{user_id:'1',full_name:card.full_name}],cards:[card],transfercards:[card],cardaccounts:[{account_id:card.card_account_id,user_id:'1',full_name:card.full_name,currency_code:'EUR',available_balance:'100',cards:[card]}]};return respond({rows:fixtures[view]||[]});}
   if(req.url==='/api/cards/'+card.card_id)return respond({card,cards:[card],entries:[{entry_id:1,created_at:'2026-01-02T00:00:00Z',reference_id:'Card funding fixture',direction:'CREDIT',amount:'100',running_balance:'100'}],totals:{incoming:'100',outgoing:'0'}});
   if(req.method==='POST'&&req.url.startsWith('/api/')){let raw='';for await(const chunk of req)raw+=chunk;calls.push({path:req.url,body:JSON.parse(raw)});return respond({id:card.card_id});}
-  if(['/european-number.mjs','/wallet-trading-scroller.mjs','/wallet-trading-scroller.css','/approved-robot.mjs','/crypto-workspace.mjs','/rolling-converter-admin.mjs','/security-optic.mjs','/crypto-basket.mjs','/treasury-source.mjs','/trading-panel.mjs','/trading-testing.mjs','/trading-live.mjs','/index-advice.mjs','/crypto.css','/app.mjs','/open-account-register.mjs','/frontend-users.mjs','/abiq-generator.mjs','/abiq-number.mjs','/payment-wizard.mjs','/cards.mjs','/portfolio.mjs','/nostro-clearing.mjs','/custody-connections.mjs','/checkout-ip.mjs','/fin-terminal-switch.mjs','/exchange-intent.mjs','/accounts.mjs','/card-message.mjs','/styles.css'].includes(req.url.split('?')[0])){const asset=req.url.split('?')[0];res.setHeader('content-type',asset.endsWith('.css')?'text/css':'text/javascript');return res.end(await readFile(new URL('../public'+asset,import.meta.url)));}
+  if(await servePublicAsset(req,res))return;
   res.writeHead(404);res.end();
  });
  await new Promise(r=>server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+server.address().port;browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});

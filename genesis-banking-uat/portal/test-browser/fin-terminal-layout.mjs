@@ -2,7 +2,10 @@ import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import {readFile,mkdir} from 'node:fs/promises';
-import {chromium} from 'playwright';
+import {chromium,webkit} from 'playwright';
+
+const launchBrowser=()=>process.env.AVIS_TEST_BROWSER==='webkit' ? webkit.launch() :
+ chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});
 
 // Requested by the bank owner: "That must be a further SWITCH to be opened in the payments in sovereign admin", the
 // FinTerminal ISO 20022 in its own window, "Dark blue and orange is OK".
@@ -45,7 +48,7 @@ before(async()=>{
   res.writeHead(404);res.end();
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));base='http://127.0.0.1:'+server.address().port;
- browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});
+ browser=await launchBrowser();
  await mkdir(new URL('../test-results/',import.meta.url),{recursive:true});
 });
 after(async()=>{await browser?.close();await new Promise(resolve=>server?.close(resolve));});
