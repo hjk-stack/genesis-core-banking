@@ -27,13 +27,16 @@ export async function signInOf(fetcher=fetch){
 }
 
 // inFront: whether the person is on this page - only that page starts the sign-in (check below).
-export async function startFinTerminal({root=document,fetcher=fetch,windowApi=root.defaultView,inFront}={}){
+export async function startFinTerminal({root=document,fetcher=fetch,windowApi=root.defaultView,inFront,host}={}){
  if (pdfId(windowApi.location.hash)) {
   return startPdfWindow(root, windowApi, () => signInOf(fetcher));
  }
- const embedded = panelDesk(windowApi) !== windowApi.document;
- const presence = terminalPresence(windowApi);
+ const embedded = !host && panelDesk(windowApi) !== windowApi.document;
+ const presence = host ? null : terminalPresence(windowApi);
  const terminal=root.querySelector('[data-fin-terminal]'),tabs=[...root.querySelectorAll('[data-fin-screen-tab]')];
+ let disposed=false,sessionChannel;
+ const removals=[];
+ const listen=(target,type,callback,options)=>{target.addEventListener(type,callback,options);removals.push(()=>target.removeEventListener?.(type,callback,options));};
  // Shown, and focused or touched a moment ago: an app's web view that never reports the focus still counts at a touch.
  let touched=0;const front=inFront||(()=>root.visibilityState!=='hidden'&&(root.hasFocus()||Date.now()-touched<10000));
  const show=name=>{
@@ -57,6 +60,7 @@ export async function startFinTerminal({root=document,fetcher=fetch,windowApi=ro
  function leave(back){
   leaving=true;terminal.hidden=true;
   presence?.dispose();
+  if(host){host.onRevoke();return;}
   if (embedded) {
    const panel=windowApi.frameElement?.closest('[data-fin-panel]');
    panel?.dispatchEvent(new windowApi.parent.Event('fin-panel-close'));
@@ -68,15 +72,17 @@ export async function startFinTerminal({root=document,fetcher=fetch,windowApi=ro
   windowApi.setTimeout(()=>{if(!windowApi.closed)windowApi.location.replace('/');},300);
  }
  let suspended=false;
- windowApi.addEventListener('pagehide',()=>{suspended=true;checks++;});
- windowApi.addEventListener('pageshow',e=>{suspended=false;if(e.persisted)void check();});
- async function check(){
-  if(leaving||suspended)return;
-  const serial=++checks,session=await signInOf(fetcher);if(serial!==checks||session===undefined||leaving)return;
+ if(!host){
+  listen(windowApi,'pagehide',()=>{suspended=true;checks++;});
+  listen(windowApi,'pageshow',e=>{suspended=false;if(e.persisted)void check();});
+ }
+ async function check(knownSession){
+  if(disposed||leaving||suspended||(host&&(!host.isCurrent()||(root.hidden&&!knownSession))))return;
+  const serial=++checks,session=knownSession||await signInOf(fetcher);if(serial!==checks||session===undefined||leaving||disposed)return;
   // A browser holds one sign-in under way at a time (its pending cookie, Codex review finding, P2): a terminal of its own
   // that is not in front stays as it is and goes when it comes forward; the one the desk opened just closes.
-  waiting=!session&&!embedded&&!ownedTerminal(windowApi)&&!windowApi.opener&&!front();if(waiting)return;
-  if(!session)return leave(true);
+  waiting=!host&&!session&&!embedded&&!ownedTerminal(windowApi)&&!windowApi.opener&&!front();if(waiting)return;
+  if(!session||(host&&!host.acceptSession(session)))return leave(true);
   terminal.hidden=false;csrf=session.csrf||'';
   // A wire dispatched, or a message transacted, shows at once in the ledgers and in Screen A's stream; the PINs of both follow the
   // 4-Eyes switch, and Transact goes to the Peer Server chosen above the composer.
@@ -91,28 +97,41 @@ export async function startFinTerminal({root=document,fetcher=fetch,windowApi=ro
  // /api/logout), every bank page of this browser is told, and this one leaves. Refused, it says so and stays.
  const out=root.querySelector('[data-fin-sign-out]');
  if(out)out.onclick=async()=>{
-  if(out.disabled)return;out.disabled=true;out.setAttribute('aria-busy','true');
+  if(disposed||out.disabled)return;out.disabled=true;out.setAttribute('aria-busy','true');
   try{
    const response=await fetcher('/api/logout',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'content-type':'application/json','x-csrf-token':csrf},body:'{}'});
    if(!response.ok)throw new Error();
-  }catch{out.disabled=false;out.removeAttribute('aria-busy');out.textContent='Not signed out - try again';return;}
+  }catch{if(!disposed){out.disabled=false;out.removeAttribute('aria-busy');out.textContent='Not signed out - try again';}return;}
+  if(disposed)return;
   try{const channel=new windowApi.BroadcastChannel(FIN_TERMINAL_CHANNEL);channel.postMessage({type:'signed-out'});channel.close();}catch{}
   leave(false);
  };
  // The terminal's own requests go with the bank's sign-in and, to change anything, its CSRF token; a sign-in that ended
  // is found out at once.
  async function request(method,path,body){
+  if(disposed||leaving||(host&&!host.isCurrent()))throw Object.assign(new Error('The FinTerminal session ended.'),{name:'AbortError'});
   const response=await fetcher(path,{method,credentials:'same-origin',cache:'no-store',...(body===undefined?{}:{headers:{'content-type':'application/json','x-csrf-token':csrf},body:JSON.stringify(body)})});
   const data=await response.json().catch(()=>({}));
+  if(disposed||leaving)throw Object.assign(new Error('The FinTerminal session ended.'),{name:'AbortError'});
   if(response.ok)return data;
-  if([401,403].includes(response.status))void check();
+  if(host&&(response.status===401||(response.status===403&&data?.code==='FIN_TERMINAL_ACCESS')))leave(true);
+  else if([401,403].includes(response.status))void check();
   throw Object.assign(new Error(data?.message||'This action could not be completed.'),{code:data?.code,field:data?.field,status:response.status});
  }
- try{const channel=new windowApi.BroadcastChannel(FIN_TERMINAL_CHANNEL);channel.onmessage=({data})=>{if(['session-changed','signed-out'].includes(data?.type))void check();};}catch{}
- windowApi.addEventListener('focus',()=>void check());root.addEventListener('visibilitychange',()=>void check());
- for(const type of ['pointerdown','keydown'])root.addEventListener(type,()=>{touched=Date.now();if(waiting)void check();},true);
- await check();
- return {show,check,request};
+ // The detached host owns cross-tab session revocation and closes immediately;
+ // standalone/native terminals keep their existing session recheck behavior.
+ if(!host)try{sessionChannel=new windowApi.BroadcastChannel(FIN_TERMINAL_CHANNEL);sessionChannel.onmessage=({data})=>{if(['session-changed','signed-out'].includes(data?.type))void check();};}catch{}
+ listen(windowApi,'focus',()=>void check());listen(root,'visibilitychange',()=>void check());
+ for(const type of ['pointerdown','keydown'])listen(root,type,()=>{touched=Date.now();if(waiting)void check();},true);
+ function dispose(){
+  if(disposed)return;disposed=true;leaving=true;checks++;
+  peer?.stop();presence?.dispose();sessionChannel?.close();
+  for(const remove of removals)remove();
+  for(const tab of tabs){tab.onclick=null;tab.onkeydown=null;}
+  if(out)out.onclick=null;
+ }
+ await check(host?.session);
+ return {show,check,request,dispose};
 }
 
 if(typeof document!=='undefined'&&document.querySelector('[data-fin-terminal]'))void startFinTerminal();

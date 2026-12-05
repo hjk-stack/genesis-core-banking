@@ -28,17 +28,16 @@ test('the Payments page has the FinTerminal switch in a section of its own under
  }finally{h.close();}
 });
 
-test('a repeated open and a Payments redraw preserve the same terminal frame',async()=>{
+test('a browser without an external window API reports only at the FIN switch after its action',async()=>{
  const h=harness();try{
-  h.button().click();
-  const panel=h.doc.querySelector('[data-fin-panel]'),frame=panel.querySelector('iframe');
-  assert.equal(frame.getAttribute('src'),'/fin-terminal?window=1');
+  assert.equal(h.doc.querySelector('[data-fin-terminal-error]').textContent,'');
+  assert.equal(await h.controller.open(),false);
+  assert.match(h.doc.querySelector('[data-fin-terminal-error]').textContent,/browser.*external FIN window/);
   h.doc.querySelector('#view').innerHTML=finTerminalControls();h.controller.bind(h.doc.querySelector('#view'));
   await h.controller.open();
-  assert.equal(h.doc.querySelectorAll('[data-fin-panel]').length,1);assert.equal(h.doc.querySelector('iframe'),frame);
-  assert.equal(h.button().dataset.state,'ACTIVE');
-  panel.querySelector('button').click();assert.equal(h.button().dataset.state,'CLOSED');assert.ok(!panel.isConnected);
-  h.button().click();h.button().click();assert.equal(h.doc.querySelector('iframe'),null);
+  assert.equal(h.doc.querySelector('[data-fin-panel]'),null);assert.equal(h.doc.querySelector('iframe'),null);
+  assert.equal(h.button().dataset.state,'CLOSED');
+  assert.equal(h.dom.window.location.hash,'#payments');
  }finally{h.close();}
 });
 
@@ -207,17 +206,17 @@ test('the terminal has its two screens, the FIN composer first, chosen by a clic
  }finally{t.close();}
 });
 
-test('the bank serves the terminal window, its program and its style from its own address under its own policy',async()=>{
+test('the terminal document requires a bank session while its modules and styles remain available',async()=>{
  const server=createBankServer({pool:{query:async()=>({rows:[]})},authenticate:async()=>null,secureCookies:false});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const base='http://127.0.0.1:'+server.address().port;
  try{
-  for(const [path,type,file] of [['/fin-terminal','text/html','fin-terminal.html'],['/fin-terminal.mjs','text/javascript','fin-terminal.mjs'],['/fin-terminal.css','text/css','fin-terminal.css'],['/fin-terminal-switch.mjs','text/javascript','fin-terminal-switch.mjs']]){
+  for(const [path,type,file] of [['/fin-terminal.mjs','text/javascript','fin-terminal.mjs'],['/fin-terminal.css','text/css','fin-terminal.css'],['/fin-terminal-switch.mjs','text/javascript','fin-terminal-switch.mjs'],['/fin-window-controller.mjs','text/javascript','fin-window-controller.mjs']]){
    const response=await fetch(base+path);assert.equal(response.status,200,path);assert.match(response.headers.get('content-type'),new RegExp('^'+type),path);
    assert.match(response.headers.get('content-security-policy'),/script-src 'self'; style-src 'self'/);assert.match(response.headers.get('cache-control'),/no-store/);
    assert.equal(await response.text(),await readFile(new URL('../public/'+file,import.meta.url),'utf8'),path);
   }
-  for(const [path,ancestors] of [['/fin-terminal?window=1',"'self'"],['/fin-terminal?own=1',"'none'"],['/fin-terminal',"'none'"],['/',"'none'"]]){
-   const r=await fetch(base+path);assert.equal(r.status,200);assert.ok(r.headers.get('content-security-policy').includes('frame-ancestors '+ancestors+';'),path);
+  for(const path of ['/fin-terminal?window=1','/fin-terminal?own=1','/fin-terminal']){
+   const r=await fetch(base+path);assert.equal(r.status,401,path);assert.doesNotMatch(await r.text(),/data-fin-terminal|data-fin-field/);
   }
   // Only its own page: nothing else of the folder is served under its name.
   assert.equal((await fetch(base+'/fin-terminal.html')).status,404);

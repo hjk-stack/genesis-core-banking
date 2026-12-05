@@ -1,4 +1,4 @@
-import {openFinPanel} from './fin-panel.mjs';
+import {createFinWindowController} from './fin-window-controller.mjs';
 export const BANK_ORIGIN = 'https://bank.avispay.online';
 export const TERMINAL_NAME = 'avis-fin-terminal';
 export const SESSION_CHANNEL = 'avis-fin-terminal-session';
@@ -78,8 +78,8 @@ export function finTerminalControls(){
   '<p class="form-error" role="alert" data-fin-terminal-error></p></div></section>';
 }
 
-export function createFinTerminalSwitch({root=document, windowApi=root.defaultView}={}) {
-  let panel, channel, child, probe, interval, deadline, webPanel, launching = false;
+export function createFinTerminalSwitch({root=document, windowApi=root.defaultView, canOpen=()=>true, fetcher, initialize}={}) {
+  let panel, channel, child, probe, interval, deadline, browser, browserOpen=false, browserPending=false, launching = false;
   const error = message => {
     const field = panel?.querySelector('[data-fin-terminal-error]');
     if (field) field.textContent = message;
@@ -87,9 +87,9 @@ export function createFinTerminalSwitch({root=document, windowApi=root.defaultVi
   function paint() {
     const toggle = panel?.querySelector('[data-fin-terminal-switch]');
     if (!toggle) return;
-    toggle.dataset.state = (child || webPanel?.isConnected) ? 'ACTIVE' : 'CLOSED';
-    toggle.setAttribute('aria-checked', String(!!child || !!webPanel?.isConnected));
-    toggle.setAttribute('aria-busy', String(launching));
+    toggle.dataset.state = (child || browserOpen) ? 'ACTIVE' : 'CLOSED';
+    toggle.setAttribute('aria-checked', String(!!child || browserOpen));
+    toggle.setAttribute('aria-busy', String(launching || browserPending));
   }
   function stopProbe() {
     windowApi.clearInterval(interval);
@@ -130,15 +130,13 @@ export function createFinTerminalSwitch({root=document, windowApi=root.defaultVi
   async function open() {
     if (launching) return;
     error('');
+    if(canOpen()!==true){browser?.reset();error('FinTerminal access is required for this session.');return false;}
     let token;
     try {
       if (!nativeHost(windowApi)) {
-        webPanel = openFinPanel(root, {name:TERMINAL_NAME, title:'FinTerminal ISO 20022', onBeforeClose(){
-          root.querySelectorAll('[data-fin-panel^="pdf-"]').forEach(doc=>doc.dispatchEvent(new root.defaultView.Event('fin-panel-close')));
-        }, onClose(){
-          webPanel=null; paint(); panel?.querySelector('[data-fin-terminal-switch]')?.focus();
-        }});
-        paint(); return;
+        browser ??= createFinWindowController({root,view:windowApi,canOpen,fetcher,initialize,
+          onError:error,onState:state=>{browserOpen=state.open;browserPending=state.pending;paint();}});
+        return browser.open();
       }
       listen();
       token = discover(true);
@@ -152,7 +150,7 @@ export function createFinTerminalSwitch({root=document, windowApi=root.defaultVi
     }
   }
   function shut() {
-    webPanel?.dispatchEvent(new root.defaultView.Event('fin-panel-close'));
+    browser?.close();
     if (child) channel?.postMessage({type:'terminal-close', id:child});
     child = null;
     stopProbe();
@@ -166,7 +164,8 @@ export function createFinTerminalSwitch({root=document, windowApi=root.defaultVi
     panel = container.matches?.(selector) ? container : container.querySelector?.(selector);
     if (!panel) return;
     panel.querySelector('[data-fin-terminal-switch]').onclick = () => {
-      if (webPanel?.isConnected) shut();
+      if (browserOpen) shut();
+      else if(browserPending)return;
       else if (child) channel?.postMessage({type:'terminal-close', id:child});
       else void open();
     };
@@ -179,6 +178,10 @@ export function createFinTerminalSwitch({root=document, windowApi=root.defaultVi
   }
   function close() {
     shut();
+    // End this controller's session before broadcasting. Its old channel must
+    // not deliver our own session change to an immediately reopened terminal.
+    browser?.dispose();
+    browser = null;
     error('');
     if (windowApi.BroadcastChannel) {
       listen().postMessage({type:'session-changed'});
