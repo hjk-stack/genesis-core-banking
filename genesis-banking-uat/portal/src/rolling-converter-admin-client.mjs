@@ -30,7 +30,7 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
    if(!response.ok)return invalid([400,403,404,409,413,422].includes(response.status)?response.status:502,typeof data?.error==='string'?data.error.slice(0,300):'The converter request could not be completed.');
    if(!data||typeof data!=='object'||Array.isArray(data))return invalid(502,'The converter response could not be read.');
    return {status:response.status,data};
-  }catch{return invalid(502,'The converter connection could not be completed.');}
+  }catch(e){return invalid(502,'The converter connection could not be completed: '+(e?.message||'unknown').slice(0,200));}
  }
  // The opening register also lists historical receipts without a portfolio position.
  // Current positions carry their receipt status from the Portfolio Management query.
