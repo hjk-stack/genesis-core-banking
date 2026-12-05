@@ -128,17 +128,18 @@ describe('Protocol button grouped with refresh on the right',()=>{
 });
 
 describe('PDF window has no visual frame',()=>{
- it('dialog style has no border-radius, no box-shadow, and no outline',async()=>{
-  const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-pdf-window.mjs',import.meta.url),'utf8'));
-  assert.ok(source.includes('border-radius:0'),'dialog must have border-radius:0 (no rounded corners)');
-  assert.ok(!source.includes('box-shadow:'),'dialog must not have box-shadow (no framing shadow)');
-  assert.ok(source.includes('outline:none'),'dialog must have outline:none (no browser default black frame)');
+ it('the document shell has no border, padding, rounding, shadow or outline',async()=>{
+  const {readFile}=await import('node:fs/promises');
+  const css=await readFile(new URL('../public/fin-panel.css',import.meta.url),'utf8');
+  const rule=css.match(/\.fin-floating-panel\[data-fin-pdf\]\{([^}]*)\}/)?.[1];
+  assert.ok(rule);
+  for(const property of ['border:0','padding:0','border-radius:0','box-shadow:none','outline:none'])assert.ok(rule.includes(property),property);
  });
- it('bar padding is minimal (no thick white frame)',async()=>{
-  const source=await import('node:fs').then(fs=>fs.readFileSync(new URL('../public/fin-pdf-window.mjs',import.meta.url),'utf8'));
-  const barMatch=source.match(/padding:(\d+)px\s+(\d+)px/);
-  assert.ok(barMatch,'bar must have padding');
-  assert.ok(Number(barMatch[1])<=4,'bar vertical padding must be 4px or less');
+ it('the viewer paints its pages without a title bar',async()=>{
+  const {readFile}=await import('node:fs/promises');
+  const source=await readFile(new URL('../public/fin-pdf-window.mjs',import.meta.url),'utf8');
+  assert.match(source,/className = 'fin-document-print'/);
+  assert.doesNotMatch(source,/createElement\(['"]header['"]\)/);
  });
 });
 

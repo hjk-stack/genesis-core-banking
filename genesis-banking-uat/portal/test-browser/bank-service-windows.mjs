@@ -45,7 +45,7 @@ test('bank service windows retain edits, move, raise, close and preserve modal a
    await page.getByRole('button',{name:'Accounts'}).click();
    const inFront=()=>win.evaluate((el)=>Number(el.style.zIndex)>Number(el.ownerDocument.querySelector('[data-fin-panel]').style.zIndex));
    assert.ok(await inFront());
-   await panel.frameLocator('iframe').getByRole('button',{name:'Terminal entry'}).click({position:{x:4,y:19}});
+   await panel.frameLocator('iframe').getByRole('button',{name:'Terminal entry'}).click();
    assert.equal(await inFront(),false,'clicking the terminal content raises its complete window');
    await panel.getByRole('button',{name:'Close FinTerminal'}).focus();
    await page.keyboard.press('Escape');

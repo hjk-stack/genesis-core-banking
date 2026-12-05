@@ -18,6 +18,7 @@ export function openFinPanel(root, {name, title, hash='', onBeforeClose, onClose
  const panel=root.createElement('section'), frame=root.createElement('iframe');
  const controls=root.createElement('div'), close=root.createElement('button'), grip=root.createElement('span');
  const minimize=root.createElement('button'),zoom=root.createElement('button');
+ if(hash.startsWith('#avis-pdf-'))panel.setAttribute('data-fin-pdf','');
  panel.dataset.finPanel=name;panel.className='fin-floating-panel';panel.tabIndex=-1;
  panel.setAttribute('role','dialog');panel.setAttribute('aria-label',title);
  controls.className='fin-floating-controls';

@@ -133,6 +133,8 @@ test('slip and protocol render and print in sibling windows, and close with thei
    return frame;
   }
   const slip=await documentFrame('Advice');
+  const pdf=page.locator('[data-fin-pdf]');
+  assert.deepEqual(await pdf.evaluate(el=>{const style=getComputedStyle(el);return [style.borderWidth,style.borderRadius,style.boxShadow,style.padding];}),['0px','0px','none','0px']);
   await slip.evaluate(()=>{window.print=()=>{document.body.dataset.printed='yes';};});
   await slip.getByRole('button',{name:'Print'}).click();await slip.waitForFunction(()=>document.body.dataset.printed==='yes');
   await page.getByRole('button',{name:'Close Advice'}).click();

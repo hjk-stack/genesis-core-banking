@@ -57,7 +57,7 @@ async function composer(){
   if(held&&path===holding)await held;
   return fetch(base+path,{...init,headers:{...init.headers,cookie,origin:base}});
  };
- const terminal=await startFinTerminal({root:doc,fetcher,windowApi:{BroadcastChannel:class{close(){}},addEventListener(){},close(){}}});
+ const terminal=await startFinTerminal({root:doc,fetcher,windowApi:dom.window});
  const $=selector=>doc.querySelector(selector),field=name=>$('[data-fin-field="'+name+'"]');
  // No action under way: Transact is not counted, as it waits for a message to transact (paintTransact).
  const idle=()=>![...doc.querySelectorAll('.fin-actions button:not([data-fin-transact])')].some(button=>button.disabled);
@@ -194,7 +194,7 @@ test('addresses instead of LEIs, any account number, and the Authority Country\'
   const flat=page.xml.value.replace(/\n\s*/g,'');
   assert.ok(flat.includes('<Authrty><Ctry>CH</Ctry></Authrty><Dtls><Cd>TREA</Cd>'),flat);
   assert.ok(flat.includes('<CdtrAcct><Id><Othr><Id>0012-345678-90</Id></Othr></Id></CdtrAcct>'),flat);
-  assert.ok(flat.includes('<UltmtDbtr><Nm>Example Holding AG</Nm><PstlAdr><AdrLine>Examplestrasse 2, 8000 Example Town, Switzerland</AdrLine></PstlAdr></UltmtDbtr>'),flat);
+  assert.ok(flat.includes('<Dbtr><Nm>Example Debtor GmbH</Nm><PstlAdr><StrtNm>Examplestrasse 2</StrtNm><PstCd>8000</PstCd><TwnNm>Example Town</TwnNm><Ctry>CH</Ctry></PstlAdr></Dbtr>'),flat);
   await page.press('[data-fin-validate]');assert.equal(page.verdict(),'XSD: PASSED',page.errors().join('\n'));
   // A code the XML holds that the list does not offer is shown as it is.
   await page.writeXml(page.xml.value.replace('<Cd>TREA</Cd>','<Cd>INF</Cd>'));
