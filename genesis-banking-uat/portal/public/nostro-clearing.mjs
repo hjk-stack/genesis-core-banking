@@ -1,3 +1,4 @@
+import {showBankDialog} from './bank-dialog.mjs';
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 import {european,plainNumber,FIGURE_FIELD} from './european-number.mjs';
 import {CUSTODIAL,CUSTODY_TYPES,custodyType,optionLabel,custodyDetails,PRICE_BASES,ticketTotal,ticketNumber} from './custody-connections.mjs';
@@ -132,7 +133,7 @@ export function createNostroStatements({api,root=document}){
   const own=root.createElement('dialog');own.className='account-statement-dialog';own.dataset.nostroStatementDialog='';own.setAttribute('aria-label','External bank statements');
   own.innerHTML='<div class="dialog-heading account-window-handle"><h2>External bank statements</h2><button class="close" type="button" aria-label="Close external bank statements">×</button></div><div class="account-statement-content"><div data-nostro-statement-content></div><p class="form-error" role="alert" data-nostro-statement-error></p></div>';
   own.querySelector('[data-nostro-statement-content]').style.minWidth='0';
-  dialog=own;root.body.append(own);own.querySelector('.close').onclick=close;own.oncancel=event=>{event.preventDefault();close();};own.showModal();
+  dialog=own;root.body.append(own);own.querySelector('.close').onclick=close;own.oncancel=event=>{event.preventDefault();close();};showBankDialog(own);
   const handle=own.querySelector('.account-window-handle'),view=root.defaultView;
   handle.onpointerdown=event=>{
    if(event.button!==0||event.target.closest('button'))return;
@@ -327,7 +328,7 @@ export function createCustodyTickets({root=document,print}={}){
   dialog=own;root.body.append(own);own.oncancel=event=>{event.preventDefault();close();};
   own.querySelector('[data-custody-ticket-close]').onclick=close;
   const view=root.defaultView;own.querySelector('[data-custody-ticket-print]').onclick=()=>(print||(()=>view.print()))();
-  own.showModal();
+  showBankDialog(own);
   const handle=own.querySelector('[data-custody-ticket-handle]');
   handle.onpointerdown=event=>{
    if(event.button!==0)return;

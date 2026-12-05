@@ -1,3 +1,4 @@
+import {showBankDialog} from './bank-dialog.mjs';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // "Only European form must be accepted in all the banking": 1.234.567,89.
 const number=s=>{const[w,f='']=String(s??0).split('.');return w.replace(/\B(?=(\d{3})+(?!\d))/g,'.')+','+f.replace(/0+$/,'').padEnd(2,'0');};
@@ -62,7 +63,7 @@ export function createAccountGroups({content,bind}){
   dialog.innerHTML=`<div class="dialog-heading account-window-handle"><div><h2>${esc(view.title)}</h2><p>${esc(view.subtitle)}</p></div><button class="close" type="button" aria-label="${esc('Close '+view.title)}">×</button></div><div class="account-group-content">${view.html}</div>`;
   dialog.querySelector('.close').onclick=close;draggable(dialog);bind(dialog.querySelector('.account-group-content'));
  }
- return {open(key){current=String(key);paint();if(current&&!dialog.open)dialog.showModal();},refresh(){if(current&&dialog.open)paint();},close};
+ return {open(key){current=String(key);paint();if(current&&!dialog.open)showBankDialog(dialog);},refresh(){if(current&&dialog.open)paint();},close};
 }
 const entryRows=(accountId,rows)=>rows.map(e=>`<tr data-movement="${esc(e.entry_id)}" data-account="${esc(accountId)}" tabindex="0"><td>${esc(date(e.created_at))}</td><td>${esc(e.reference_id||'—')}</td><td>${e.direction==='CREDIT'?esc(number(e.amount)):''}</td><td>${e.direction==='DEBIT'?esc(number(e.amount)):''}</td><td>${esc(number(e.running_balance))}</td><td><button type="button">View movement</button></td></tr>`).join('');
 const movementTable=(accountId,entries)=>`<div class="table-wrap"><table class="account-movements"><thead><tr><th>Date and time</th><th>Reference</th><th>Credit</th><th>Debit</th><th>Balance</th><th></th></tr></thead><tbody>${entryRows(accountId,entries)}</tbody></table></div>`;
@@ -74,7 +75,7 @@ export function createAccountStatements({api,assignNumber,canAssign=()=>false}){
  const close=()=>{generation++;dialog.close();dialog.replaceChildren();dialog.removeAttribute('style');};
  dialog.oncancel=e=>{e.preventDefault();close();};
  function heading(title,subtitle){return `<div class="dialog-heading account-window-handle"><div><h2>${esc(title)}</h2><p>${esc(subtitle)}</p></div><button class="close" type="button" aria-label="Close account statement">×</button></div>`;}
- function show(){dialog.querySelector('.close').onclick=close;if(!dialog.open)dialog.showModal();draggable(dialog);}
+ function show(){dialog.querySelector('.close').onclick=close;if(!dialog.open)showBankDialog(dialog);draggable(dialog);}
  function bindMovements(container){container.querySelectorAll('[data-movement]').forEach(row=>{
   const open=()=>movement(row.dataset.account,row.dataset.movement).catch(e=>showError(container,e));row.onclick=()=>void open();row.onkeydown=e=>{if(e.target===row&&e.key==='Enter'){e.preventDefault();void open();}};
  });}

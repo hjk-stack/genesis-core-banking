@@ -1,3 +1,4 @@
+import {showBankDialog} from './bank-dialog.mjs';
 import {mountSecurityOptic} from './security-optic.mjs';
 import {european} from './european-number.mjs';
 // Mount the canonical AVIS converter in the bank administration row.
@@ -60,7 +61,7 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
   function active(){return current()&&dialog.open;}
   dialog.querySelector('[data-close]').onclick=()=>dialog.close();
   dialog.onclose=()=>{clearTimeout(timer);dialog.remove();if(bookingDialog===dialog)bookingDialog=null;};
-  doc.body.append(dialog);dialog.showModal();
+  doc.body.append(dialog);showBankDialog(dialog);
   async function update(body){
    if(!active())return;
    clearTimeout(timer);action.disabled=true;
@@ -100,7 +101,7 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
   dialog.innerHTML='<header><h2>Convert and book on Solana</h2><button type="button" data-close aria-label="Close">×</button></header><p data-security></p><p>Solana receiving wallet<br><code></code></p><p data-booking-status role="status">Reading registered holding…</p><button type="button" data-confirm disabled>Convert and book</button>';
   dialog.onclose=()=>{dialog.remove();if(bookingDialog===dialog)bookingDialog=null;};
   dialog.querySelector('[data-close]').onclick=()=>dialog.close();
-  doc.body.append(dialog);dialog.showModal();
+  doc.body.append(dialog);showBankDialog(dialog);
   const optic=dialogOptic(dialog);
   const status=dialog.querySelector('[data-booking-status]'),button=dialog.querySelector('[data-confirm]');
   const notify=()=>{if(current())frame.contentWindow.postMessage({type:'avis-portfolio-wallet-updated'},SITE);};

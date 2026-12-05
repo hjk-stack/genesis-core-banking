@@ -1,0 +1,38 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {chromium} from 'playwright';
+
+test('bank service windows retain edits, move, raise, close and preserve modal approval',async()=>{
+ const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});
+ try {
+  for(const width of [390,1280]){
+   const page=await browser.newPage({viewport:{width,height:800}});
+   await page.route('https://bank.test/**',async route=>{
+    const url=new URL(route.request().url());
+    if(url.pathname==='/bank-dialog.mjs'||url.pathname==='/fin-panel.css'){
+     return route.fulfill({contentType:url.pathname.endsWith('.mjs')?'text/javascript':'text/css',body:await readFile(new URL('../public'+url.pathname,import.meta.url))});
+    }
+    await route.fulfill({contentType:'text/html',body:`<!doctype html><link rel="stylesheet" href="/fin-panel.css">
+     <button id="open">Accounts</button><button id="approve">Review</button><input id="desk" aria-label="Desk edit">
+     <dialog id="accounts"><header class="dialog-heading">Account statement</header><textarea aria-label="Notes"></textarea></dialog>
+     <dialog id="confirmation"><h2>Review</h2><button id="cancel">Cancel</button></dialog>
+     <script type="module">import {showBankDialog} from '/bank-dialog.mjs';
+     document.querySelector('#open').onclick=()=>showBankDialog(document.querySelector('#accounts'));
+     document.querySelector('#approve').onclick=()=>showBankDialog(document.querySelector('#confirmation'),{modal:true});
+     document.querySelector('#cancel').onclick=()=>document.querySelector('#confirmation').close();</script>`});
+   });
+   await page.goto('https://bank.test/');await page.getByLabel('Desk edit').fill('keep');
+   await page.getByRole('button',{name:'Accounts'}).click();const win=page.locator('#accounts');
+   await win.locator('textarea').fill('kept while moving');
+   const handle=await win.locator('header').boundingBox(),before=await win.boundingBox();
+   await page.mouse.move(handle.x+4,handle.y+4);await page.mouse.down();await page.mouse.move(handle.x+24,handle.y+24);await page.mouse.up();
+   const after=await win.boundingBox();assert.ok(after.x>before.x&&after.y>before.y);
+   await page.getByRole('button',{name:'Accounts'}).click();assert.equal(await win.locator('textarea').inputValue(),'kept while moving');
+   await page.getByRole('button',{name:'Review'}).click();assert.equal(await page.locator('#confirmation').evaluate(el=>el.matches(':modal')),true);
+   await page.getByRole('button',{name:'Cancel'}).click();await win.locator('textarea').focus();await page.keyboard.press('Escape');
+   assert.equal(await win.isVisible(),false);assert.equal(await page.getByLabel('Desk edit').inputValue(),'keep');
+   assert.equal(page.context().pages().length,1);await page.close();
+  }
+ }finally{await browser.close();}
+});

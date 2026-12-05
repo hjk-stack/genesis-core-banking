@@ -1,3 +1,4 @@
+import {showBankDialog} from './bank-dialog.mjs';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 import {european,plainNumber,FIGURE_FIELD} from './european-number.mjs';
 // "Only European form must be accepted in all the banking": 1.234.567,89.
@@ -57,7 +58,7 @@ export function createPortfolio({api,getRows,data,refresh,notice,actionError=err
  function error(e){if(!form())return;q('.payment-error').textContent=e.message;const el=els().namedItem(e.field);if(el){const panel=el.closest('.payment-slide');if(panel)show([...dialog.querySelectorAll('.payment-slide')].indexOf(panel));el.setAttribute('aria-invalid','true');el.focus();}}
  function shell(title,content){
   dialog.innerHTML=`<div class="payment-heading"><h2 id="portfolio-title">${esc(title)}</h2><button type="button" class="payment-close" aria-label="Close portfolio window">×</button></div>${content}`;
-  q('.payment-close').onclick=()=>{if(!busy)close();};dialog.oncancel=e=>{if(busy)e.preventDefault();else close();};if(!dialog.open)dialog.showModal();
+  q('.payment-close').onclick=()=>{if(!busy)close();};dialog.oncancel=e=>{if(busy)e.preventDefault();else close();};if(!dialog.open)showBankDialog(dialog,{modal:true});
  }
  let catalogueSyncedAt=0;
  async function ensureBookingCatalogue(){

@@ -1,8 +1,9 @@
+import {showBankDialog} from './bank-dialog.mjs';
 export async function openAccountCleanup(api,refresh) {
  const dialog=document.createElement('dialog');
  dialog.className='abiq-generator';dialog.setAttribute('aria-label','Review legacy accounts');
  dialog.innerHTML='<header class="dialog-heading"><h2>Review legacy accounts</h2><button type="button" aria-label="Close">×</button></header><p role="status">Loading accounts…</p><div class="table-wrap"><table><thead><tr><th>Holder</th><th>Currency</th><th>Scope</th><th>Current ABIQ</th><th>Action</th></tr></thead><tbody></tbody></table></div><div class="dialog-actions"><button type="button" class="primary" disabled>Apply listed changes</button></div>';
- document.body.append(dialog);dialog.showModal();
+ document.body.append(dialog);showBankDialog(dialog,{modal:true});
  const close=()=>{dialog.close();dialog.remove();};
  dialog.querySelector('header button').onclick=close;dialog.oncancel=e=>{e.preventDefault();close();};
  const status=dialog.querySelector('[role=status]'),apply=dialog.querySelector('.primary');

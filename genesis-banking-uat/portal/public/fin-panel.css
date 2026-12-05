@@ -15,3 +15,6 @@
 .fin-floating-panel[data-maximized]{inset:0!important;transform:none!important;width:100vw!important;height:100dvh!important;border-radius:0;resize:none}
 .fin-floating-panel[data-minimized]{inset:auto auto var(--dock-bottom) var(--dock-left)!important;transform:none!important;width:114px!important;height:38px!important;min-width:0;min-height:0;resize:none}
 .fin-floating-panel iframe[hidden]{display:none}
+
+dialog[open][data-bank-window]{position:fixed;max-width:100vw;max-height:100dvh}
+dialog[data-bank-window] :is(header,.dialog-heading,.payment-heading,.account-window-handle,.fu-head){cursor:move;touch-action:none}

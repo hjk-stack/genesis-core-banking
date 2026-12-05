@@ -1,3 +1,4 @@
+import {showBankDialog} from './bank-dialog.mjs';
 // Screen A's peer panel in the FinTerminal (fin-terminal.mjs), "Peer Server Handshake & Direct IP Interaction" of the bank owner's
 // specification: the peer banks' servers the bank has a connector to (Administration, "Add bank connector"), the welcome
 // or session message sent to one (src/fin-peer.mjs) and the stream of what was sent and what the peer answered. Only a peer's own
@@ -203,7 +204,7 @@ export function createFinPeer({root=document,request,view=root.defaultView||glob
   const showLogin=()=>{for(const part of logins)part.hidden=part.dataset.finPeerRegisterLogin!==field('kind').value;};
   const tell=(message,name)=>{problemLine.textContent=message||'';problemLine.hidden=!message;for(const input of fields)if(name&&input===field(name))input.setAttribute('aria-invalid','true');else input.removeAttribute('aria-invalid');};
   const empty=()=>{for(const input of fields)if(input.tagName!=='SELECT')input.value='';tell('');};
-  opener.addEventListener('click',()=>{empty();showLogin();dialog.showModal();field('name').focus();});
+  opener.addEventListener('click',()=>{empty();showLogin();showBankDialog(dialog);field('name').focus();});
   field('kind').addEventListener('change',showLogin);
   dialog.querySelector('[data-fin-peer-register-cancel]').addEventListener('click',()=>dialog.close());
   dialog.addEventListener('close',empty);
