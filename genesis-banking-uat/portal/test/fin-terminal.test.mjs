@@ -141,7 +141,7 @@ test('a terminal that cannot reach the bank stays as it is, its work kept',async
 // The bank owner: "The bank must have login and log off operative" and "The sign in and out must be manually".
 test('Sign out at the foot of the terminal ends the bank sign-in, tells every bank page, and leaves for good',async()=>{
  const html=await readFile(new URL('../public/fin-terminal.html',import.meta.url),'utf8'),foot=new JSDOM(html).window.document;
- assert.equal(foot.querySelector('[data-fin-terminal] > footer.fin-terminal-foot:last-child [data-fin-sign-out]').textContent,'Sign out');
+ assert.equal(foot.querySelector('[data-fin-terminal] > [data-fin-sign-out]:last-child').textContent,'Sign out');
  for(const opener of [null,{}]){
   const heard=[],listener=new Channel(FIN_TERMINAL_CHANNEL);listener.onmessage=({data})=>heard.push(data);
   const t=await terminalPage({admin:true,finTerminal:true,csrf:'fixture-csrf'},{opener});try{
