@@ -142,7 +142,8 @@ test('the session message reaches the peer server as an ISO 20022 system event n
 });
 
 test('a refusal, an answer that cannot be read and a peer that does not answer end the session; a new acknowledged INIT_SESSION opens it again',async()=>{
- const send=async(event,answer)=>{reply=typeof answer==='function'?answer:()=>answer;return peers.send(admin,'EXAMPLE_TLS_PEER',{event});};
+ let attempt=0;
+ const send=async(event,answer)=>{reply=typeof answer==='function'?answer:()=>answer;return peers.send(admin,'EXAMPLE_TLS_PEER',{event,text:'Response scenario '+(++attempt)});};
  const opened=await send('INIT',peerEvent());assert.equal(opened.link.state,'READY');
  // The peer's message reject names the message it refused.
  const nak=await send('HEARTBEAT',xml=>peerReject(value(xml,'BizMsgIdr')));
@@ -182,26 +183,34 @@ test('a refusal, an answer that cannot be read and a peer that does not answer e
 
 test('over HTTPS the peer server checks the bank\'s signature; an empty answer is no session, an HTTP refusal and a closed port are not connected',async()=>{
  received.length=0;reply=()=>'';
- const quiet=await peers.send(admin,'EXAMPLE_HTTPS_PEER',{event:'INIT',text:'HELLO EXAMPLE-GW02'});
+ const quiet=await peers.send(admin,'EXAMPLE_HTTPS_PEER',{event:'INIT',text:'HELLO EXAMPLE-GW02 - empty answer'});
  assert.deepEqual(received.map(r=>[r.peer,r.authorized,r.signed,r.path]),[['HTTPS',true,true,'/session?channel=iso20022']]);
  assert.deepEqual(values(received[0].xml,'BICFI'),['EXMPDEFFXXX','SMPLGB2L']);assert.equal(await official(received[0].xml),true);
  assert.deepEqual(quiet.messages.map(m=>[m.direction,m.status,m.answered]),[['OUT','DELIVERED',false]]);assert.equal(quiet.link.state,'NO_SESSION');
  reply=()=>503;
- const busy=await peers.send(admin,'EXAMPLE_HTTPS_PEER',{event:'INIT',text:'HELLO EXAMPLE-GW02'});
+ const busy=await peers.send(admin,'EXAMPLE_HTTPS_PEER',{event:'INIT',text:'HELLO EXAMPLE-GW02 - HTTP refusal'});
  assert.deepEqual(busy.messages.at(-1).status,'FAILED');assert.equal(busy.messages.at(-1).error,'BANK_HTTP_503');
  assert.deepEqual([busy.link.state,busy.link.error],['NOT_CONNECTED','BANK_HTTP_503']);
  // A document alone (no header) comes over the peer's own connection, and is read as its own.
  reply=()=>'<?xml version="1.0" encoding="UTF-8"?>'+peerEvent().replace(/^[\s\S]*<\/AppHdr>/,'').replace('</Envelope>','');
- const bare=await peers.send(admin,'EXAMPLE_HTTPS_PEER',{event:'INIT',text:'HELLO EXAMPLE-GW02'});
+ const bare=await peers.send(admin,'EXAMPLE_HTTPS_PEER',{event:'INIT',text:'HELLO EXAMPLE-GW02 - document without header'});
  assert.deepEqual([bare.messages.at(-1).status,bare.messages.at(-1).businessMessageId,bare.messages.at(-1).event,bare.link.state],['ACK',null,'INIT','READY']);
  reply=()=>503;await peers.send(admin,'EXAMPLE_HTTPS_PEER',{event:'HEARTBEAT'});
  // The peer's eight-letter BIC is the same bank as its eleven-letter one.
  reply=()=>peerEvent({from:'SMPLGB2LXXX'});
- const ready=await peers.send(admin,'EXAMPLE_HTTPS_PEER',{event:'INIT',text:'HELLO EXAMPLE-GW02'});
+ const ready=await peers.send(admin,'EXAMPLE_HTTPS_PEER',{event:'INIT',text:'HELLO EXAMPLE-GW02 - accepted peer BIC'});
  assert.deepEqual([ready.messages.at(-1).status,ready.link.state],['ACK','READY']);
  const closed=await peers.send(admin,'EXAMPLE_CLOSED_PEER',{event:'INIT',text:'HELLO EXAMPLE-GW03'});
  assert.deepEqual(closed.messages.map(m=>[m.direction,m.status,m.error]),[['OUT','FAILED','ECONNREFUSED']]);
  assert.deepEqual([closed.link.state,closed.link.error],['NOT_CONNECTED','ECONNREFUSED']);
+});
+
+test('a repeated session request within one minute cannot send a second message',async()=>{
+ const body={event:'INIT',text:'Check duplicate prevention'},before=received.length;
+ reply=()=>peerEvent();
+ await peers.send(admin,'EXAMPLE_TLS_PEER',body);
+ await assert.rejects(peers.send(admin,'EXAMPLE_TLS_PEER',body),refused('FIN_DUPLICATE_MESSAGE',409));
+ assert.equal(received.length,before+1);
 });
 
 test('nothing is sent or kept for a connector without its certificate in place, an unknown event or a message too long',async()=>{
@@ -220,7 +229,7 @@ test('nothing is sent or kept for a connector without its certificate in place, 
 });
 
 test('a message whose sending never finished shows that its result is unknown; one being sent leaves the link as it was',async()=>{
- reply=()=>peerEvent({from:'SMPLGB2LXXX'});const ready=await peers.send(admin,'EXAMPLE_HTTPS_PEER',{event:'INIT',text:'HELLO EXAMPLE-GW02'});assert.equal(ready.link.state,'READY');
+ reply=()=>peerEvent({from:'SMPLGB2LXXX'});const ready=await peers.send(admin,'EXAMPLE_HTTPS_PEER',{event:'INIT',text:'Unfinished stream fixture'});assert.equal(ready.link.state,'READY');
  const sending=randomUUID();
  await pool.query(`INSERT INTO avis_core_v2.fin_terminal_peer_messages(message_id,profile_id,direction,message_type,event_code,status,created_by) VALUES($1,'EXAMPLE_HTTPS_PEER','OUT','admi.004.001.02','HBT','SENDING',$2)`,[sending,admin.id]);
  const meanwhile=await peers.messages(admin,'EXAMPLE_HTTPS_PEER');

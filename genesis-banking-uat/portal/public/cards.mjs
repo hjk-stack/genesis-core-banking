@@ -1,3 +1,4 @@
+import {showBankDialog} from './bank-dialog.mjs';
 import {encryptCardMessage,downloadMessage} from './card-message.mjs';
 export const cardProducts=[['VIRTUAL','Virtual'],['STANDARD_BUSINESS','Standard - Business'],['GOLD_STANDARD','Gold Card Standard'],['BLACK_VIP','Black VIP Card'],['GOLD_METAL','Gold Card Metal'],['GOLD_DIAMOND','Gold Diamond']];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -38,7 +39,7 @@ export function createCardManager({api,refresh,notice}){
   q('[data-pin]').onsubmit=e=>{e.preventDefault();const form=e.currentTarget;void action(async()=>{if(form.elements.pin.value!==form.elements.confirmation.value)throw Error('The PIN entries must match.');await api('cards/pin',{cardId,pin:form.elements.pin.value},crypto.randomUUID());if(!current())return;form.reset();form.hidden=true;notice('PIN updated');});};
   q('[data-delivery]').onclick=()=>{q('[data-encrypted]').hidden=false;q('[data-pin]').hidden=true;q('[data-encrypted] input').focus();};
   q('[data-encrypted]').onsubmit=e=>{e.preventDefault();const form=e.currentTarget;void action(async()=>{const payload=await api('cards/delivery',{cardId},crypto.randomUUID());if(!current())return;const envelope=await encryptCardMessage(payload,form.elements.password.value);if(!current())return;envelope.openWith=new URL('/card-message',location.href).href;downloadMessage(envelope,'AVISPay-card-'+cardId+'.json');form.reset();});};
-  if(!dialog.open)dialog.showModal();
+  if(!dialog.open)showBankDialog(dialog);
  }
  return {open,close:()=>close(true)};
 }

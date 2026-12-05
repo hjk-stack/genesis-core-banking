@@ -1,3 +1,4 @@
+import {showBankDialog} from './bank-dialog.mjs';
 import {createAbiqGenerator} from './abiq-generator.mjs';
 import {createCryptoWorkspace} from './crypto-workspace.mjs';
 import {readExchangeIntent} from './exchange-intent.mjs';
@@ -513,7 +514,7 @@ async function openForm(id){
  }if(id==='checkout'){addSplit();$('#add-split').onclick=addSplit;}if(id==='customerprofile')$('#action-form').elements.userId.onchange=e=>{const address=(cache.customers||[]).find(c=>String(c.user_id)===e.target.value)?.postal_address;for(const n of ['street','city','postalCode','country'])$('#action-form').elements[n].value=address?.[n]||'';};if(id==='buycrypto'||id==='sellcrypto'){
  const f=$('#action-form');f.oninput=()=>{const offer=cache.cryptooffers.find(o=>o.offer_id===f.elements.offerId.value),quantity=plainNumber(f.elements.quantity.value)||'';f.elements.unitPrice.value=offer?number(offer.unit_price):'';f.elements.total.value='';try{if(offer&&/^[0-9]{1,18}(\.[0-9]{1,18})?$/.test(quantity)){const units=s=>{const[w,d='']=s.split('.');return BigInt(w)*10n**18n+BigInt(d.padEnd(18,'0'));};const quantum=offer.fiat==='JPY'?10n**18n:10n**16n,divisor=10n**18n*quantum,n=((units(quantity)*units(offer.unit_price)+(id==='buycrypto'?divisor-1n:0n))/divisor)*quantum;const digits=n.toString().padStart(19,'0');f.elements.total.value=number(digits.slice(0,-18)+'.'+digits.slice(-18));}}catch{}};
  }else $('#action-form').oninput=null;
- $('#form-dialog').showModal();return true;
+ showBankDialog($('#form-dialog'),{modal:true});return true;
  }catch(err){
   if(current())pageError(err);
   return false;

@@ -1,3 +1,4 @@
+import {showBankDialog} from './bank-dialog.mjs';
 import {mountRollingConverterAdmin,isRollingConverterHost} from './rolling-converter-admin.mjs';
 import {mountTradingPanel} from './trading-panel.mjs';
 import {mountWalletTradingScroller} from './wallet-trading-scroller.mjs';
@@ -187,7 +188,7 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
  }
  function close(){clearTimeout(issuancePoll);stopOptic?.();stopOptic=null;rollingConverter?.close();rollingConverter=null;allowanceScroller?.close();allowanceScroller=null;epoch++;lifecycle++;receiveState=null;delegation?.remove();delegation=null;dialog?.close();dialog?.remove();dialog=null;root=null;actorKey=null;selectedNetworks.clear();activationJobs.clear();walletIssues.clear();selectionVersions.clear();}
  function error(e,element){if(element)element.textContent=e.message||'Please retry this action.';}
- function modal(title,body){receiveState=null;dialog?.remove();dialog=document.createElement('dialog');dialog.className='crypto-dialog';dialog.innerHTML=`<div class="dialog-heading"><h2>${esc(title)}</h2><button type="button" class="close" aria-label="Close">×</button></div>${body}`;document.body.append(dialog);const ownDialog=dialog;ownDialog.querySelector('.close').onclick=()=>ownDialog.close();ownDialog.addEventListener('close',()=>{ownDialog.remove();if(dialog===ownDialog){dialog=null;receiveState=null;renderWallets();}},{once:true});dialog.showModal();renderWallets();return dialog;}
+ function modal(title,body){receiveState=null;dialog?.remove();dialog=document.createElement('dialog');dialog.className='crypto-dialog';dialog.innerHTML=`<div class="dialog-heading"><h2>${esc(title)}</h2><button type="button" class="close" aria-label="Close">×</button></div>${body}`;document.body.append(dialog);const ownDialog=dialog;ownDialog.querySelector('.close').onclick=()=>ownDialog.close();ownDialog.addEventListener('close',()=>{ownDialog.remove();if(dialog===ownDialog){dialog=null;receiveState=null;renderWallets();}},{once:true});showBankDialog(dialog,{modal:true});renderWallets();return dialog;}
  function eligibleNetworks(asset){const supported=new Set((data.cryptonetworks||[]).map(n=>n.code));return (asset?.networks||[]).filter(n=>n.approved&&n.verifiedAt&&supported.has(n.network));}
  const networkName=code=>(data.cryptonetworks||[]).find(n=>n.code===code)?.name||code;
  function walletGroups(rows=data.cryptowallets){

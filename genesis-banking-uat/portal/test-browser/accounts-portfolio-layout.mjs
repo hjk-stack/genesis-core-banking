@@ -1,3 +1,4 @@
+import {servePublicAsset} from './support/public-assets.mjs';
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -60,7 +61,7 @@ before(async()=>{
    if(!input.active){terminal.requested_at=null;terminal.expires_at=null}
    return respond({terminalId:terminal.terminal_id,state:terminal.activation_state,requestedAt:terminal.requested_at,approvedAt:terminal.approved_at,expiresAt:terminal.expires_at,expiredAt:terminal.expired_at});
   }return respond({id:'fixture'});}
-  if(['/european-number.mjs','/wallet-trading-scroller.mjs','/wallet-trading-scroller.css','/approved-robot.mjs','/crypto-workspace.mjs','/rolling-converter-admin.mjs','/security-optic.mjs','/crypto-basket.mjs','/treasury-source.mjs','/trading-panel.mjs','/trading-testing.mjs','/trading-live.mjs','/index-advice.mjs','/crypto.css','/app.mjs','/open-account-register.mjs','/frontend-users.mjs','/abiq-generator.mjs','/abiq-number.mjs','/portfolio.mjs','/nostro-clearing.mjs','/custody-connections.mjs','/checkout-ip.mjs','/fin-terminal-switch.mjs','/nostro-clearing.mjs','/exchange-intent.mjs','/accounts.mjs','/cards.mjs','/payment-wizard.mjs','/card-message.mjs','/styles.css'].includes(req.url.split('?')[0])){const asset=req.url.split('?')[0];res.setHeader('content-type',asset.endsWith('.css')?'text/css':'text/javascript');return res.end(await readFile(new URL('../public'+asset,import.meta.url)));}
+  if(await servePublicAsset(req,res))return;
   res.writeHead(404);res.end();
  });
  await new Promise(r=>server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+server.address().port;browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});
@@ -213,7 +214,7 @@ for(const width of [1440,390])test('collapsible accounts show credit/debit/refer
  const page=await browser.newPage({viewport:{width,height:950}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  try{
   await page.goto(base+'/admin#accounts');await page.getByRole('heading',{name:'Account holders',exact:true}).waitFor();assert.equal(await page.locator('[data-account-row]').count(),0);
-  await page.getByRole('button',{name:'Open accounts of '+business.full_name,exact:true}).click();const holder=page.locator('.account-group-dialog');await holder.getByRole('heading',{name:business.full_name,exact:true}).waitFor();assert.equal(await holder.locator('[data-account-row="'+personal.account_id+'"]').count(),0);
+  await page.getByRole('button',{name:'Open AVISPay Core Institution accounts',exact:true}).click();const holder=page.locator('.account-group-dialog');await holder.getByRole('heading',{name:'AVISPay Core Institution',exact:true}).waitFor();assert.equal(await holder.locator('[data-account-row="'+personal.account_id+'"]').count(),0);
   assert.equal(await holder.getByRole('columnheader',{name:'ABIQ code',exact:true}).count(),0);
   for(const label of ['ABIQ IBAN','Credit','Debit','Reference'])assert.ok(await holder.getByRole('columnheader',{name:label,exact:true}).count()>0);
   const row=holder.locator('[data-account-row="'+business.account_id+'"]'),group=holder.locator('.account-group').filter({has:page.locator('[data-account-row="'+business.account_id+'"]')});

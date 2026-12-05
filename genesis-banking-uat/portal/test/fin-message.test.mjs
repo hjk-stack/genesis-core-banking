@@ -14,11 +14,13 @@ test('a complete message passes both official schemas: the header against head.0
  assert.match(xml,/^<\?xml version="1\.0" encoding="UTF-8"\?>\n<Envelope>\n  <AppHdr xmlns="urn:iso:std:iso:20022:tech:xsd:head\.001\.001\.02">/);
  assert.match(xml,/\n  <\/AppHdr>\n  <Document xmlns="urn:iso:std:iso:20022:tech:xsd:pacs\.008\.001\.08">/);
  assert.deepEqual(await validateFinMessage(xml),{valid:true,errors:[]});
- // The schemas' order and the spec's parts: the transfer's UETR, the intermediary, the ultimate parties, regulatory reporting.
+ // The schemas' order and the spec's parts: the transfer's UETR, the intermediary, the debtor and creditor, regulatory reporting.
  for(const piece of ['<BizMsgIdr>FT20261127090000','<MsgDefIdr>pacs.008.001.08</MsgDefIdr>','<SttlmMtd>CLRG</SttlmMtd>','<Cd>TGT</Cd>',
   '<UETR>9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d</UETR>','<InstrPrty>HIGH</InstrPrty>','<Cd>URGP</Cd>','<IntrBkSttlmAmt Ccy="EUR">1250000.00</IntrBkSttlmAmt>',
-  '<IntrmyAgt1>','<UltmtDbtr>','<UltmtCdtr>','<RgltryRptg>','<Cd>SCOR</Cd>','<Ref>RF18539007547034</Ref>'])assert.ok(xml.includes(piece),piece);
- const order=['<PmtId>','<PmtTpInf>','<IntrBkSttlmAmt','<IntrBkSttlmDt>','<ChrgBr>','<IntrmyAgt1>','<UltmtDbtr>','<Dbtr>','<DbtrAcct>','<DbtrAgt>','<CdtrAgt>','<Cdtr>','<CdtrAcct>','<UltmtCdtr>','<RgltryRptg>','<RmtInf>'];
+  '<IntrmyAgt1>','<RgltryRptg>','<Cd>SCOR</Cd>','<Ref>RF18539007547034</Ref>'])assert.ok(xml.includes(piece),piece);
+ const order=['<PmtId>','<PmtTpInf>','<IntrBkSttlmAmt','<IntrBkSttlmDt>','<ChrgBr>','<IntrmyAgt1>','<Dbtr>','<DbtrAcct>','<DbtrAgt>','<CdtrAgt>','<Cdtr>','<CdtrAcct>','<RgltryRptg>','<RmtInf>'];
+ assert.doesNotMatch(xml,/<UltmtDbtr>|<UltmtCdtr>/);
+ assert.ok(order.every(tag=>xml.includes(tag)));
  assert.deepEqual(order.map(tag=>xml.indexOf(tag)),[...order.map(tag=>xml.indexOf(tag))].sort((a,b)=>a-b));
 });
 
@@ -31,7 +33,9 @@ test('a Debit is a direct debit (pacs.003.001.08) under the debtor\'s mandate - 
  for(const piece of ['<MsgDefIdr>pacs.003.001.08</MsgDefIdr>','<DrctDbtTxInf>','<UETR>9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d</UETR>'])assert.ok(xml.includes(piece),piece);
  assert.match(xml,/<DrctDbtTx>\s*<MndtRltdInf>\s*<MndtId>MANDATE-EXAMPLE-0001<\/MndtId>\s*<DtOfSgntr>2026-10-01<\/DtOfSgntr>\s*<\/MndtRltdInf>\s*<\/DrctDbtTx>/);
  // The schema's own order: the creditor first, the mandate before it; the debtor after the intermediary.
- const order=['<PmtId>','<PmtTpInf>','<IntrBkSttlmAmt','<IntrBkSttlmDt>','<ChrgBr>','<DrctDbtTx>','<Cdtr>','<CdtrAcct>','<CdtrAgt>','<UltmtCdtr>','<IntrmyAgt1>','<Dbtr>','<DbtrAcct>','<DbtrAgt>','<UltmtDbtr>','<RgltryRptg>','<RmtInf>'];
+ const order=['<PmtId>','<PmtTpInf>','<IntrBkSttlmAmt','<IntrBkSttlmDt>','<ChrgBr>','<DrctDbtTx>','<Cdtr>','<CdtrAcct>','<CdtrAgt>','<IntrmyAgt1>','<Dbtr>','<DbtrAcct>','<DbtrAgt>','<RgltryRptg>','<RmtInf>'];
+ assert.doesNotMatch(xml,/<UltmtDbtr>|<UltmtCdtr>/);
+ assert.ok(order.every(tag=>xml.includes(tag)));
  assert.deepEqual(order.map(tag=>xml.indexOf(tag)),[...order.map(tag=>xml.indexOf(tag))].sort((a,b)=>a-b));
  const read=readFinMessage(xml,DOMParser);assert.equal(read.error,undefined);assert.deepEqual(read.form,normalizeForm(form));
  // Checked as a credit transfer it fails, and a credit transfer carries no mandate.
@@ -134,7 +138,7 @@ test('the message is checked whole: an envelope that does not read, or holds its
  assert.deepEqual(await validateFinMessage(xml),{valid:true,errors:[]});
 });
 
-test('no LEI: the intermediary agent and the ultimate parties carry an address, in lines of 70 as the schema has it, and it comes back whole',async()=>{
+test('no LEI: the intermediary agent, debtor and creditor carry an address, in lines of 70 as the schema has it, and it comes back whole',async()=>{
  // The bank owner: "Remove LEI register as many companies do not have LEI, instead must be address".
  const long='Example Trade Centre, Building 4, Floor 12, 1 Example Avenue, Example City EX1 1AA, United Kingdom';
  const form={...exampleForm(),intermediaryBic:'',intermediaryAddress:long},xml=buildFinMessage(form),flat=xml.replace(/\n\s*/g,'');
@@ -142,8 +146,8 @@ test('no LEI: the intermediary agent and the ultimate parties carry an address, 
  const lines=detailPieces(long,70);
  assert.ok(lines.length===2&&lines.every(line=>line.length<=70),lines.join('|'));
  assert.ok(flat.includes('<IntrmyAgt1><FinInstnId><PstlAdr>'+lines.map(line=>'<AdrLine>'+line+'</AdrLine>').join('')+'</PstlAdr></FinInstnId></IntrmyAgt1>'),flat);
- assert.ok(flat.includes('<UltmtDbtr><Nm>Example Holding AG</Nm><PstlAdr><StrtNm>Examplestrasse 2</StrtNm><PstCd>8000</PstCd><TwnNm>Example Town</TwnNm><Ctry>CH</Ctry></PstlAdr></UltmtDbtr>'),flat);
- assert.ok(flat.includes('<UltmtCdtr><Nm>Example Supplier Group</Nm><PstlAdr><StrtNm>3 Rue Exemple</StrtNm><PstCd>75000</PstCd><TwnNm>Example Ville</TwnNm><Ctry>FR</Ctry></PstlAdr></UltmtCdtr>'),flat);
+ assert.ok(flat.includes('<Dbtr><Nm>Example Debtor GmbH</Nm><PstlAdr><StrtNm>Examplestrasse 2</StrtNm><PstCd>8000</PstCd><TwnNm>Example Town</TwnNm><Ctry>CH</Ctry></PstlAdr></Dbtr>'),flat);
+ assert.ok(flat.includes('<Cdtr><Nm>Example Creditor SARL</Nm><PstlAdr><StrtNm>3 Rue Exemple</StrtNm><PstCd>75000</PstCd><TwnNm>Example Ville</TwnNm><Ctry>FR</Ctry></PstlAdr></Cdtr>'),flat);
  assert.deepEqual(await validateFinMessage(xml),{valid:true,errors:[]});
  assert.deepEqual(readFinMessage(xml,DOMParser).form,normalizeForm(form));
  // At its longest an address still fits the schema's seven lines; written over several lines, it is one line of text.

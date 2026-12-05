@@ -1,3 +1,4 @@
+import {servePublicAsset} from './support/public-assets.mjs';
 import {test, before, after} from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -18,9 +19,8 @@ before(async()=>{
     document.querySelector('#open').onclick=()=>wizard.open();
    </script>`);
   }
-  if(!['/european-number.mjs','/styles.css','/payment-wizard.mjs','/card-message.mjs'].includes(req.url)){res.writeHead(404);return res.end();}
-  res.setHeader('content-type',req.url.endsWith('.css')?'text/css':'text/javascript');
-  res.end(await readFile(new URL('../public'+req.url,import.meta.url)));
+  if(await servePublicAsset(req,res))return;
+  res.writeHead(404);res.end();
  });
  await new Promise(r=>server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+server.address().port;
  browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});

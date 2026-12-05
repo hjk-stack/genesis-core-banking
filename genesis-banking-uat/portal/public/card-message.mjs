@@ -1,3 +1,4 @@
+import {showBankDialog} from './bank-dialog.mjs';
 const encode=new TextEncoder(),decode=new TextDecoder();
 const b64=b=>btoa(String.fromCharCode(...new Uint8Array(b))),bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 async function messageKey(password,salt,usage){
@@ -24,6 +25,6 @@ export function openCardMessage(){
  dialog.innerHTML='<div class="dialog-heading"><h2>Open encrypted card</h2><button type="button" class="close" aria-label="Close encrypted card">×</button></div><form class="card-message-form"><label>Encrypted message<input name="file" type="file" accept=".json,application/json" required></label><label>Delivery password<input name="password" type="password" autocomplete="off" required></label><p class="form-error" role="alert"></p><button class="primary">Open message</button><pre class="card-delivery"></pre></form>';
  document.body.append(dialog);const close=()=>{dialog.close();dialog.remove();};dialog.querySelector('.close').onclick=close;dialog.oncancel=e=>{e.preventDefault();close();};
  dialog.querySelector('form').onsubmit=async e=>{e.preventDefault();const form=e.currentTarget,error=form.querySelector('.form-error');error.textContent='';try{const file=form.elements.file.files[0];if(!file||file.size>65536)throw new Error('Select an AVISPay encrypted card message.');const value=await decryptCardMessage(JSON.parse(await file.text()),form.elements.password.value);form.elements.password.value='';form.querySelector('pre').textContent=JSON.stringify(value,null,2);}catch(err){error.textContent=err.message;}};
- dialog.showModal();
+ showBankDialog(dialog,{modal:true});
 }
 if(typeof document!=='undefined')document.getElementById('open-encrypted-card')?.addEventListener('click',openCardMessage);

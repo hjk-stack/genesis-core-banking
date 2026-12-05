@@ -1,3 +1,4 @@
+import {showBankDialog} from './bank-dialog.mjs';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const date=value=>value&&Number.isFinite(Date.parse(value))?new Date(value).toLocaleString():'—';
 import {european} from './european-number.mjs';
@@ -284,7 +285,7 @@ export function createCheckoutIpProof({root=document,fetcher=(...args)=>fetch(..
    '<button type="button" class="close" aria-label="Close proof of payment">×</button></div><div class="ip-proof-toolbar">'+
    '<button type="button" data-ip-print disabled>Print</button><a data-ip-download hidden>Download PDF</a></div>'+
    '<p data-ip-proof-loading>Loading payment proof…</p><p class="form-error" data-ip-proof-error role="alert"></p><iframe title="Original proof of payment PDF" hidden></iframe>';
-  root.body.append(own);own.oncancel=e=>{e.preventDefault();close();};own.querySelector('.close').onclick=close;if(draftNumber)own.show();else own.showModal();
+  root.body.append(own);own.oncancel=e=>{e.preventDefault();close();};own.querySelector('.close').onclick=close;showBankDialog(own);
   const handle=own.querySelector('.ip-proof-handle'),win=root.defaultView;
   handle.onpointerdown=e=>{
    if(e.button!==0||e.target.closest('button'))return;

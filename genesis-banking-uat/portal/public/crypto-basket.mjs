@@ -1,3 +1,4 @@
+import {showBankDialog} from './bank-dialog.mjs';
 const checkout='https://avis.land/avispay/checkout?source=crypto&own=1';
 const esc=v=>String(v??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 import {european,plainNumber,FIGURE_FIELD,MONEY_FIELD} from './european-number.mjs';
@@ -63,8 +64,8 @@ export async function resumeBasketAuthorization(api,container){
   const back=()=>location.assign((store?'https://avis.land/avispay/checkout?source=wallet-payment&own=1':checkout)+'&order='+encodeURIComponent(id));panel.querySelector('[data-cancel]').onclick=back;
   if(order.status==='PAID')panel.querySelector('[role=status]').textContent='Payment received.';
   pay.onclick=async()=>{pay.disabled=true;try{await api('crypto/basket/'+(store?'store-confirm':'confirm'),{id,total:order.total,quantity:order.pay?.quantity,walletId:order.pay?.walletId});back();}catch(err){panel.querySelector('[role=status]').textContent=err.message;pay.disabled=false;}};
-  panel.showModal();
- }catch(err){panel.textContent=err.message;const close=document.createElement('button');close.textContent='Close';close.onclick=()=>panel.close();panel.append(close);panel.showModal();}
+  showBankDialog(panel,{modal:true});
+ }catch(err){panel.textContent=err.message;const close=document.createElement('button');close.textContent='Close';close.onclick=()=>panel.close();panel.append(close);showBankDialog(panel,{modal:true});}
 }
 export async function openCheckoutManagement(api){
  document.querySelector('[data-checkout-management]')?.remove();
@@ -73,7 +74,7 @@ export async function openCheckoutManagement(api){
   '<div class="checkout-manager-tools"><label>Search currencies and networks<input type="search" data-search placeholder="Search by coin, symbol or network" autocomplete="off"></label><label>Show<select data-state aria-label="Filter accepted currencies"><option value="all">All currencies</option><option value="accepted">Accepted</option><option value="available">Not selected</option></select></label></div>'+
   '<p class="checkout-manager-count" data-count aria-live="polite"></p><div class="checkout-coin-grid" data-list role="group" aria-label="Checkout currency acceptance"></div><output role="status" aria-live="polite"></output>';
  document.body.append(d);
- d.querySelector('[data-close]').onclick=()=>d.close();d.addEventListener('close',()=>d.remove(),{once:true});d.showModal();
+ d.querySelector('[data-close]').onclick=()=>d.close();d.addEventListener('close',()=>d.remove(),{once:true});showBankDialog(d);
  const out=d.querySelector('output'),list=d.querySelector('[data-list]'),filter=d.querySelector('[data-search]'),state=d.querySelector('[data-state]'),count=d.querySelector('[data-count]');
  const coinIcon=row=>{
   const code=String(row.asset||'').toUpperCase();

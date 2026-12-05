@@ -1,3 +1,4 @@
+import {showBankDialog} from './bank-dialog.mjs';
 import {buildAbiqNumber} from './abiq-number.mjs';
 
 const formatted = id => id.slice(0,14)+' '+id.slice(14);
@@ -15,7 +16,7 @@ export function createAbiqGenerator({api}) {
   dialog.querySelector('h2').textContent=title;
   dialog.querySelector('.close').onclick=close;
   dialog.oncancel=e=>{e.preventDefault();close();};
-  document.body.append(dialog); desk=dialog; dialog.showModal();
+  document.body.append(dialog); desk=dialog; showBankDialog(dialog);
   const handle=dialog.querySelector('header');
   handle.onpointerdown=e=>{
    if(e.button!==0||e.target.closest('button'))return;

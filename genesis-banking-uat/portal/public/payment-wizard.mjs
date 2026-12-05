@@ -1,3 +1,4 @@
+import {showBankDialog} from './bank-dialog.mjs';
 import {encryptCardMessage,downloadMessage} from './card-message.mjs';
 import {plainNumber} from './european-number.mjs';
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -197,7 +198,7 @@ export function createPaymentWizard({api,accounts,refresh,notice,data=()=>[],set
   };
   const localTime=date=>{const d=new Date(date.getTime()-date.getTimezoneOffset()*60000);return d.toISOString().slice(0,16);};
   els().codeStart.value=localTime(new Date());els().codeEnd.value=localTime(new Date(Date.now()+48*3600000));
-  syncOptions();syncMode();if(!dialog.open)dialog.showModal();show(0);
+  syncOptions();syncMode();if(!dialog.open)showBankDialog(dialog,{modal:true});show(0);
   if(initial.loadRows)loadSourceOptions(q('form'),initial.loadRows);
  }
  async function view(id){

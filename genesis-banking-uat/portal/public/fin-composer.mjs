@@ -47,6 +47,10 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   for(const extra of select.querySelectorAll('[data-fin-extra]'))extra.remove();
   if(![...select.options].some(option=>option.value===value)){const extra=root.createElement('option');extra.value=value;extra.textContent=value||'—';extra.dataset.finExtra='';select.append(extra);}
   select.value=value;
+  if(select===settlementSelect&&direction!=='INCOMING'&&selection.nostroAccountId){
+   const selected=[...select.options].find(item=>item.value===value&&item.dataset.nostroAccountId===selection.nostroAccountId);
+   if(selected)selected.selected=true;
+  }
  }
  // The amount is shown the European way (1.234,56); the message keeps it as 1234.56. An amount typed another way stays as it was
  // typed, red, while the message has none (take), until it is written right or another message is opened (start, open).
@@ -199,7 +203,11 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   }
   // The Settlement Account shows the NOSTRO accounts as a selector (the bank owner: "Add the settlement account the Nostro selector").
   const nostros=usable().filter(account=>account.currency===currency);
-  settlementSelect.replaceChildren(option('','—'),...nostros.map(account=>option(account.account,[account.institution,account.account,account.currency].join(' · '),account.active!==false)));
+  settlementSelect.replaceChildren(option('','—'),...nostros.map(account=>{
+   const item=option(account.account,[account.institution,account.account,account.currency].join(' · '),account.active!==false);
+   item.dataset.nostroAccountId=account.accountId;
+   return item;
+  }));
   choose(settlementSelect,form.settlementAccount??'');
  }
  // A chosen account writes the message's fields it stands for. Outgoing, the Common or Suspense account is the debtor's account
@@ -245,17 +253,18 @@ export function createFinComposer({root=document,request,view=root.defaultView||
  }
  // The settlement account is written by the NOSTRO account chosen only (the bank owner: "Nostro accounts are registered and must
  // select via the listed NOSTROS"): none chosen, what the former one wrote that still says so goes with it.
- for(const select of choices)select.addEventListener('change',()=>{
-  const name=select.dataset.finChoice;if(selection[name]===select.value)return;
-  const clear=name==='nostroAccountId'&&!select.value?unwritten(name,normalizeForm(form)):{};
-  selection={...selection,[name]:select.value};
+ function chooseAccount(name,value){
+  if(selection[name]===value)return;
+  const clear=name==='nostroAccountId'&&!value?unwritten(name,normalizeForm(form)):{};
+  selection={...selection,[name]:value};
   // The bank owner: "This must be an automatic, instant a purchase of AG or converted selected crypto" - the "+" wallet and the
   // accounts beside it are kept for the peers' transfers converted at once (src/fin-terminal.mjs, rememberIncoming).
   if(direction!=='OUTGOING')rememberIncoming();
-  const fill=select.value&&fills[name](select.value);
+  const fill=value&&fills[name](value);
   if(fill||Object.keys(clear).length){form={...form,...clear,...fill};paint();broken=null;write();}
   changed();
- });
+ }
+ for(const select of choices)select.addEventListener('change',()=>chooseAccount(select.dataset.finChoice,select.value));
  // After the form changed: in another currency, the accounts chosen in the former one are let go, and the fields they wrote
  // that still say so are emptied (review finding); a chosen account whose fields were written otherwise is let go.
  function rebind(before){
@@ -293,6 +302,15 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   const field=event.target?.dataset?.finField,value=field==='amount'?plainNumber(event.target.value)??'':event.target.value;
   // It turns red once the field is left (change), not while it is still being typed.
   if(field==='amount'){if(value||!event.target.value.trim())event.target.removeAttribute('aria-invalid');else if(event.type==='change')event.target.setAttribute('aria-invalid','true');}
+  if(event.target===settlementSelect&&direction!=='INCOMING'){
+   const item=settlementSelect.selectedOptions[0];
+   if(!registered&&item&&!item.disabled&&(item.dataset.nostroAccountId||!value)){
+    const nostro=$('[data-fin-choice="nostroAccountId"]');
+    nostro.value=item.dataset.nostroAccountId||'';
+    chooseAccount('nostroAccountId',nostro.value);
+   }
+   return;
+  }
   if(!field||form[field]===value)return;
   if(field==='messageType'){turnTo(event.target.value===PACS003?'DEBIT':direction==='DEBIT'?'OUTGOING':direction);paint();return;}
   if(event.target.tagName==='SELECT')choose(event.target,event.target.value);

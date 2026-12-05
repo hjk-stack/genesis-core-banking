@@ -1,3 +1,4 @@
+import {servePublicAsset} from './support/public-assets.mjs';
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -45,9 +46,7 @@ before(async()=>{
    if(url.pathname==='/api/frontend-users/controls'){const u=users.find(v=>v.key===body.key);Object.assign(u.controls,body);delete u.controls.key;return respond({id:body.key,key:body.key,restriction:body.restriction});}
    return respond({id:'fixture'});
   }
-  if(['/european-number.mjs','/wallet-trading-scroller.mjs','/wallet-trading-scroller.css','/approved-robot.mjs','/crypto-workspace.mjs','/rolling-converter-admin.mjs','/security-optic.mjs','/crypto-basket.mjs','/treasury-source.mjs','/trading-panel.mjs','/trading-testing.mjs','/trading-live.mjs','/index-advice.mjs','/crypto.css','/app.mjs','/open-account-register.mjs','/frontend-users.mjs','/abiq-generator.mjs','/abiq-number.mjs','/portfolio.mjs','/nostro-clearing.mjs','/custody-connections.mjs','/checkout-ip.mjs','/fin-terminal-switch.mjs','/exchange-intent.mjs','/accounts.mjs','/cards.mjs','/payment-wizard.mjs','/card-message.mjs','/styles.css'].includes(url.pathname)){
-   res.setHeader('content-type',url.pathname.endsWith('.css')?'text/css':'text/javascript');return res.end(await readFile(new URL('../public'+url.pathname,import.meta.url)));
-  }
+  if(await servePublicAsset(req,res))return;
   res.writeHead(404);res.end();
  });
  await new Promise(r=>server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+server.address().port;browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});

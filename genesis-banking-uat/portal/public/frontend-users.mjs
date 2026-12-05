@@ -1,3 +1,4 @@
+import {showBankDialog} from './bank-dialog.mjs';
 import {european,plainNumber,MONEY_FIELD} from './european-number.mjs';
 import {draggable} from './accounts.mjs';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -138,14 +139,14 @@ export function createFrontendUsers({api}){
   const title=kind==='id'?'Identity document':'Proof of address';
   // Shown as the proof-of-payment viewer shows its PDF (public/checkout-ip.mjs): the bank page lets frames, not images, load from memory.
   viewer.innerHTML=`<div class="dialog-heading"><div><h2>${esc(title)}</h2></div><button class="close" type="button" aria-label="Close ${esc(title)}">×</button></div><iframe title="${esc(title)}" src="${shown}"></iframe>`;
-  viewer.querySelector('.close').onclick=closeViewer;if(!viewer.open)viewer.showModal();
+  viewer.querySelector('.close').onclick=closeViewer;if(!viewer.open)showBankDialog(viewer);
  }
  async function open(){
   generation++;rows=new Map();query='';next=null;loading=false;
   dialog.innerHTML=`<div class="dialog-heading account-window-handle"><div><h2>Frontend users</h2><p data-fu-summary></p></div><button class="close" type="button" aria-label="Close Frontend users">×</button></div>
   <div class="frontend-users-content"><div class="fu-tools"><label class="fu-search">Search<input type="search" name="q" aria-label="Search users" autocomplete="off"></label><span data-fu-count></span><button type="button" data-fu-refresh aria-label="Refresh from avis.land">↻</button></div>
   <p class="form-error fu-error" role="alert"></p><div class="fu-list" data-fu-list role="list"></div><p class="panel-empty" data-fu-empty hidden>No users found.</p><div class="fu-more" data-fu-more></div></div>`;
-  $('.close').onclick=close;if(!dialog.open)dialog.showModal();draggable(dialog);
+  $('.close').onclick=close;if(!dialog.open)showBankDialog(dialog);draggable(dialog);
   let typing=null;$('input[name=q]').oninput=e=>{clearTimeout(typing);typing=setTimeout(()=>{query=e.target.value.trim();void load(true);},250);};
   $('[data-fu-refresh]').onclick=()=>void refresh();
   try{
