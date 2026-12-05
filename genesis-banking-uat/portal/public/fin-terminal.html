@@ -86,28 +86,26 @@
 <label><span>Debtor Name</span><input data-fin-field="debtorName" maxlength="140"></label>
 <label><span>Debtor Account</span><input class="fin-code" data-fin-field="debtorIban" maxlength="42" spellcheck="false"></label>
 <label><span>Debtor Agent BIC</span><input class="fin-code" data-fin-field="debtorAgentBic" maxlength="11" spellcheck="false"></label>
+<label><span>Street N°</span><input data-fin-field="debtorStreet" maxlength="70"></label>
+<label><span>Post Code : City</span><span class="fin-pair"><input class="fin-code" data-fin-field="debtorPlz" maxlength="16" placeholder="Post Code"><input data-fin-field="debtorCity" maxlength="35" placeholder="City"></span></label>
+<label><span>Country</span><select data-fin-field="debtorCountry"><option value="">—</option></select></label>
 </fieldset>
 <fieldset class="fin-panel"><legend>Creditor Side</legend>
 <label><span>Creditor Name</span><input data-fin-field="creditorName" maxlength="140"></label>
 <label><span>Creditor Account</span><input class="fin-code" data-fin-field="creditorIban" maxlength="42" spellcheck="false"></label>
 <label><span>Creditor Agent BIC</span><input class="fin-code" data-fin-field="creditorAgentBic" maxlength="11" spellcheck="false"></label>
+<label><span>Street N°</span><input data-fin-field="creditorStreet" maxlength="70"></label>
+<label><span>Post Code : City</span><span class="fin-pair"><input class="fin-code" data-fin-field="creditorPlz" maxlength="16" placeholder="Post Code"><input data-fin-field="creditorCity" maxlength="35" placeholder="City"></span></label>
+<label><span>Country</span><select data-fin-field="creditorCountry"><option value="">—</option></select></label>
 </fieldset>
 </div>
 <fieldset class="fin-panel fin-panel-wide" data-fin-mandate hidden><legend>Direct Debit Mandate</legend>
 <label><span>Mandate ID</span><input class="fin-code" data-fin-field="mandateId" maxlength="35" spellcheck="false"></label>
 <label><span>Date of Signature</span><input class="fin-code" data-fin-field="mandateSignatureDate" maxlength="10" placeholder="YYYY-MM-DD" spellcheck="false"></label>
 </fieldset>
-<fieldset class="fin-panel fin-panel-wide"><legend>Intermediary Agent &amp; Ultimate Parties</legend>
+<fieldset class="fin-panel fin-panel-wide"><legend>Intermediary Agent</legend>
 <label><span>Intermediary Agent BIC</span><input class="fin-code" data-fin-field="intermediaryBic" maxlength="11" spellcheck="false"></label>
 <label><span>Intermediary Agent Address</span><input data-fin-field="intermediaryAddress" maxlength="140"></label>
-<label><span>Ultimate Debtor Name</span><input data-fin-field="ultimateDebtorName" maxlength="140"></label>
-<label><span>Ultimate Debtor Street</span><input data-fin-field="ultimateDebtorStreet" maxlength="70"></label>
-<label><span>City / PLZ</span><span class="fin-pair"><input data-fin-field="ultimateDebtorCity" maxlength="35" placeholder="City"><input data-fin-field="ultimateDebtorPlz" maxlength="16" placeholder="PLZ"></span></label>
-<label><span>Country</span><select data-fin-field="ultimateDebtorCountry"><option value="">—</option></select></label>
-<label><span>Ultimate Creditor Name</span><input data-fin-field="ultimateCreditorName" maxlength="140"></label>
-<label><span>Ultimate Creditor Street</span><input data-fin-field="ultimateCreditorStreet" maxlength="70"></label>
-<label><span>City / PLZ</span><span class="fin-pair"><input data-fin-field="ultimateCreditorCity" maxlength="35" placeholder="City"><input data-fin-field="ultimateCreditorPlz" maxlength="16" placeholder="PLZ"></span></label>
-<label><span>Country</span><select data-fin-field="ultimateCreditorCountry"><option value="">—</option></select></label>
 </fieldset>
 <div class="fin-row">
 <fieldset class="fin-panel"><legend>Remittance Information</legend>

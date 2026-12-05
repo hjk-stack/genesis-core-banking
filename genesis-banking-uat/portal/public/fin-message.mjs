@@ -14,18 +14,18 @@ export const CHARGE_BEARERS=['SHAR','DEBT','CRED','SLEV'];
 // The debtor's and the creditor's accounts keep their former field names (debtorIban, creditorIban): an IBAN or any other account
 // number (normalizeForm). The bank owner: "Remove LEI register as many companies do not have LEI, instead must be address".
 export const FIELDS=Object.freeze(['messageType','businessMessageId','createdAt','senderBic','receiverBic','uetr','endToEndId','priority',
- 'currency','amount','valueDate','chargeBearer','settlement','settlementAccount','debtorName','debtorIban','debtorAgentBic','creditorName','creditorIban',
- 'creditorAgentBic','intermediaryBic','intermediaryAddress','ultimateDebtorName','ultimateDebtorStreet','ultimateDebtorCity',
- 'ultimateDebtorPlz','ultimateDebtorCountry','ultimateCreditorName','ultimateCreditorStreet','ultimateCreditorCity',
- 'ultimateCreditorPlz','ultimateCreditorCountry','structuredReference','unstructuredRemittance','regulatoryCountry','regulatoryCode','regulatoryDetails',
+ 'currency','amount','valueDate','chargeBearer','settlement','settlementAccount','debtorName','debtorIban','debtorAgentBic',
+ 'debtorStreet','debtorCity','debtorPlz','debtorCountry','creditorName','creditorIban',
+ 'creditorAgentBic','creditorStreet','creditorCity','creditorPlz','creditorCountry',
+ 'intermediaryBic','intermediaryAddress','structuredReference','unstructuredRemittance','regulatoryCountry','regulatoryCode','regulatoryDetails',
  'mandateId','mandateSignatureDate']);
 // The longest each field may be: its element's own limit, the details ten Inf elements of 35, an address 140 characters in lines
 // of at most 70 (AdrLine).
 export const LIMITS=Object.freeze({messageType:15,businessMessageId:35,createdAt:35,senderBic:11,receiverBic:11,uetr:36,endToEndId:35,
- priority:9,currency:3,amount:25,valueDate:10,chargeBearer:4,settlement:8,settlementAccount:34,debtorName:140,debtorIban:34,debtorAgentBic:11,creditorName:140,
- creditorIban:34,creditorAgentBic:11,intermediaryBic:11,intermediaryAddress:140,ultimateDebtorName:140,ultimateDebtorStreet:70,ultimateDebtorCity:35,
- ultimateDebtorPlz:16,ultimateDebtorCountry:2,ultimateCreditorName:140,ultimateCreditorStreet:70,ultimateCreditorCity:35,
- ultimateCreditorPlz:16,ultimateCreditorCountry:2,structuredReference:35,unstructuredRemittance:140,regulatoryCountry:2,regulatoryCode:10,regulatoryDetails:359,
+ priority:9,currency:3,amount:25,valueDate:10,chargeBearer:4,settlement:8,settlementAccount:34,debtorName:140,debtorIban:34,debtorAgentBic:11,
+ debtorStreet:70,debtorCity:35,debtorPlz:16,debtorCountry:2,creditorName:140,
+ creditorIban:34,creditorAgentBic:11,creditorStreet:70,creditorCity:35,creditorPlz:16,creditorCountry:2,
+ intermediaryBic:11,intermediaryAddress:140,structuredReference:35,unstructuredRemittance:140,regulatoryCountry:2,regulatoryCode:10,regulatoryDetails:359,
  mandateId:35,mandateSignatureDate:10});
 // The Authority Country's two selectors (the bank owner: "Authority Country both fields must be selectors"): every country by its
 // ISO 3166 code (and Kosovo's XK, as banks use it), and the reporting codes of the bank owner's list.
@@ -53,8 +53,8 @@ export function blankForm(now=new Date()){
 }
 // Every field as text, trimmed; the details and the addresses with single spaces, as the XML gives them back; codes written as
 // their schema has them - BICs in capitals without spaces, the UETR in small letters.
-const CODES=new Set(['senderBic','receiverBic','debtorAgentBic','creditorAgentBic','intermediaryBic','currency','regulatoryCountry','ultimateDebtorCountry','ultimateCreditorCountry']);
-const TEXTS=new Set(['regulatoryDetails','intermediaryAddress','ultimateDebtorStreet','ultimateCreditorStreet']);
+const CODES=new Set(['senderBic','receiverBic','debtorAgentBic','creditorAgentBic','intermediaryBic','currency','regulatoryCountry','debtorCountry','creditorCountry']);
+const TEXTS=new Set(['regulatoryDetails','intermediaryAddress','debtorStreet','creditorStreet']);
 // An account - the settlement account (a NOSTRO), the debtor's and the creditor's - is an IBAN when it is one, in capitals without
 // spaces (an IBAN is often written in groups of four), else the bank's own account number as it was written. The bank owner: "IBAN is
 // only an option most banks have not IBAN numbers. Accept all account numbers".
@@ -115,19 +115,19 @@ export function buildFinMessage(input){
  const identification=node('PmtId',[node('EndToEndId',f.endToEndId),node('UETR',f.uetr)]);
  const type=optional('PmtTpInf',[optional('InstrPrty',priority),optional('SvcLvl',[optional('Cd',serviceLevel)])]);
  const amount=[node('IntrBkSttlmAmt',f.amount,{attrs:{Ccy:f.currency}}),node('IntrBkSttlmDt',f.valueDate),node('ChrgBr',f.chargeBearer)];
- const debtor=[node('Dbtr',[node('Nm',f.debtorName)]),node('DbtrAcct',[accountId(f.debtorIban)]),agent('DbtrAgt',f.debtorAgentBic)];
- const creditor=[node('Cdtr',[node('Nm',f.creditorName)]),node('CdtrAcct',[accountId(f.creditorIban)])];
+ const debtorAddr=(f.debtorStreet||f.debtorCity||f.debtorPlz||f.debtorCountry)?node('PstlAdr',[optional('StrtNm',f.debtorStreet),optional('PstCd',f.debtorPlz),optional('TwnNm',f.debtorCity),optional('Ctry',f.debtorCountry)],{optional:true}):null;
+ const creditorAddr=(f.creditorStreet||f.creditorCity||f.creditorPlz||f.creditorCountry)?node('PstlAdr',[optional('StrtNm',f.creditorStreet),optional('PstCd',f.creditorPlz),optional('TwnNm',f.creditorCity),optional('Ctry',f.creditorCountry)],{optional:true}):null;
+ const debtor=[node('Dbtr',[node('Nm',f.debtorName),debtorAddr]),node('DbtrAcct',[accountId(f.debtorIban)]),agent('DbtrAgt',f.debtorAgentBic)];
+ const creditor=[node('Cdtr',[node('Nm',f.creditorName),creditorAddr]),node('CdtrAcct',[accountId(f.creditorIban)])];
  const intermediary=agent('IntrmyAgt1',f.intermediaryBic,f.intermediaryAddress,true);
- const [ultimateDebtor,ultimateCreditor]=[structuredParty('UltmtDbtr',f.ultimateDebtorName,f.ultimateDebtorStreet,f.ultimateDebtorCity,f.ultimateDebtorPlz,f.ultimateDebtorCountry),
-  structuredParty('UltmtCdtr',f.ultimateCreditorName,f.ultimateCreditorStreet,f.ultimateCreditorCity,f.ultimateCreditorPlz,f.ultimateCreditorCountry)];
  const tail=[optional('RgltryRptg',[optional('Authrty',[optional('Ctry',f.regulatoryCountry)]),optional('Dtls',[optional('Cd',f.regulatoryCode),...detailPieces(f.regulatoryDetails).map(piece=>node('Inf',piece))])]),
   optional('RmtInf',[optional('Ustrd',f.unstructuredRemittance),optional('Strd',[optional('CdtrRefInf',f.structuredReference&&[node('Tp',[node('CdOrPrtry',[node('Cd','SCOR')])]),node('Ref',f.structuredReference)])])])];
  // The same parts in each message's own order (schemas/): a direct debit names the creditor first, with the mandate before it.
  const debit=f.messageType===PACS003;
  const transfer=debit
   ?node('DrctDbtTxInf',[identification,type,...amount,node('DrctDbtTx',[node('MndtRltdInf',[node('MndtId',f.mandateId),node('DtOfSgntr',f.mandateSignatureDate)])]),
-   ...creditor,agent('CdtrAgt',f.creditorAgentBic),ultimateCreditor,intermediary,...debtor,ultimateDebtor,...tail])
-  :node('CdtTrfTxInf',[identification,type,...amount,intermediary,ultimateDebtor,...debtor,agent('CdtrAgt',f.creditorAgentBic),...creditor,ultimateCreditor,...tail]);
+   ...creditor,agent('CdtrAgt',f.creditorAgentBic),intermediary,...debtor,...tail])
+  :node('CdtTrfTxInf',[identification,type,...amount,intermediary,...debtor,agent('CdtrAgt',f.creditorAgentBic),...creditor,...tail]);
  const document=node('Document',[node(debit?'FIToFICstmrDrctDbt':'FIToFICstmrCdtTrf',[
   node('GrpHdr',[node('MsgId',f.businessMessageId),node('CreDtTm',f.createdAt),node('NbOfTxs','1'),
    node('SttlmInf',[node('SttlmMtd',method),optional('SttlmAcct',f.settlementAccount&&[accountId(f.settlementAccount)]),optional('ClrSys',[optional('Cd',clearing)])]),
@@ -162,14 +162,16 @@ export function readFinMessage(xml,DOMParserImpl=globalThis.DOMParser){
   settlement:pick(SETTLEMENTS,value(group,'SttlmInf','SttlmMtd'),value(group,'SttlmInf','ClrSys','Cd'))||value(group,'SttlmInf','SttlmMtd'),
   settlementAccount:account(at(group,'SttlmInf','SttlmAcct')),
   debtorName:value(tx,'Dbtr','Nm'),debtorIban:account(at(tx,'DbtrAcct')),debtorAgentBic:value(tx,'DbtrAgt','FinInstnId','BICFI'),
+  debtorStreet:value(tx,'Dbtr','PstlAdr','StrtNm')||value(tx,'UltmtDbtr','PstlAdr','StrtNm')||pieces(at(tx,'UltmtDbtr','PstlAdr'),'AdrLine'),
+  debtorCity:value(tx,'Dbtr','PstlAdr','TwnNm')||value(tx,'UltmtDbtr','PstlAdr','TwnNm'),
+  debtorPlz:value(tx,'Dbtr','PstlAdr','PstCd')||value(tx,'UltmtDbtr','PstlAdr','PstCd'),
+  debtorCountry:value(tx,'Dbtr','PstlAdr','Ctry')||value(tx,'UltmtDbtr','PstlAdr','Ctry'),
   creditorName:value(tx,'Cdtr','Nm'),creditorIban:account(at(tx,'CdtrAcct')),creditorAgentBic:value(tx,'CdtrAgt','FinInstnId','BICFI'),
+  creditorStreet:value(tx,'Cdtr','PstlAdr','StrtNm')||value(tx,'UltmtCdtr','PstlAdr','StrtNm')||pieces(at(tx,'UltmtCdtr','PstlAdr'),'AdrLine'),
+  creditorCity:value(tx,'Cdtr','PstlAdr','TwnNm')||value(tx,'UltmtCdtr','PstlAdr','TwnNm'),
+  creditorPlz:value(tx,'Cdtr','PstlAdr','PstCd')||value(tx,'UltmtCdtr','PstlAdr','PstCd'),
+  creditorCountry:value(tx,'Cdtr','PstlAdr','Ctry')||value(tx,'UltmtCdtr','PstlAdr','Ctry'),
   intermediaryBic:value(tx,'IntrmyAgt1','FinInstnId','BICFI'),intermediaryAddress:pieces(at(tx,'IntrmyAgt1','FinInstnId','PstlAdr'),'AdrLine'),
-  ultimateDebtorName:value(tx,'UltmtDbtr','Nm'),ultimateDebtorStreet:value(tx,'UltmtDbtr','PstlAdr','StrtNm')||pieces(at(tx,'UltmtDbtr','PstlAdr'),'AdrLine'),
-  ultimateDebtorCity:value(tx,'UltmtDbtr','PstlAdr','TwnNm'),ultimateDebtorPlz:value(tx,'UltmtDbtr','PstlAdr','PstCd'),
-  ultimateDebtorCountry:value(tx,'UltmtDbtr','PstlAdr','Ctry'),
-  ultimateCreditorName:value(tx,'UltmtCdtr','Nm'),ultimateCreditorStreet:value(tx,'UltmtCdtr','PstlAdr','StrtNm')||pieces(at(tx,'UltmtCdtr','PstlAdr'),'AdrLine'),
-  ultimateCreditorCity:value(tx,'UltmtCdtr','PstlAdr','TwnNm'),ultimateCreditorPlz:value(tx,'UltmtCdtr','PstlAdr','PstCd'),
-  ultimateCreditorCountry:value(tx,'UltmtCdtr','PstlAdr','Ctry'),
   structuredReference:value(tx,'RmtInf','Strd','CdtrRefInf','Ref'),unstructuredRemittance:value(tx,'RmtInf','Ustrd'),
   regulatoryCountry:value(tx,'RgltryRptg','Authrty','Ctry'),regulatoryCode:value(details,'Cd'),regulatoryDetails:pieces(details,'Inf'),
   mandateId:value(tx,'DrctDbtTx','MndtRltdInf','MndtId'),mandateSignatureDate:value(tx,'DrctDbtTx','MndtRltdInf','DtOfSgntr'),
