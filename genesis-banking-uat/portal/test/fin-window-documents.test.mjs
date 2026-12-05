@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {setImmediate as tick} from 'node:timers/promises';
-import {createFinTerminalSwitch, BANK_ORIGIN, nativeHost, openNative, ownedTerminal, pdfId, terminalPresence, SESSION_CHANNEL} from '../public/fin-terminal-switch.mjs';
+import {createFinTerminalSwitch, finTerminalControls, BANK_ORIGIN, nativeHost, openNative, ownedTerminal, pdfId, terminalPresence, SESSION_CHANNEL} from '../public/fin-terminal-switch.mjs';
 import {openPdfWindow, startPdfWindow} from '../public/fin-pdf-window.mjs';
 
 function environment() {
@@ -70,6 +70,72 @@ test('a regular tab, an iframe and another origin cannot open protected windows'
   assert.equal(nativeHost(child),null);
   assert.throws(()=>openNative(e.windowAt('https://avis.land/'),'test'));
   assert.equal(e.requests.length,0);
+});
+
+function ipadPayments() {
+  const env = environment(), view = env.windowAt('/?checkout=private#payments');
+  delete view.avisDesktop;
+  view.navigator = {platform:'MacIntel', maxTouchPoints:5, userAgent:'Mozilla/5.0 (Macintosh)'};
+  const sent = [], link = {}, error = {};
+  view.location.assign = url => sent.push(url);
+  const root = {defaultView:view, matches:()=>true, querySelector:selector =>
+    selector === '[data-fin-ipad-launch]' ? link : selector === '[data-fin-terminal-error]' ? error : null};
+  return {view, sent, link, error, desk:createFinTerminalSwitch({root, windowApi:view})};
+}
+
+test('iPad Payments opens the allowlisted terminal scene and leaves the desk in place', async () => {
+  const {view, sent, link, desk} = ipadPayments();
+  const markup = finTerminalControls(view);
+  assert.match(markup, /<a [^>]*href="\/fin-terminal"[^>]*data-fin-ipad-launch/);
+  assert.doesNotMatch(markup, /role="switch"/);
+  desk.bind();
+  let intercepted = 0;
+  const click = {button:0, preventDefault(){intercepted++;}};
+  link.onclick(click);
+  link.onclick(click);
+  assert.equal(intercepted, 2);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0], sent[1]);
+  const launch = new URL(sent[0]);
+  assert.equal(launch.protocol, 'avisland:');
+  assert.equal(launch.host, 'window');
+  assert.deepEqual([...launch.searchParams], [['path', BANK_ORIGIN+'/fin-terminal'], ['name','avis-fin-terminal']]);
+  assert.equal(view.location.search, '?checkout=private');
+  assert.equal(view.location.hash, '#payments');
+  assert.equal(link['aria-checked'], undefined);
+  link.onclick({...click, metaKey:true});
+  assert.equal(intercepted, 2, 'Chrome can use the regular HTTPS link');
+});
+
+test('the existing iPad app bridge opens the same service without a second app handoff', async () => {
+  const {view, sent, error, desk} = ipadPayments();
+  const opened = [];
+  view.webkit = {messageHandlers:{avisDesk:{postMessage(){}}}};
+  view.avisDesktop = {openWindow(url, options){opened.push([url,options.name]);return true;}};
+  assert.equal(nativeHost(view),null);
+  desk.bind();
+  await desk.open();
+  assert.deepEqual(opened, [[BANK_ORIGIN+'/fin-terminal', 'avis-fin-terminal']]);
+  assert.deepEqual(sent, []);
+  view.avisDesktop.openWindow=()=>false;
+  await desk.open();
+  assert.match(error.textContent,/declined/);
+});
+
+test('the iPad launcher stays on the top-level bank origin and recognises iPad mobile mode', () => {
+  const {view} = ipadPayments();
+  view.navigator = {userAgent:'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X)'};
+  assert.match(finTerminalControls(view),/data-fin-ipad-launch/);
+  view.top = {};
+  assert.doesNotMatch(finTerminalControls(view),/data-fin-ipad-launch/);
+  view.top = view;
+  view.location = new URL('https://example.test/');
+  assert.doesNotMatch(finTerminalControls(view),/data-fin-ipad-launch/);
+  view.location = new URL(BANK_ORIGIN);
+  view.navigator = {platform:'MacIntel',maxTouchPoints:0};
+  assert.doesNotMatch(finTerminalControls(view),/data-fin-ipad-launch/);
+  view.navigator = {userAgent:'iPhone',maxTouchPoints:5};
+  assert.doesNotMatch(finTerminalControls(view),/data-fin-ipad-launch/);
 });
 test('existing tab, unsigned child marker and PDF child cannot announce a terminal', () => {
   const e=environment();
