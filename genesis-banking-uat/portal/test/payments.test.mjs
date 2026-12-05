@@ -29,14 +29,15 @@ test('ISO 20022 messages validate against official XSD and reject altered or uns
  for(const value of [xml.replace('<NbOfTxs>1','<NbOfTxs>2'),xml.replace('<IntrBkSttlmAmt','<WrongAmount'),xml.replace('</Document>','<!DOCTYPE x></Document>')])await assert.rejects(readIso20022(value));
  await assert.rejects(buildPacs008(message({amount:'1.0000001'})),/INVALID_AMOUNT/);
  const full=message({settlement:'CLRG/TGT',priority:'HIGH/URGP',chargeBearer:'DEBT',valueDate:'2026-12-04',
-  debtorAgentBic:'DEUTDEFFXXX',intermediaryBic:'COBADEFFXXX',ultimateDebtorName:'Ultimate Sender GmbH',
-  ultimateCreditorName:'Ultimate Receiver Ltd',structuredReference:'RF18539007547034',
+  debtorAgentBic:'DEUTDEFFXXX',intermediaryBic:'COBADEFFXXX',debtorStreet:'Musterstrasse 1',debtorCity:'Zurich',debtorPlz:'8001',debtorCountry:'CH',
+  creditorStreet:'2 Rue Exemple',creditorCity:'Paris',creditorPlz:'75001',creditorCountry:'FR',structuredReference:'RF18539007547034',
   regulatoryCountry:'DE',regulatoryCode:'CRED',regulatoryDetails:'Cross-border reporting'});
  const fullXml=await buildPacs008(full),parsed=await readIso20022(fullXml);
  assert.equal(parsed.settlement,'CLRG/TGT');assert.equal(parsed.priority,'HIGH/URGP');
  assert.equal(parsed.chargeBearer,'DEBT');assert.equal(parsed.valueDate,'2026-12-04');
  assert.equal(parsed.debtorAgentBic,'DEUTDEFFXXX');assert.equal(parsed.intermediaryBic,'COBADEFFXXX');
- assert.equal(parsed.ultimateDebtorName,'Ultimate Sender GmbH');assert.equal(parsed.ultimateCreditorName,'Ultimate Receiver Ltd');
+ assert.equal(parsed.debtorStreet,'Musterstrasse 1');assert.equal(parsed.debtorCity,'Zurich');assert.equal(parsed.debtorPlz,'8001');assert.equal(parsed.debtorCountry,'CH');
+ assert.equal(parsed.creditorStreet,'2 Rue Exemple');assert.equal(parsed.creditorCity,'Paris');assert.equal(parsed.creditorPlz,'75001');assert.equal(parsed.creditorCountry,'FR');
  assert.equal(parsed.structuredReference,'RF18539007547034');assert.equal(parsed.regulatoryCountry,'DE');
  assert.equal(parsed.regulatoryCode,'CRED');assert.equal(parsed.regulatoryDetails,'Cross-border reporting');
  assert.equal(parsed.businessMessageId,parsed.messageId);assert.equal(parsed.creditorAgentBic,parsed.creditorBic);

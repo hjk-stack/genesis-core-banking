@@ -43,16 +43,16 @@ test('a Debit is a direct debit (pacs.003.001.08) under the debtor\'s mandate - 
 
 test('optional parts left empty are left out, and the message still passes both schemas',async()=>{
  const form={...exampleForm()};
- for(const field of ['intermediaryBic','intermediaryAddress','ultimateDebtorName','ultimateDebtorStreet','ultimateDebtorCity','ultimateDebtorPlz','ultimateDebtorCountry','ultimateCreditorName','ultimateCreditorStreet','ultimateCreditorCity','ultimateCreditorPlz','ultimateCreditorCountry','structuredReference','unstructuredRemittance','regulatoryCountry','regulatoryCode','regulatoryDetails'])form[field]='';
+ for(const field of ['intermediaryBic','intermediaryAddress','debtorStreet','debtorCity','debtorPlz','debtorCountry','creditorStreet','creditorCity','creditorPlz','creditorCountry','structuredReference','unstructuredRemittance','regulatoryCountry','regulatoryCode','regulatoryDetails'])form[field]='';
  for(const [settlement,method] of [['INDA','INDA'],['INGA','INGA']]){
   const xml=buildFinMessage({...form,settlement,priority:'NORM/NURG'});
   assert.equal((await validateFinMessage(xml)).valid,true,settlement);
-  assert.ok(xml.includes('<SttlmMtd>'+method+'</SttlmMtd>'));assert.doesNotMatch(xml,/<ClrSys>|<IntrmyAgt1>|<UltmtDbtr>|<UltmtCdtr>|<RgltryRptg>|<RmtInf>/);
+  assert.ok(xml.includes('<SttlmMtd>'+method+'</SttlmMtd>'));assert.doesNotMatch(xml,/<ClrSys>|<IntrmyAgt1>|<UltmtDbtr>|<UltmtCdtr>|<PstlAdr>|<RgltryRptg>|<RmtInf>/);
  }
 });
 
 test('the XML read back gives the same form: the form and the XML are kept in step both ways',()=>{
- for(const form of [exampleForm(),{...exampleForm(),settlement:'INGA',priority:'NORM/NURG',intermediaryBic:'',ultimateCreditorName:''}]){
+ for(const form of [exampleForm(),{...exampleForm(),settlement:'INGA',priority:'NORM/NURG',intermediaryBic:'',creditorStreet:'',creditorCity:'',creditorPlz:'',creditorCountry:''}]){
   const read=readFinMessage(buildFinMessage(form),DOMParser);
   assert.equal(read.error,undefined);assert.deepEqual(read.form,normalizeForm(form));
  }
@@ -150,7 +150,7 @@ test('no LEI: the intermediary agent and the ultimate parties carry an address, 
  const longest='Word '.repeat(28).trim();
  assert.equal(longest.length,LIMITS.intermediaryAddress-1);
  assert.equal((await validateFinMessage(buildFinMessage({...exampleForm(),intermediaryAddress:longest}))).valid,true);
- assert.equal(normalizeForm({ultimateDebtorStreet:' 2 Example Road \n Example Town '}).ultimateDebtorStreet,'2 Example Road Example Town');
+ assert.equal(normalizeForm({debtorStreet:' 2 Example Road \n Example Town '}).debtorStreet,'2 Example Road Example Town');
  assert.equal(FIELDS.some(field=>/Lei$/.test(field)),false);
 });
 

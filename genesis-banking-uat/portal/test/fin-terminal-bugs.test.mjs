@@ -10,7 +10,7 @@ describe('transactionSlip omits NOSTRO-clearing text',()=>{
   debtorAgentBic:'ABIQCHZZ',creditorAgentBic:'TESTUS33',chargeBearer:'SHAR',priority:'HIGH/URGP',
   settlement:'CLRG/TGT',settlementAccount:'',createdAt:'',structuredReference:'',unstructuredRemittance:'Test',
   regulatoryCountry:'',regulatoryCode:'',regulatoryDetails:'',intermediaryBic:'',intermediaryAddress:'',
-  ultimateDebtorName:'',ultimateDebtorStreet:'',ultimateDebtorCity:'',ultimateDebtorPlz:'',ultimateDebtorCountry:'',ultimateCreditorName:'',ultimateCreditorStreet:'',ultimateCreditorCity:'',ultimateCreditorPlz:'',ultimateCreditorCountry:'',
+  debtorStreet:'',debtorCity:'',debtorPlz:'',debtorCountry:'',creditorStreet:'',creditorCity:'',creditorPlz:'',creditorCountry:'',
   mandateId:'',mandateSignatureDate:''};
 
  it('booking section has no "NOSTRO clearing" line',()=>{
@@ -165,7 +165,7 @@ describe('Transaction numbering shows on slip and listing',()=>{
    debtorAgentBic:'ABIQCHZZ',creditorAgentBic:'TESTUS33',chargeBearer:'SHAR',priority:'HIGH/URGP',
    settlement:'CLRG/TGT',settlementAccount:'',createdAt:'',structuredReference:'',unstructuredRemittance:'Test',
    regulatoryCountry:'',regulatoryCode:'',regulatoryDetails:'',intermediaryBic:'',intermediaryAddress:'',
-   ultimateDebtorName:'',ultimateDebtorStreet:'',ultimateDebtorCity:'',ultimateDebtorPlz:'',ultimateDebtorCountry:'',ultimateCreditorName:'',ultimateCreditorStreet:'',ultimateCreditorCity:'',ultimateCreditorPlz:'',ultimateCreditorCountry:'',
+   debtorStreet:'',debtorCity:'',debtorPlz:'',debtorCountry:'',creditorStreet:'',creditorCity:'',creditorPlz:'',creditorCountry:'',
    mandateId:'',mandateSignatureDate:''};
   const {pdf}=transactionSlip({form,direction:'OUTGOING',status:'Transacted',number:'0000000042'});
   assert.ok(pdf.length>0,'slip PDF must not be empty');
@@ -177,7 +177,7 @@ describe('Transaction numbering shows on slip and listing',()=>{
    debtorAgentBic:'ABIQCHZZ',creditorAgentBic:'TESTUS33',chargeBearer:'SHAR',priority:'HIGH/URGP',
    settlement:'CLRG/TGT',settlementAccount:'',createdAt:'',structuredReference:'',unstructuredRemittance:'Test',
    regulatoryCountry:'',regulatoryCode:'',regulatoryDetails:'',intermediaryBic:'',intermediaryAddress:'',
-   ultimateDebtorName:'',ultimateDebtorStreet:'',ultimateDebtorCity:'',ultimateDebtorPlz:'',ultimateDebtorCountry:'',ultimateCreditorName:'',ultimateCreditorStreet:'',ultimateCreditorCity:'',ultimateCreditorPlz:'',ultimateCreditorCountry:'',
+   debtorStreet:'',debtorCity:'',debtorPlz:'',debtorCountry:'',creditorStreet:'',creditorCity:'',creditorPlz:'',creditorCountry:'',
    mandateId:'',mandateSignatureDate:''};
   const {pdf}=transactionSlip({form,direction:'OUTGOING',status:'PROOF - not booked'});
   assert.ok(pdf.length>0,'proof PDF must not be empty');

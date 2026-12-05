@@ -7,10 +7,10 @@ export const exampleForm=()=>({...blankForm(new Date('2026-11-27T09:00:00Z')),ue
  senderBic:'EXMPDEFFXXX',receiverBic:'SMPLFRPPXXX',amount:'1250000.00',valueDate:'2026-11-27',
  debtorName:'Example Debtor GmbH',debtorIban:exampleIban('DE','000000000001234567'),debtorAgentBic:'EXMPDEFFXXX',
  creditorName:'Example Creditor SARL',creditorIban:exampleIban('FR','00000000000000000000123'),creditorAgentBic:'SMPLFRPPXXX',
- intermediaryBic:'INTMGB2LXXX',intermediaryAddress:'1 Example Street, Example City EX1 1AA, United Kingdom',ultimateDebtorName:'Example Holding AG',
- ultimateDebtorStreet:'Examplestrasse 2',ultimateDebtorCity:'Example Town',ultimateDebtorPlz:'8000',ultimateDebtorCountry:'CH',
- ultimateCreditorName:'Example Supplier Group',ultimateCreditorStreet:'3 Rue Exemple',ultimateCreditorCity:'Example Ville',
- ultimateCreditorPlz:'75000',ultimateCreditorCountry:'FR',structuredReference:'RF18539007547034',
+ intermediaryBic:'INTMGB2LXXX',intermediaryAddress:'1 Example Street, Example City EX1 1AA, United Kingdom',
+ debtorStreet:'Examplestrasse 2',debtorCity:'Example Town',debtorPlz:'8000',debtorCountry:'CH',
+ creditorStreet:'3 Rue Exemple',creditorCity:'Example Ville',
+ creditorPlz:'75000',creditorCountry:'FR',structuredReference:'RF18539007547034',
  unstructuredRemittance:'Invoice EX-2026-0001',regulatoryCountry:'DE',regulatoryCode:'GDDS',
  regulatoryDetails:'Goods payment for industrial equipment, non-military use, licence EX-2201'});
 // An administrator the bank owner gave FinTerminal access in avis.land's User access management, as avis.land's admission answer
