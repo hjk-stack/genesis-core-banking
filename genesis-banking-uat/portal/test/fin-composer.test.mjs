@@ -182,8 +182,8 @@ test('Validate XML: the official schemas\' findings, and a field\'s own finding 
 test('addresses instead of LEIs, any account number, and the Authority Country\'s two selectors: every country and the 26 reporting codes',async()=>{
  const page=await composer();try{
   const label=name=>page.field(name).closest('label').querySelector('span').textContent;
-  assert.deepEqual(['debtorIban','creditorIban','intermediaryAddress','ultimateDebtorAddress','ultimateCreditorAddress'].map(label),
-   ['Debtor Account','Creditor Account','Intermediary Agent Address','Ultimate Debtor Address','Ultimate Creditor Address']);
+  assert.deepEqual(['debtorIban','creditorIban','intermediaryAddress','ultimateDebtorStreet','ultimateCreditorStreet'].map(label),
+   ['Debtor Account','Creditor Account','Intermediary Agent Address','Ultimate Debtor Street','Ultimate Creditor Street']);
   assert.equal(page.doc.querySelector('[data-fin-field$="Lei"]'),null);
   const country=page.field('regulatoryCountry'),code=page.field('regulatoryCode');
   assert.deepEqual([country.tagName,code.tagName,country.options.length,code.options.length],['SELECT','SELECT',251,27]);

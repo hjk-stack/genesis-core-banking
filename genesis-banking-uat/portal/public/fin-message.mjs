@@ -15,15 +15,17 @@ export const CHARGE_BEARERS=['SHAR','DEBT','CRED','SLEV'];
 // number (normalizeForm). The bank owner: "Remove LEI register as many companies do not have LEI, instead must be address".
 export const FIELDS=Object.freeze(['messageType','businessMessageId','createdAt','senderBic','receiverBic','uetr','endToEndId','priority',
  'currency','amount','valueDate','chargeBearer','settlement','settlementAccount','debtorName','debtorIban','debtorAgentBic','creditorName','creditorIban',
- 'creditorAgentBic','intermediaryBic','intermediaryAddress','ultimateDebtorName','ultimateDebtorAddress','ultimateCreditorName',
- 'ultimateCreditorAddress','structuredReference','unstructuredRemittance','regulatoryCountry','regulatoryCode','regulatoryDetails',
+ 'creditorAgentBic','intermediaryBic','intermediaryAddress','ultimateDebtorName','ultimateDebtorStreet','ultimateDebtorCity',
+ 'ultimateDebtorPlz','ultimateDebtorCountry','ultimateCreditorName','ultimateCreditorStreet','ultimateCreditorCity',
+ 'ultimateCreditorPlz','ultimateCreditorCountry','structuredReference','unstructuredRemittance','regulatoryCountry','regulatoryCode','regulatoryDetails',
  'mandateId','mandateSignatureDate']);
 // The longest each field may be: its element's own limit, the details ten Inf elements of 35, an address 140 characters in lines
 // of at most 70 (AdrLine).
 export const LIMITS=Object.freeze({messageType:15,businessMessageId:35,createdAt:35,senderBic:11,receiverBic:11,uetr:36,endToEndId:35,
  priority:9,currency:3,amount:25,valueDate:10,chargeBearer:4,settlement:8,settlementAccount:34,debtorName:140,debtorIban:34,debtorAgentBic:11,creditorName:140,
- creditorIban:34,creditorAgentBic:11,intermediaryBic:11,intermediaryAddress:140,ultimateDebtorName:140,ultimateDebtorAddress:140,ultimateCreditorName:140,
- ultimateCreditorAddress:140,structuredReference:35,unstructuredRemittance:140,regulatoryCountry:2,regulatoryCode:10,regulatoryDetails:359,
+ creditorIban:34,creditorAgentBic:11,intermediaryBic:11,intermediaryAddress:140,ultimateDebtorName:140,ultimateDebtorStreet:70,ultimateDebtorCity:35,
+ ultimateDebtorPlz:16,ultimateDebtorCountry:2,ultimateCreditorName:140,ultimateCreditorStreet:70,ultimateCreditorCity:35,
+ ultimateCreditorPlz:16,ultimateCreditorCountry:2,structuredReference:35,unstructuredRemittance:140,regulatoryCountry:2,regulatoryCode:10,regulatoryDetails:359,
  mandateId:35,mandateSignatureDate:10});
 // The Authority Country's two selectors (the bank owner: "Authority Country both fields must be selectors"): every country by its
 // ISO 3166 code (and Kosovo's XK, as banks use it), and the reporting codes of the bank owner's list.
@@ -51,8 +53,8 @@ export function blankForm(now=new Date()){
 }
 // Every field as text, trimmed; the details and the addresses with single spaces, as the XML gives them back; codes written as
 // their schema has them - BICs in capitals without spaces, the UETR in small letters.
-const CODES=new Set(['senderBic','receiverBic','debtorAgentBic','creditorAgentBic','intermediaryBic','currency','regulatoryCountry']);
-const TEXTS=new Set(['regulatoryDetails','intermediaryAddress','ultimateDebtorAddress','ultimateCreditorAddress']);
+const CODES=new Set(['senderBic','receiverBic','debtorAgentBic','creditorAgentBic','intermediaryBic','currency','regulatoryCountry','ultimateDebtorCountry','ultimateCreditorCountry']);
+const TEXTS=new Set(['regulatoryDetails','intermediaryAddress','ultimateDebtorStreet','ultimateCreditorStreet']);
 // An account - the settlement account (a NOSTRO), the debtor's and the creditor's - is an IBAN when it is one, in capitals without
 // spaces (an IBAN is often written in groups of four), else the bank's own account number as it was written. The bank owner: "IBAN is
 // only an option most banks have not IBAN numbers. Accept all account numbers".
@@ -87,6 +89,8 @@ const accountId=number=>node('Id',[ibanValid(number)?node('IBAN',number):node('O
 // A bank by its BIC where it has one - the bank owner: "not all the banks having BIC ... Must be optional" - no BIC, no BICFI.
 const agent=(name,bic,place='',isOptional=false)=>isOptional&&!bic&&!place?null:node(name,[node('FinInstnId',[optional('BICFI',bic),address(place)])]);
 const party=(name,partyName,place)=>optional(name,[optional('Nm',partyName),address(place)]);
+const structuredParty=(name,partyName,street,city,plz,country)=>optional(name,[optional('Nm',partyName),
+ (street||city||plz||country)?node('PstlAdr',[optional('StrtNm',street),optional('PstCd',plz),optional('TwnNm',city),optional('Ctry',country)],{optional:true}):null]);
 // The details in pieces of at most 35 characters (Inf is Max35Text) - an address in lines of 70 - broken between words where it can.
 // Counted in characters as the schema counts them, so that a character beyond the basic plane is never cut in two (review finding).
 export function detailPieces(text,size=35){
@@ -114,7 +118,8 @@ export function buildFinMessage(input){
  const debtor=[node('Dbtr',[node('Nm',f.debtorName)]),node('DbtrAcct',[accountId(f.debtorIban)]),agent('DbtrAgt',f.debtorAgentBic)];
  const creditor=[node('Cdtr',[node('Nm',f.creditorName)]),node('CdtrAcct',[accountId(f.creditorIban)])];
  const intermediary=agent('IntrmyAgt1',f.intermediaryBic,f.intermediaryAddress,true);
- const [ultimateDebtor,ultimateCreditor]=[party('UltmtDbtr',f.ultimateDebtorName,f.ultimateDebtorAddress),party('UltmtCdtr',f.ultimateCreditorName,f.ultimateCreditorAddress)];
+ const [ultimateDebtor,ultimateCreditor]=[structuredParty('UltmtDbtr',f.ultimateDebtorName,f.ultimateDebtorStreet,f.ultimateDebtorCity,f.ultimateDebtorPlz,f.ultimateDebtorCountry),
+  structuredParty('UltmtCdtr',f.ultimateCreditorName,f.ultimateCreditorStreet,f.ultimateCreditorCity,f.ultimateCreditorPlz,f.ultimateCreditorCountry)];
  const tail=[optional('RgltryRptg',[optional('Authrty',[optional('Ctry',f.regulatoryCountry)]),optional('Dtls',[optional('Cd',f.regulatoryCode),...detailPieces(f.regulatoryDetails).map(piece=>node('Inf',piece))])]),
   optional('RmtInf',[optional('Ustrd',f.unstructuredRemittance),optional('Strd',[optional('CdtrRefInf',f.structuredReference&&[node('Tp',[node('CdOrPrtry',[node('Cd','SCOR')])]),node('Ref',f.structuredReference)])])])];
  // The same parts in each message's own order (schemas/): a direct debit names the creditor first, with the mandate before it.
@@ -159,8 +164,12 @@ export function readFinMessage(xml,DOMParserImpl=globalThis.DOMParser){
   debtorName:value(tx,'Dbtr','Nm'),debtorIban:account(at(tx,'DbtrAcct')),debtorAgentBic:value(tx,'DbtrAgt','FinInstnId','BICFI'),
   creditorName:value(tx,'Cdtr','Nm'),creditorIban:account(at(tx,'CdtrAcct')),creditorAgentBic:value(tx,'CdtrAgt','FinInstnId','BICFI'),
   intermediaryBic:value(tx,'IntrmyAgt1','FinInstnId','BICFI'),intermediaryAddress:pieces(at(tx,'IntrmyAgt1','FinInstnId','PstlAdr'),'AdrLine'),
-  ultimateDebtorName:value(tx,'UltmtDbtr','Nm'),ultimateDebtorAddress:pieces(at(tx,'UltmtDbtr','PstlAdr'),'AdrLine'),
-  ultimateCreditorName:value(tx,'UltmtCdtr','Nm'),ultimateCreditorAddress:pieces(at(tx,'UltmtCdtr','PstlAdr'),'AdrLine'),
+  ultimateDebtorName:value(tx,'UltmtDbtr','Nm'),ultimateDebtorStreet:value(tx,'UltmtDbtr','PstlAdr','StrtNm')||pieces(at(tx,'UltmtDbtr','PstlAdr'),'AdrLine'),
+  ultimateDebtorCity:value(tx,'UltmtDbtr','PstlAdr','TwnNm'),ultimateDebtorPlz:value(tx,'UltmtDbtr','PstlAdr','PstCd'),
+  ultimateDebtorCountry:value(tx,'UltmtDbtr','PstlAdr','Ctry'),
+  ultimateCreditorName:value(tx,'UltmtCdtr','Nm'),ultimateCreditorStreet:value(tx,'UltmtCdtr','PstlAdr','StrtNm')||pieces(at(tx,'UltmtCdtr','PstlAdr'),'AdrLine'),
+  ultimateCreditorCity:value(tx,'UltmtCdtr','PstlAdr','TwnNm'),ultimateCreditorPlz:value(tx,'UltmtCdtr','PstlAdr','PstCd'),
+  ultimateCreditorCountry:value(tx,'UltmtCdtr','PstlAdr','Ctry'),
   structuredReference:value(tx,'RmtInf','Strd','CdtrRefInf','Ref'),unstructuredRemittance:value(tx,'RmtInf','Ustrd'),
   regulatoryCountry:value(tx,'RgltryRptg','Authrty','Ctry'),regulatoryCode:value(details,'Cd'),regulatoryDetails:pieces(details,'Inf'),
   mandateId:value(tx,'DrctDbtTx','MndtRltdInf','MndtId'),mandateSignatureDate:value(tx,'DrctDbtTx','MndtRltdInf','DtOfSgntr'),
