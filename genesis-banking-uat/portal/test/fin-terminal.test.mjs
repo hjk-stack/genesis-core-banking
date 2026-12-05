@@ -3,24 +3,18 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {JSDOM} from 'jsdom';
 import {checkoutIpAdminControls} from '../public/checkout-ip.mjs';
-import {finTerminalControls,createFinTerminalSwitch,finTerminalWindowFeatures,FIN_TERMINAL_PATH,FIN_TERMINAL_WINDOW,FIN_TERMINAL_CHANNEL,FIN_TERMINAL_RETURN} from '../public/fin-terminal-switch.mjs';
+import {finTerminalControls,createFinTerminalSwitch,FIN_TERMINAL_PATH,FIN_TERMINAL_WINDOW,FIN_TERMINAL_CHANNEL,FIN_TERMINAL_RETURN} from '../public/fin-terminal-switch.mjs';
 import {startFinTerminal} from '../public/fin-terminal.mjs';
 import {createBankServer} from '../server.mjs';
 
 // Requested by the bank owner with the FinTerminal ISO 20022 specification: "That must be a further SWITCH to be opened in
 // the payments in sovereign admin"; the design "Dark blue and orange is OK".
-const screen={availWidth:1920,availHeight:1080,availLeft:0,availTop:0};
-function harness({open}={}){
+function harness(){
  const dom=new JSDOM('<!doctype html><body><div id="view">'+checkoutIpAdminControls()+finTerminalControls()+'</div></body>',{url:'https://bank.example/#payments'}),doc=dom.window.document;
- const windows=[],calls=[],timers=new Map();let sequence=0;
- const windowApi={screen,open:(...args)=>{
-  calls.push(args);if(open)return open(...args);
-  const child={closed:false,focused:0,navigations:[],location:{pathname:'blank',replace(url){child.navigations.push(url);child.location.pathname=new URL(url,'https://bank.example').pathname;}},focus(){child.focused++;},close(){child.closed=true;}};
-  windows.push(child);return child;
- },setInterval:fn=>{timers.set(++sequence,fn);return sequence;},clearInterval:id=>timers.delete(id)};
- const controller=createFinTerminalSwitch({root:doc,windowApi});controller.bind(doc.querySelector('#view'));
- const button=()=>doc.querySelector('[data-fin-terminal-switch]'),poll=()=>{for(const fn of [...timers.values()])fn();};
- return {dom,doc,windows,calls,timers,controller,button,poll,close(){controller.close();dom.window.close();}};
+ dom.window.open=()=>assert.fail('Opened an extra browser window');
+ const controller=createFinTerminalSwitch({root:doc});controller.bind(doc.querySelector('#view'));
+ const button=()=>doc.querySelector('[data-fin-terminal-switch]');
+ return {dom,doc,controller,button,close(){controller.close();dom.window.close();}};
 }
 
 test('the Payments page has the FinTerminal switch in a section of its own under the Manual IP-Handler, off',()=>{
@@ -34,49 +28,25 @@ test('the Payments page has the FinTerminal switch in a section of its own under
  }finally{h.close();}
 });
 
-test('the switch opens the terminal in a window of its own at two thirds of the screen, and closes it again',()=>{
+test('a repeated open and a Payments redraw preserve the same terminal frame',async()=>{
  const h=harness();try{
   h.button().click();
-  assert.deepEqual(h.calls[0],['',FIN_TERMINAL_WINDOW,'popup=yes,width=1280,height=720,left=320,top=180']);
-  assert.deepEqual(h.windows[0].navigations,[FIN_TERMINAL_PATH]);assert.equal(h.windows[0].focused,1);
-  assert.equal(h.button().dataset.state,'ACTIVE');assert.equal(h.button().getAttribute('aria-checked'),'true');assert.equal(h.timers.size,1);
-  h.button().click();
-  assert.equal(h.windows[0].closed,true);assert.equal(h.button().dataset.state,'CLOSED');assert.equal(h.timers.size,0);
- }finally{h.close();}
-});
-
-test('a terminal already open comes forward as it is, never reloaded',()=>{
- const open=[];
- const h=harness({open:()=>{const child={closed:false,focused:0,location:{pathname:FIN_TERMINAL_PATH,replace:()=>assert.fail('reloaded')},focus(){child.focused++;},close(){child.closed=true;}};open.push(child);return child;}});
- try{h.button().click();assert.equal(open[0].focused,1);assert.equal(h.button().dataset.state,'ACTIVE');}finally{h.close();}
-});
-
-test('the terminal closed with its own window button turns its switch off, and a re-drawn page shows it as it is',()=>{
- const h=harness();try{
-  h.button().click();
-  // The Payments page drawn again while the terminal is open.
-  h.doc.querySelector('#view').innerHTML=checkoutIpAdminControls()+finTerminalControls();h.controller.bind(h.doc.querySelector('#view'));
+  const panel=h.doc.querySelector('[data-fin-panel]'),frame=panel.querySelector('iframe');
+  assert.equal(frame.getAttribute('src'),'/fin-terminal?window=1');
+  h.doc.querySelector('#view').innerHTML=finTerminalControls();h.controller.bind(h.doc.querySelector('#view'));
+  await h.controller.open();
+  assert.equal(h.doc.querySelectorAll('[data-fin-panel]').length,1);assert.equal(h.doc.querySelector('iframe'),frame);
   assert.equal(h.button().dataset.state,'ACTIVE');
-  h.windows[0].closed=true;h.poll();
-  assert.equal(h.button().dataset.state,'CLOSED');assert.equal(h.timers.size,0);
+  panel.querySelector('button').click();assert.equal(h.button().dataset.state,'CLOSED');assert.ok(!panel.isConnected);
+  h.button().click();h.button().click();assert.equal(h.doc.querySelector('iframe'),null);
  }finally{h.close();}
 });
 
-test('a window the browser refused leaves the switch off, its error in its own place only',()=>{
- const h=harness({open:()=>null});try{
-  h.button().click();
-  assert.equal(h.button().dataset.state,'CLOSED');assert.match(h.doc.querySelector('[data-fin-terminal-error]').textContent,/Allow this page to open the FinTerminal window/);
-  assert.equal(h.doc.querySelector('[data-ip-admin-receiver-error]').textContent,'');assert.equal(h.timers.size,0);
+test('ending the desk session dismisses its terminal and documents',()=>{
+ const h=harness();try{
+  h.button().click();h.controller.close();
+  assert.equal(h.doc.querySelector('[data-fin-panel]'),null);assert.equal(h.button().getAttribute('aria-checked'),'false');
  }finally{h.close();}
-});
-
-test('signing out closes the terminal opened in that session',()=>{
- const h=harness();try{h.button().click();h.controller.close();assert.equal(h.windows[0].closed,true);assert.equal(h.button().dataset.state,'CLOSED');assert.equal(h.timers.size,0);}finally{h.close();}
-});
-
-test('the terminal window is never larger than two thirds of any screen',()=>{
- assert.equal(finTerminalWindowFeatures({availWidth:1440,availHeight:900,availLeft:100,availTop:25}),'popup=yes,width=960,height=600,left=340,top=175');
- assert.equal(finTerminalWindowFeatures(),'popup=yes,width=960,height=600,left=240,top=150');
 });
 
 // The bank's pages and its terminal talk over a channel of the browser's (Node's own here, let go after each test).
@@ -244,6 +214,9 @@ test('the bank serves the terminal window, its program and its style from its ow
    const response=await fetch(base+path);assert.equal(response.status,200,path);assert.match(response.headers.get('content-type'),new RegExp('^'+type),path);
    assert.match(response.headers.get('content-security-policy'),/script-src 'self'; style-src 'self'/);assert.match(response.headers.get('cache-control'),/no-store/);
    assert.equal(await response.text(),await readFile(new URL('../public/'+file,import.meta.url),'utf8'),path);
+  }
+  for(const [path,ancestors] of [['/fin-terminal?window=1',"'self'"],['/fin-terminal?own=1',"'none'"],['/fin-terminal',"'none'"],['/',"'none'"]]){
+   const r=await fetch(base+path);assert.equal(r.status,200);assert.ok(r.headers.get('content-security-policy').includes('frame-ancestors '+ancestors+';'),path);
   }
   // Only its own page: nothing else of the folder is served under its name.
   assert.equal((await fetch(base+'/fin-terminal.html')).status,404);

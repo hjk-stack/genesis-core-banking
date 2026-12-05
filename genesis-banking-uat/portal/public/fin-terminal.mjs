@@ -1,4 +1,6 @@
-import {FIN_TERMINAL_CHANNEL,FIN_TERMINAL_PATH,FIN_TERMINAL_RETURN} from './fin-terminal-switch.mjs';
+import {panelDesk} from './fin-panel.mjs';
+import {startPdfWindow} from './fin-pdf-window.mjs';
+import {closeOwnWindow, ownedTerminal, pdfId, terminalPresence, FIN_TERMINAL_CHANNEL,FIN_TERMINAL_PATH,FIN_TERMINAL_RETURN} from './fin-terminal-switch.mjs';
 import {createFinComposer} from './fin-composer.mjs';
 import {createFinPeer} from './fin-peer.mjs';
 import {createFinSettlement} from './fin-settlement.mjs';
@@ -26,6 +28,11 @@ export async function signInOf(fetcher=fetch){
 
 // inFront: whether the person is on this page - only that page starts the sign-in (check below).
 export async function startFinTerminal({root=document,fetcher=fetch,windowApi=root.defaultView,inFront}={}){
+ if (pdfId(windowApi.location.hash)) {
+  return startPdfWindow(root, windowApi, () => signInOf(fetcher));
+ }
+ const embedded = panelDesk(windowApi) !== windowApi.document;
+ const presence = terminalPresence(windowApi);
  const terminal=root.querySelector('[data-fin-terminal]'),tabs=[...root.querySelectorAll('[data-fin-screen-tab]')];
  // Shown, and focused or touched a moment ago: an app's web view that never reports the focus still counts at a touch.
  let touched=0;const front=inFront||(()=>root.visibilityState!=='hidden'&&(root.hasFocus()||Date.now()-touched<10000));
@@ -49,6 +56,13 @@ export async function startFinTerminal({root=document,fetcher=fetch,windowApi=ro
  // other goes to the sign-in, the desk's page, and - unless it was signed out here - comes back once signed in again (app.mjs).
  function leave(back){
   leaving=true;terminal.hidden=true;
+  presence?.dispose();
+  if (embedded) {
+   const panel=windowApi.frameElement?.closest('[data-fin-panel]');
+   panel?.dispatchEvent(new windowApi.parent.Event('fin-panel-close'));
+   return;
+  }
+  if (ownedTerminal(windowApi)) { closeOwnWindow(windowApi); return; }
   if(back)try{windowApi.sessionStorage.setItem(FIN_TERMINAL_RETURN,FIN_TERMINAL_PATH);}catch{}
   try{if(windowApi.opener)windowApi.close();}catch{}
   windowApi.setTimeout(()=>{if(!windowApi.closed)windowApi.location.replace('/');},300);
@@ -57,7 +71,7 @@ export async function startFinTerminal({root=document,fetcher=fetch,windowApi=ro
   const serial=++checks,session=await signInOf(fetcher);if(serial!==checks||session===undefined||leaving)return;
   // A browser holds one sign-in under way at a time (its pending cookie, Codex review finding, P2): a terminal of its own
   // that is not in front stays as it is and goes when it comes forward; the one the desk opened just closes.
-  waiting=!session&&!windowApi.opener&&!front();if(waiting)return;
+  waiting=!session&&!embedded&&!ownedTerminal(windowApi)&&!windowApi.opener&&!front();if(waiting)return;
   if(!session)return leave(true);
   terminal.hidden=false;csrf=session.csrf||'';
   // A wire dispatched, or a message transacted, shows at once in the ledgers and in Screen A's stream; the PINs of both follow the
@@ -67,6 +81,7 @@ export async function startFinTerminal({root=document,fetcher=fetch,windowApi=ro
    wire=createFinWire({root,request,onDispatched:()=>{void settlement?.refresh();void peer?.look();},onRefused:()=>void access?.refresh()});
    access=createFinAccess({root,request,onState:state=>{wire?.access(state);composer?.access(state);}});access?.start();void wire?.start();
    createFinNode({root,request})?.start();}
+  presence?.ready();
  }
  // Sign out by hand ("The bank must have login and log off operative"): the bank session and its sign-in end (server.mjs
  // /api/logout), every bank page of this browser is told, and this one leaves. Refused, it says so and stays.

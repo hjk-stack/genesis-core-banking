@@ -10,16 +10,29 @@ import {chromium} from 'playwright';
 // endsSignIn: signing out ends the AVIS sign-in too, as the bank does (server.mjs /api/logout).
 let server,browser,base,signedIn=true,required=false,gate=true,endsSignIn=false;
 const session={admin:true,finTerminal:true,canSwitchWorkspace:false,username:'Fixture operator',csrf:'fixture-csrf'};
+// A single blank PDF page for the two bank preview actions.
+function samplePdf() {
+ const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Count 1 /Kids [3 0 R] >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Resources << >> >>'];
+ let body='%PDF-1.4\n';const offsets=[0];
+ for(const [index,object] of objects.entries()){offsets.push(body.length);body+=(index+1)+' 0 obj\n'+object+'\nendobj\n';}
+ const xref=body.length;body+='xref\n0 4\n0000000000 65535 f \n';
+ for(const offset of offsets.slice(1))body+=String(offset).padStart(10,'0')+' 00000 n \n';
+ return Buffer.from(body+'trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF\n');
+}
 before(async()=>{
  const appHtml=await readFile(new URL('../index.html',import.meta.url),'utf8');
  server=http.createServer(async(req,res)=>{
   const path=new URL(req.url,'http://fixture.invalid').pathname;
-  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; frame-src 'self' blob:; frame-ancestors 'none'");
+  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-src 'self' blob:; frame-ancestors 'none'");
   if(path==='/'&&required&&gate){res.writeHead(303,{location:'/access/start'});return res.end();}
   if(path==='/access/start'){res.setHeader('content-type','text/html');return res.end('<!doctype html><title>Sign in</title><p>AVIS sign-in</p>');}
   if(path==='/admin'||path==='/'){res.setHeader('content-type','text/html');return res.end(appHtml);}
-  if(path==='/fin-terminal'){res.setHeader('content-type','text/html');return res.end(await readFile(new URL('../public/fin-terminal.html',import.meta.url)));}
+  if(path==='/fin-terminal'){if(req.url==='/fin-terminal?window=1')res.setHeader('content-security-policy',res.getHeader('content-security-policy').replace("frame-ancestors 'none'","frame-ancestors 'self'"));res.setHeader('content-type','text/html');return res.end(await readFile(new URL('../public/fin-terminal.html',import.meta.url)));}
   res.setHeader('content-type','application/json');
+  if(path==='/api/fin-terminal/slip')return res.end(JSON.stringify({name:'Advice.pdf',pdf:samplePdf().toString('base64')}));
+  if(path==='/api/fin-terminal/peers')return res.end(JSON.stringify({peers:[{profileId:'fixture-peer',protocol:'SWIFT_ISO20022',name:'Fixture peer'}]}));
+  if(path==='/api/fin-terminal/peers/fixture-peer/protocol'){res.setHeader('content-type','application/pdf');return res.end(samplePdf());}
+  if(['/pdf.min.mjs','/pdf.worker.min.mjs'].includes(path)){res.setHeader('content-type','text/javascript');return res.end(await readFile(new URL('../node_modules/pdfjs-dist/build'+path,import.meta.url)));}
   if(path==='/api/logout'){signedIn=false;if(endsSignIn)required=true;return res.end('{}');}
   if(required&&path.startsWith('/api/')){res.statusCode=403;return res.end(JSON.stringify({code:'BANK_WORKSTATION_REQUIRED',message:'Use the bank desk on an approved workstation.'}));}
   if(path==='/api/session'){if(!signedIn){res.statusCode=401;return res.end(JSON.stringify({code:'UNAUTHORIZED'}));}return res.end(JSON.stringify(session));}
@@ -56,6 +69,15 @@ for (const width of [320, 390, 1024, 1440]) test('FinTerminal header clears the 
  } finally { await page.close(); }
 });
 
+async function openTerminal(page,button) {
+ await button.click();
+ const iframe=page.locator('iframe[title="FinTerminal ISO 20022"]');
+ await iframe.waitFor();
+ const terminal=await (await iframe.elementHandle()).contentFrame();
+ await terminal.locator('[data-fin-terminal]').waitFor();
+ return terminal;
+}
+
 for(const width of [390,1440])test('the Payments switch opens the FinTerminal in its own window, dark blue with orange, at '+width+'px',async()=>{
  signedIn=true;required=false;gate=true;const context=await browser.newContext({viewport:{width,height:1000}}),page=await context.newPage(),errors=[];
  page.on('pageerror',error=>errors.push(error.message));context.on('page',tab=>tab.on('pageerror',error=>errors.push(error.message)));
@@ -68,37 +90,67 @@ for(const width of [390,1440])test('the Payments switch opens the FinTerminal in
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no sideways scrolling');
   await page.screenshot({path:'test-results/fin-terminal-switch-'+width+'.png'});
   // On: the terminal in a window of its own, signed in with the bank.
-  const [terminal]=await Promise.all([context.waitForEvent('page'),button.click()]);
-  await terminal.waitForURL(base+'/fin-terminal');await terminal.locator('[data-fin-terminal]').waitFor();
-  assert.equal(await button.getAttribute('data-state'),'ACTIVE');assert.equal(await terminal.evaluate(()=>!!window.opener),true);
+  const terminal=await openTerminal(page,button);
+  await terminal.waitForURL(base+'/fin-terminal?window=1');await terminal.locator('[data-fin-terminal]').waitFor();
+  assert.equal(await button.getAttribute('data-state'),'ACTIVE');assert.equal(context.pages().length,1);assert.equal(new URL(page.url()).hash,'#payments');
   const look=await terminal.evaluate(()=>{
    const body=getComputedStyle(document.body),chosen=getComputedStyle(document.querySelector('[role=tab][aria-selected=true]'));
    return {ground:body.backgroundColor,chosen:chosen.color,border:chosen.borderTopColor,screens:[...document.querySelectorAll('[role=tabpanel]')].map(screen=>screen.hidden),sideways:document.documentElement.scrollWidth>innerWidth};
   });
   assert.deepEqual(look,{ground:'rgb(10, 18, 32)',chosen:'rgb(245, 159, 11)',border:'rgb(245, 159, 11)',screens:[false,true],sideways:false});
-  await terminal.screenshot({path:'test-results/fin-terminal-window-'+width+'.png'});
+  await page.locator('[data-fin-panel]').screenshot({path:'test-results/fin-terminal-window-'+width+'.png'});
   await terminal.getByRole('tab',{name:'2 · Interbank Direct IP-to-IP Composer'}).click();
   assert.deepEqual(await terminal.evaluate(()=>[...document.querySelectorAll('[role=tabpanel]')].map(screen=>screen.hidden)),[true,false]);
-  // Off: the window closes.
-  await Promise.all([terminal.waitForEvent('close'),button.click()]);assert.equal(await button.getAttribute('data-state'),'CLOSED');
-  // Closed with its own window button: the switch turns off.
-  const [again]=await Promise.all([context.waitForEvent('page'),button.click()]);await again.waitForURL(base+'/fin-terminal');await again.close();
+  const shell=page.locator('[data-fin-panel]'),grip=shell.locator('.fin-floating-grip'),before=await shell.boundingBox(),handle=await grip.boundingBox();
+  await page.mouse.move(handle.x+10,handle.y+10);await page.mouse.down();await page.mouse.move(handle.x+20,handle.y+25,{steps:4});await page.mouse.up();
+  const moved=await shell.boundingBox(); assert.ok(moved.y>before.y);
+  await shell.getByRole('button',{name:'Close FinTerminal ISO 20022'}).click();await shell.waitFor({state:'detached'});
+  assert.equal(await button.getAttribute('data-state'),'CLOSED');
+  await openTerminal(page,button);await shell.getByRole('button',{name:'Close FinTerminal ISO 20022'}).click();
   await page.waitForFunction(()=>document.querySelector('[data-fin-terminal-switch]')?.dataset.state==='CLOSED');
   assert.deepEqual(errors,[]);
  }finally{await context.close();}
 });
 
-test('a terminal open while its bank page is reloaded stays as it is, and closes when the bank signs out (Codex review finding, P2)',async()=>{
- signedIn=true;required=false;gate=true;const context=await browser.newContext({viewport:{width:1440,height:1000}}),page=await context.newPage(),errors=[];
- page.on('pageerror',error=>errors.push(error.message));
+test('slip and protocol render and print in sibling windows, and close with their terminal',async()=>{
+ signedIn=true;required=false;gate=true;
+ const context=await browser.newContext(),page=await context.newPage();
+ try {
+  await page.goto(base+'/admin#payments');
+  const terminal=await openTerminal(page,page.locator('[data-fin-terminal-switch]'));
+  await terminal.locator('[data-fin-slip]').click();
+  async function documentFrame(name){
+   const iframe=page.locator('iframe[title="'+name+'"]');
+   await iframe.waitFor();
+   const frame=await (await iframe.elementHandle()).contentFrame();
+   await frame.locator('.fin-document img').waitFor();
+   assert.equal(frame.parentFrame(),page.mainFrame());
+   return frame;
+  }
+  const slip=await documentFrame('Advice');
+  await slip.evaluate(()=>{window.print=()=>{document.body.dataset.printed='yes';};});
+  await slip.getByRole('button',{name:'Print'}).click();await slip.locator('body[data-printed=yes]').waitFor();
+  await page.getByRole('button',{name:'Close Advice'}).click();
+  await terminal.locator('[data-fin-peer-server]').selectOption('fixture-peer');
+  await terminal.locator('[data-fin-peer-protocol]').click();
+  await documentFrame('Interbank session protocol');
+  assert.equal(context.pages().length,1);
+  await page.locator('[data-fin-terminal-switch]').evaluate(el=>el.click());
+  assert.equal(await page.locator('[data-fin-panel]').count(),0);
+ }finally{await context.close();}
+});
+
+test('switching screens keeps the live draft and signing out dismisses the terminal',async()=>{
+ signedIn=true;required=false;gate=true;const context=await browser.newContext({viewport:{width:1440,height:1000}}),page=await context.newPage();
  try{
-  await page.goto(base+'/admin#payments');const button=page.locator('[data-fin-terminal-switch]');await button.waitFor();
-  const [terminal]=await Promise.all([context.waitForEvent('page'),button.click()]);await terminal.locator('[data-fin-terminal]').waitFor();
-  await page.reload();await page.locator('[data-fin-terminal-switch]').waitFor();
-  // The reloaded page has no handle on the terminal; the terminal checked its sign-in and stays.
-  await page.waitForTimeout(300);assert.equal(terminal.isClosed(),false);assert.equal(await terminal.locator('[data-fin-terminal]').isVisible(),true);
-  await Promise.all([terminal.waitForEvent('close',{timeout:5000}),page.locator('#signout').click()]);
-  await page.locator('#signin').waitFor({state:'visible'});assert.deepEqual(errors,[]);
+  await page.goto(base+'/admin#payments');
+  const terminal=await openTerminal(page,page.locator('[data-fin-terminal-switch]'));
+  const field=terminal.locator('[data-fin-peer-text]');await field.fill('Unsubmitted draft');
+  await terminal.getByRole('tab',{name:/Interbank Direct/}).click();await terminal.getByRole('tab',{name:/FIN – ISO/}).click();
+  assert.equal(await field.inputValue(),'Unsubmitted draft');
+  await page.locator('#signout').evaluate(el=>el.click());
+  await page.locator('[data-fin-panel]').waitFor({state:'detached'});await page.locator('#signin').waitFor();
+  assert.equal(context.pages().length,1);
  }finally{await context.close();}
 });
 
@@ -108,14 +160,14 @@ test('the terminal\'s own Sign out at its foot ends the bank sign-in: its window
  page.on('pageerror',error=>errors.push(error.message));context.on('page',tab=>tab.on('pageerror',error=>errors.push(error.message)));
  try{
   await page.goto(base+'/admin#payments');const button=page.locator('[data-fin-terminal-switch]');await button.waitFor();
-  const [terminal]=await Promise.all([context.waitForEvent('page'),button.click()]);await terminal.locator('[data-fin-terminal]').waitFor();
+  const terminal=await openTerminal(page,button);await terminal.locator('[data-fin-terminal]').waitFor();
   const out=terminal.locator('[data-fin-sign-out]');await out.scrollIntoViewIfNeeded();assert.equal(await out.textContent(),'Sign out');
   const place=await terminal.evaluate(()=>{
    const main=document.querySelector('[data-fin-terminal]').getBoundingClientRect(),button=document.querySelector('[data-fin-sign-out]').getBoundingClientRect();
    return {fromFoot:main.bottom-button.bottom,fromTop:button.top-main.top,inside:button.left>=0&&button.right<=innerWidth};
   });
   assert.ok(place.inside,'inside the window');assert.ok(place.fromFoot<60&&place.fromTop>200,'at the foot, never in an upper corner');
-  await Promise.all([terminal.waitForEvent('close',{timeout:5000}),out.click()]);
+  await out.click();await page.locator('[data-fin-panel]').waitFor({state:'detached'});
   assert.equal(signedIn,false);await page.locator('#signin').waitFor({state:'visible'});
   assert.equal(await button.getAttribute('data-state'),'CLOSED');assert.deepEqual(errors,[]);
  }finally{await context.close();}

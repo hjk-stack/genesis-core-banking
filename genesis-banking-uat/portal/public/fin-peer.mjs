@@ -234,7 +234,7 @@ export function createFinPeer({root=document,request,view=root.defaultView||glob
    if(!response.ok)throw new Error('PROTOCOL');
    // The proof opens in its own free-floating window with a print option, not as a download (the bank owner: "convert into free
    // floating popup window without address bar ... here must be the print option").
-   openPdfWindow(root,await response.blob(),{title:'Interbank session protocol'});
+   await openPdfWindow(root,await response.blob(),{title:'Interbank session protocol'});
   }catch{say('The protocol proof could not be made.');}
  });
  addressButton.addEventListener('click',()=>void pressing(addressButton,()=>whitelist(addressInput.value)));

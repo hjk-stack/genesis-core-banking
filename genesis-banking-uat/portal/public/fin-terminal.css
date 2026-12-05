@@ -4,7 +4,7 @@
 html,body{margin:0;min-height:100%;background:var(--fin-ground);color:var(--fin-text);font:14px/1.45 Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
 [hidden]{display:none!important}
 .fin-terminal{display:flex;flex-direction:column;height:100vh}
-.fin-terminal-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 24px;padding:12px 18px;padding-left:calc(18px + 3cm);background:var(--fin-panel);border-bottom:1px solid var(--fin-line)}
+.fin-terminal-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 24px;padding:12px 18px;padding-left:max(calc(18px + 3cm),var(--avis-window-controls-left,0px));background:var(--fin-panel);border-bottom:1px solid var(--fin-line)}
 .fin-terminal-bar h1{margin:0;font-size:16px;font-weight:650;letter-spacing:.01em;white-space:nowrap}
 /* The bank owner: "The bank must have login and log off operative" - Sign out at the foot of the terminal, on every screen (never in
    an upper corner, which stays free for the device). */
@@ -226,3 +226,18 @@ html,body{margin:0;min-height:100%;background:var(--fin-ground);color:var(--fin-
    stays sunk while what it started runs (aria-busy), in full colour; last, so no other rule fades it. */
 .fin-terminal button:not(:disabled):active,.fin-terminal button[aria-busy=true]{transform:translateY(1px);box-shadow:inset 0 2px 7px rgba(0,0,0,.6);filter:brightness(.8)}
 .fin-terminal button[aria-busy=true]{opacity:1;cursor:progress}
+
+body:has(.fin-document) { margin: 0; background: white; }
+.fin-document[hidden] { display: none; }
+.fin-document { margin: 0 auto; max-width: 62rem; background: white; }
+.fin-document img { display: block; width: 100%; height: auto; }
+.fin-document-print {
+  position: fixed; bottom: max(1rem,env(safe-area-inset-bottom)); right: max(1rem,env(safe-area-inset-right));
+  padding: .5rem 1rem; border-radius: .4rem; cursor: pointer;
+}
+@media print {
+  body:has(.fin-document) > :not(.fin-document), .fin-document-print { display: none !important; }
+  .fin-document { max-width: none; }
+  .fin-document img { break-after: page; break-inside: avoid; max-height: 100vh; object-fit: contain; }
+  .fin-document img:last-child { break-after: auto; }
+}
