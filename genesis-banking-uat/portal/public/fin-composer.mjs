@@ -352,7 +352,7 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   paintListing();
  }
  if(listingFilter)listingFilter.addEventListener('change',paintListing);
- if(searchInput){let t;searchInput.addEventListener('input',()=>{clearTimeout(t);t=setTimeout(listDrafts,300);});}
+ if(searchInput){let t;searchInput.addEventListener('input',()=>{view.clearTimeout(t);t=view.setTimeout(listDrafts,300);});}
  // One action at a time; a refusal is shown with its reason and its field. The button pressed shows it is pressed until its action
  // is done (the bank owner: "all buttons must be interactive, showing that they are pressed").
  async function act(work,pressed=null){

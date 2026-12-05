@@ -64,16 +64,17 @@ after(async()=>{await new Promise(resolve=>server?.close(resolve));await new Pro
 const until=async(ready,what,wait=8000)=>{const end=Date.now()+wait;while(!ready()){if(Date.now()>end)assert.fail('waited for '+what);await new Promise(resolve=>setTimeout(resolve,20));}};
 async function terminal(){
  const html=await readFile(new URL('../public/fin-terminal.html',import.meta.url),'utf8');
- const dom=new JSDOM(html,{url:base+'/fin-terminal'}),doc=dom.window.document,asked=[];
+ const dom=new JSDOM(html,{url:base+'/fin-terminal',pretendToBeVisual:true}),doc=dom.window.document,asked=[];
  const fetcher=async(path,init={})=>{asked.push({path,method:init.method||'GET',headers:init.headers||{}});return fetch(base+path,{...init,headers:{...init.headers,cookie,origin:base}});};
- await startFinTerminal({root:doc,fetcher,windowApi:{BroadcastChannel:class{close(){}},addEventListener(){},close(){}}});
+ dom.window.BroadcastChannel=class{postMessage(){}close(){}};
+ const runtime=await startFinTerminal({root:doc,fetcher,windowApi:dom.window});
  const $=selector=>doc.querySelector(selector),panel={dom,doc,$,asked,
   peers:()=>[...doc.querySelectorAll('[data-fin-peer-server] option')].filter(option=>!option.disabled).map(option=>option.textContent),
   lines:()=>[...doc.querySelectorAll('[data-fin-peer-stream] li')].map(item=>item.textContent),
   link:()=>$('[data-fin-peer-link]').textContent,text:$('[data-fin-peer-text]'),problem:$('[data-fin-peer-problem]'),button:$('[data-fin-peer-send]'),
   pick(selector,value){const select=$(selector);select.value=value;select.dispatchEvent(new dom.window.Event('change',{bubbles:true}));},
   async send(count){panel.button.click();await until(()=>!panel.button.disabled&&(count===undefined||panel.lines().length===count),'the answer');},
-  close(){dom.window.close();}};
+  close(){runtime.dispose();dom.window.close();}};
  await until(()=>panel.peers().length===3,'the peers');
  return panel;
 }

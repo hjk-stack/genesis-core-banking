@@ -4,8 +4,11 @@ import {raiseBankWindow} from './bank-dialog.mjs';
 export function panelDesk(view) {
  if (view.location?.search === '?window=1' && view.parent && view.parent !== view) {
   try {
-   if (view.parent.location.origin === view.location.origin && view.frameElement?.dataset.finPanelFrame !== undefined)
-    return view.parent.document;
+   // Document PiP has an about:blank URL but inherits the bank's origin.
+   // Reading its document enforces the browser's same-origin policy; comparing
+   // URL origins would incorrectly reject this inherited-origin PDF host.
+   const desk=view.parent.document, frame=view.frameElement;
+   if (frame?.ownerDocument === desk && frame?.dataset.finPanelFrame !== undefined) return desk;
   } catch {}
  }
  return view.document;

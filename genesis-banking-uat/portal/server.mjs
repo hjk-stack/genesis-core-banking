@@ -440,9 +440,8 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
    }
    // The standard AVIS favicon, the same files as avis.land's (the bank owner: "The page Bank.AVISpay.online must have the standard
    // Favicon").
-   if(req.method==='GET'&&['/','/card-message','/fin-terminal','/favicon.ico','/favicon-32.png','/favicon-180.png','/fin-terminal.mjs','/fin-terminal.css','/fin-terminal-switch.mjs','/fin-panel.mjs','/fin-panel.css','/bank-dialog.mjs','/fin-message.mjs','/fin-composer.mjs','/fin-peer.mjs','/fin-pdf-window.mjs','/fin-settlement.mjs','/fin-converter.mjs','/fin-access.mjs','/fin-wire.mjs','/fin-node.mjs','/fin-node-art.mjs','/app.mjs','/open-account-register.mjs','/frontend-users.mjs','/payment-wizard.mjs','/card-message.mjs','/cards.mjs','/accounts.mjs','/abiq-number.mjs','/abiq-generator.mjs','/account-cleanup.mjs','/portfolio-register.mjs','/portfolio.mjs','/european-number.mjs','/nostro-clearing.mjs','/custody-connections.mjs','/checkout-ip.mjs','/nostro-clearing.mjs','/exchange-intent.mjs','/crypto-workspace.mjs','/rolling-converter-admin.mjs','/security-optic.mjs','/crypto-basket.mjs','/treasury-source.mjs','/wallet-trading-scroller.mjs','/wallet-trading-scroller.css','/trading-panel.mjs','/approved-robot.mjs','/approved-robot.css','/trading-testing.mjs','/trading-live.mjs','/index-advice.mjs','/crypto.css','/styles.css','/crypto-icons/ag.png','/crypto-icons/agi.png','/crypto-icons/avispay.webp','/crypto-icons/robot-approved.jpg'].includes(path)){
-    const page=['/','/card-message','/fin-terminal'].includes(path),file=path==='/'?'index.html':page?'public'+path+'.html':'public'+path;
-    if(path==='/fin-terminal'&&url.search==='?window=1')res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy').replace("frame-ancestors 'none'","frame-ancestors 'self'"));
+   if(req.method==='GET'&&['/','/card-message','/favicon.ico','/favicon-32.png','/favicon-180.png','/fin-terminal.mjs','/fin-terminal.css','/fin-terminal-switch.mjs','/fin-window-controller.mjs','/fin-panel.mjs','/fin-panel.css','/bank-dialog.mjs','/fin-message.mjs','/fin-composer.mjs','/fin-peer.mjs','/fin-pdf-window.mjs','/fin-settlement.mjs','/fin-converter.mjs','/fin-access.mjs','/fin-wire.mjs','/fin-node.mjs','/fin-node-art.mjs','/app.mjs','/open-account-register.mjs','/frontend-users.mjs','/payment-wizard.mjs','/card-message.mjs','/cards.mjs','/accounts.mjs','/abiq-number.mjs','/abiq-generator.mjs','/account-cleanup.mjs','/portfolio-register.mjs','/portfolio.mjs','/european-number.mjs','/nostro-clearing.mjs','/custody-connections.mjs','/checkout-ip.mjs','/nostro-clearing.mjs','/exchange-intent.mjs','/crypto-workspace.mjs','/rolling-converter-admin.mjs','/security-optic.mjs','/crypto-basket.mjs','/treasury-source.mjs','/wallet-trading-scroller.mjs','/wallet-trading-scroller.css','/trading-panel.mjs','/approved-robot.mjs','/approved-robot.css','/trading-testing.mjs','/trading-live.mjs','/index-advice.mjs','/crypto.css','/styles.css','/crypto-icons/ag.png','/crypto-icons/agi.png','/crypto-icons/avispay.webp','/crypto-icons/robot-approved.jpg'].includes(path)){
+    const page=['/','/card-message'].includes(path),file=path==='/'?'index.html':page?'public'+path+'.html':'public'+path;
     const body=await readFile(new URL(file,import.meta.url));
     // Always present the deployed UAT revision's current application source after an update.
     // Wallet and trading screens must never be held on the previous revision by a cache.
@@ -451,7 +450,7 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
     res.setHeader('content-type',page?'text/html; charset=utf-8':path.endsWith('.jpg')?'image/jpeg':path.endsWith('.webp')?'image/webp':path.endsWith('.png')?'image/png':path.endsWith('.ico')?'image/x-icon':path.endsWith('css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8');return res.end(body);
    }
    if(req.method==='GET'&&/^\/api\/exchange\/markets\/[A-Z0-9._-]{1,80}$/.test(path))return send(res,200,await core.publicExchangeMarket(path.split('/').at(-1)));
-   if(!path.startsWith('/api/'))return send(res,404,{code:'NOT_FOUND'});
+   if(!path.startsWith('/api/')&&path!=='/fin-terminal')return send(res,404,{code:'NOT_FOUND'});
    let body={};
    if(req.method==='POST'){
     // Same-origin browser mutations only; payment-network APIs have separate authentication.
@@ -563,6 +562,20 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
     Object.assign(trail,{path,body,who:{principal:person?.principal,name:person?.name,username:session.username,actorId:session.actor_id}});}
    const sessionData=()=>({username:actor.username,csrf:sessionCsrf(token),admin:actor.admin,customerUserId:actor.identityUserId,canSwitchWorkspace:session.is_admin,finTerminal:finPerson?.finTerminal===true});
    const invoke=(method,input,key,...extra)=>actor.admin?core[method](actor,input,key,...extra):customerAccess.invoke(actor,method,input,key,...extra);
+   // The terminal document and every FIN operation use the same named grant.
+   // A presentation flag or a direct address never grants visitor/customer access.
+   if(path==='/fin-terminal'||path.startsWith('/api/fin-terminal/')){
+    finAccess.person(finPerson);
+    if(path==='/fin-terminal'){
+     if(req.method!=='GET')return send(res,405,{code:'METHOD_NOT_ALLOWED'});
+     // Existing authenticated PDF windows use this same route with a fragment.
+     if(url.search==='?window=1')res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy').replace("frame-ancestors 'none'","frame-ancestors 'self'"));
+     const document=await readFile(new URL('public/fin-terminal.html',import.meta.url));
+     res.setHeader('cache-control','private, no-store, max-age=0');
+     res.setHeader('x-avispay-release',process.env.RELEASE_SHA||'development');
+     res.setHeader('content-type','text/html; charset=utf-8');return res.end(document);
+    }
+   }
    if(path==='/api/crypto/institutional-solana-wallet'&&req.method==='GET')return send(res,200,await institutionalReceiver(core,actor));
    const solanaReceiver=/^\/api\/portfolio\/solana-receiver\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i.exec(path);
    if(solanaReceiver&&req.method==='GET')return send(res,200,await positionSolanaReceiver(core,actor,solanaReceiver[1]));
@@ -649,9 +662,6 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
     if(path==='/api/views/stripepayments')return send(res,200,{rows:await stripePos.list(actor)});
     return send(res,200,{rows:await (actor.admin?core:customerAccess).list(actor,path.split('/').at(-1))});
    }
-   // The bank owner: "Only authorised user gets access and these must be named" - the FinTerminal answers only an administrator the
-   // owner gave FinTerminal access in avis.land's User access management; it shows them by name, with its 4-Eyes PINs and switch.
-   if(path.startsWith('/api/fin-terminal/')&&finPerson?.finTerminal!==true)fault('FIN_TERMINAL_ACCESS',null,403);
    if(req.method==='GET'&&path==='/api/fin-terminal/access')return send(res,200,await finAccess.state(finPerson));
    // The FinTerminal composer's drafts and its schema check (src/fin-terminal.mjs), for bank administrators.
    // A transaction's advice as a PDF in FIN format (src/fin-print.mjs), for the FinTerminal's drafts.
@@ -763,8 +773,9 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
     const id=body.userId||null;
     const workspace=id?await core.customerWorkspace(pool,id):null;
     if(id&&!workspace)fault('ABIQ_CUSTOMER_NOT_FOUND','userId');
+    const workspaceFinTerminal=await finTerminalOf(!id);
     await pool.query('UPDATE avis_core_v2.operator_sessions SET workspace_user_id=$2 WHERE token_hash=$1',[digest(token),workspace?.record_user_id??null]);
-    return send(res,200,{...sessionData(),admin:!id,customerUserId:workspace?String(workspace.user_id):null});
+    return send(res,200,{...sessionData(),admin:!id,customerUserId:workspace?String(workspace.user_id):null,finTerminal:workspaceFinTerminal});
    }
    // The Withdraw window (src/crypto-withdrawals.mjs): sent only with a code AVIS checks for that withdrawal, asked with the
    // status capability of this browser's AVIS sign-in. The bank owner: "the existing must be deleted" - crypto no longer goes out

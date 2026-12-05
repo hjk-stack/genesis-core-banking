@@ -1,6 +1,6 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {JSDOM} from 'jsdom';
 import {PGlite} from '@electric-sql/pglite';
@@ -8,6 +8,7 @@ import pg from 'pg';
 import {migrate} from '../src/migrate.mjs';
 import {WorkstationAdmission} from '../src/workstation-admission.mjs';
 import {FinAccess} from '../src/fin-access.mjs';
+import {SovereignCore} from '../src/core.mjs';
 import {createBankServer} from '../server.mjs';
 import {createFinAccess} from '../public/fin-access.mjs';
 
@@ -28,7 +29,7 @@ async function bank(options){
  return Object.assign(async(method,path,body)=>{
   const response=await fetch(base+path,{method,headers:{cookie,origin:base,...(body===undefined?{}:{'content-type':'application/json','x-csrf-token':csrf})},body:body===undefined?undefined:JSON.stringify(body)});
   return {status:response.status,body:await response.json().catch(()=>({}))};
- },{signedIn});
+ },{signedIn,base,cookie,csrf});
 }
 let call;
 before(async()=>{
@@ -42,6 +43,100 @@ before(async()=>{
  call=await bank({finTerminalAccess:async()=>who});
 });
 after(async()=>{for(const server of servers)await new Promise(resolve=>server.close(resolve));if(db)await db.close();else await pool.end();});
+
+test('anonymous FIN document requests disclose no terminal, while its static program and styles remain loadable',async()=>{
+ for(const path of ['/fin-terminal','/fin-terminal?window=1','/fin-terminal?own=1','/fin-terminal?admin=true&finTerminal=true']){
+  const response=await fetch(call.base+path);
+  assert.equal(response.status,401,path);
+  assert.match(response.headers.get('content-type'),/^application\/json/);
+  const body=await response.text();
+  assert.doesNotMatch(body,/data-fin-terminal|data-fin-screen|data-fin-field/);
+  assert.equal(JSON.parse(body).code,'UNAUTHORIZED');
+ }
+ for(const path of ['/fin-terminal.mjs','/fin-terminal.css','/fin-window-controller.mjs']){
+  const response=await fetch(call.base+path);
+  assert.equal(response.status,200,path);
+  await response.arrayBuffer();
+ }
+ assert.equal((await fetch(call.base+'/fin-terminal.html')).status,404);
+});
+
+test('FIN document and operations require the existing named administrator entitlement on every request',async()=>{
+ try{
+  for(const person of [outsider,null,{...officer,name:'  '},{...officer,principal:null},{...officer,finTerminal:'true'}]){
+   who=person;
+   for(const path of ['/fin-terminal','/fin-terminal?window=1','/fin-terminal?own=1']){
+    const response=await fetch(call.base+path,{headers:{cookie:call.cookie}});
+    assert.equal(response.status,403,path);
+    const body=await response.text();
+    assert.doesNotMatch(body,/data-fin-terminal|data-fin-screen|data-fin-field/);
+    assert.equal(JSON.parse(body).code,'FIN_TERMINAL_ACCESS');
+   }
+   for(const [method,path,body] of [['GET','/api/fin-terminal/accounts'],['POST','/api/fin-terminal/mode',{roboticStp:true}]]){
+    const response=await call(method,path,body);
+    assert.equal(response.status,403,path);assert.equal(response.body.code,'FIN_TERMINAL_ACCESS');
+   }
+  }
+  who=officer;
+  for(const [path,ancestors] of [['/fin-terminal',"'none'"],['/fin-terminal?own=1',"'none'"],['/fin-terminal?window=1',"'self'"]]){
+   const response=await fetch(call.base+path,{headers:{cookie:call.cookie}});
+   assert.equal(response.status,200,path);
+   assert.match(response.headers.get('content-type'),/^text\/html/);
+   assert.match(response.headers.get('cache-control'),/no-store/);
+   assert.ok(response.headers.get('content-security-policy').includes('frame-ancestors '+ancestors+';'));
+   const body=await response.text();
+   assert.match(body,/data-fin-terminal/);assert.match(body,/data-fin-screen="fin"/);assert.match(body,/data-fin-screen="ip"/);
+  }
+  // Revocation takes effect on the next document request without changing the cookie.
+  who=outsider;
+  assert.equal((await fetch(call.base+'/fin-terminal',{headers:{cookie:call.cookie}})).status,403);
+ }finally{who=owner;}
+});
+
+test('a customer session or a customer workspace cannot open FIN even when the grant provider names an administrator',async()=>{
+ const holder=await new SovereignCore(pool).openCustomer(admin,{fullName:'FIN access fixture customer',accountType:'PERSONAL',currencies:['EUR']},'fin-access-customer');
+ const customerActor={id:'fin-access-customer',username:'fin-customer',admin:false};
+ await pool.query('INSERT INTO avis_core_v2.customer_logins(principal_id,user_id,created_by) VALUES($1,$2,$3)',[customerActor.id,holder.userId,admin.id]);
+ const customer=await bank({authenticate:async()=>customerActor,finTerminalAccess:async()=>owner});
+ assert.equal(customer.signedIn.admin,false);assert.equal(customer.signedIn.finTerminal,false);
+ for(const path of ['/fin-terminal','/api/fin-terminal/access','/api/fin-terminal/accounts']){
+  const response=await fetch(customer.base+path,{headers:{cookie:customer.cookie}});
+  assert.equal(response.status,403,path);assert.equal((await response.json()).code,'FIN_TERMINAL_ACCESS');
+ }
+ assert.equal((await customer('POST','/api/fin-terminal/mode',{roboticStp:true})).status,403);
+ const scoped=await bank({finTerminalAccess:async()=>owner});
+ const switched=await scoped('POST','/api/workspace',{userId:holder.userId});
+ assert.equal(switched.status,200);assert.equal(switched.body.admin,false);assert.equal(switched.body.finTerminal,false);
+ assert.equal((await fetch(scoped.base+'/fin-terminal',{headers:{cookie:scoped.cookie}})).status,403);
+ assert.equal((await scoped('GET','/api/fin-terminal/access')).status,403);
+ const restored=await scoped('POST','/api/workspace',{userId:null});
+ assert.equal(restored.status,200);assert.equal(restored.body.admin,true);assert.equal(restored.body.finTerminal,true);
+ assert.equal((await fetch(scoped.base+'/fin-terminal',{headers:{cookie:scoped.cookie}})).status,200);
+});
+
+test('expired administrator sessions cannot fetch FIN documents or perform FIN operations',async()=>{
+ const expiring=await bank({finTerminalAccess:async()=>owner});
+ assert.equal((await fetch(expiring.base+'/fin-terminal',{headers:{cookie:expiring.cookie}})).status,200);
+ const token=expiring.cookie.slice('avis_session='.length),hash=createHash('sha256').update(token).digest('hex');
+ await pool.query("UPDATE avis_core_v2.operator_sessions SET expires_at=now()-interval '1 second' WHERE token_hash=$1",[hash]);
+ for(const path of ['/fin-terminal','/fin-terminal?window=1','/api/fin-terminal/access']){
+  const response=await fetch(expiring.base+path,{headers:{cookie:expiring.cookie}});
+  assert.equal(response.status,401,path);assert.equal((await response.json()).code,'UNAUTHORIZED');
+ }
+ assert.equal((await expiring('POST','/api/fin-terminal/mode',{roboticStp:true})).status,401);
+});
+
+test('an entitled administrator still needs the existing CSRF token for a FIN mutation',async()=>{
+ who=owner;
+ const before=(await pool.query('SELECT robotic_stp FROM avis_core_v2.fin_terminal_mode')).rows[0].robotic_stp;
+ for(const token of [null,'incorrect-csrf']){
+  const response=await fetch(call.base+'/api/fin-terminal/mode',{method:'POST',
+   headers:{cookie:call.cookie,origin:call.base,'content-type':'application/json',...(token?{'x-csrf-token':token}:{})},
+   body:JSON.stringify({roboticStp:!before})});
+  assert.equal(response.status,403);assert.equal((await response.json()).code,'CSRF');
+ }
+ assert.equal((await pool.query('SELECT robotic_stp FROM avis_core_v2.fin_terminal_mode')).rows[0].robotic_stp,before);
+});
 
 test('only an administrator the owner gave FinTerminal access reaches the FinTerminal, by name',async()=>{
  for(const person of [outsider,null]){
