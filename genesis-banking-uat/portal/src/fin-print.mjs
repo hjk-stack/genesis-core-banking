@@ -139,8 +139,9 @@ export function sessionProtocol({peer,rows,printedAt=new Date()}){
   // unnecessary space between words in a text line").
   const seq=String(r.sequence).padStart(6,'0'),dir=(r.direction==='IN'?'IN (received)':'OUT (sent)').padEnd(13);
   const codes=[r.event_code,...(Array.isArray(r.event_parameters)?r.event_parameters:[])].filter(Boolean).join(' ');
+  const txn=r.number?'   TXN '+r.number:'';
   lines.push('-'.repeat(92),
-   '#'+seq+'   '+when(r.created_at)+'   '+dir+'   '+(r.message_type||'message')+'   ['+(r.status||'')+']'+(codes?'   '+codes:''),'');
+   '#'+seq+txn+'   '+when(r.created_at)+'   '+dir+'   '+(r.message_type||'message')+'   ['+(r.status||'')+']'+(codes?'   '+codes:''),'');
   lines.push(...readable(r).split(/\r?\n/));
   lines.push('');
   // What became of a received transfer, under its message: its UETR, where it went, and whether the world transmission completed (the
