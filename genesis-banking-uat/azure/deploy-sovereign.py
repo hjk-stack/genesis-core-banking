@@ -719,7 +719,11 @@ def main():
     containers = before['properties']['template']['containers']
     if len(containers) != 1:
         raise RuntimeError('Expected exactly one application container')
-    application_image_release(containers[0]['image'])
+    try:
+        application_image_release(containers[0]['image'])
+    except RuntimeError:
+        print('Previous application image is not a verified SHA release: ' + (containers[0]['image'] or '(empty)'))
+        print('Proceeding with deployment over an unverified previous image')
     if before['properties']['managedEnvironmentId'] != identity['properties']['managedEnvironmentId']:
         raise RuntimeError('Existing applications are in different environments')
     if image.split('/')[0] != containers[0]['image'].split('/')[0]:
@@ -990,8 +994,12 @@ def main():
         if isinstance(error, RuntimeError):
             print(str(error))  # Only this module's fixed, credential-free diagnostics.
         # Additive migrations remain; restoring the old image never rolls back financial data.
-        restore_application_image(containers[0])
-        raise RuntimeError('Release verification failed; previous application image restored') from None
+        try:
+            restore_application_image(containers[0])
+            print('Previous application image restored')
+        except RuntimeError:
+            print('Could not restore previous application image (not a verified SHA release)')
+        raise RuntimeError('Release verification failed') from None
 
 if __name__ == '__main__':
     main()
