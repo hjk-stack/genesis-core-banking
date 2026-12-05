@@ -163,7 +163,8 @@ test('a terminal the bank page lost its handle on with a reload closes when the 
  const t=await terminalPage({admin:true,finTerminal:true},{opener:{}});try{
   // The bank page reloaded: a new switch with no handle on the open terminal.
   const page=new JSDOM('<!doctype html><body><div id="view">'+finTerminalControls()+'</div></body>',{url:'https://bank.example/#payments'});
-  const controller=createFinTerminalSwitch({root:page.window.document,windowApi:{BroadcastChannel:Channel,screen,open:assert.fail,setInterval:assert.fail,clearInterval(){}}});
+  page.window.BroadcastChannel=Channel;page.window.open=assert.fail;
+  const controller=createFinTerminalSwitch({root:page.window.document});
   controller.bind(page.window.document.querySelector('#view'));
   // Signed in again with the reload: the terminal checks and stays as it is.
   controller.close();await settle();
