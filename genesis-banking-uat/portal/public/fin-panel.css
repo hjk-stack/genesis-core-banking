@@ -5,3 +5,13 @@
 .fin-floating-controls button{font:600 19px/1 system-ui;cursor:pointer;background:radial-gradient(circle,#9e322e 0 9px,transparent 10px)}
 .fin-floating-grip{cursor:move;touch-action:none}
 .fin-floating-grip:after{content:'';width:14px;height:4px;border-block:1px solid #9aa8bc}
+
+.fin-floating-controls{gap:0;left:4px;top:3px}
+.fin-floating-controls button{width:30px;height:34px;min-width:0;border:0;box-shadow:none;padding:0;color:#171c20;font:600 14px/1 system-ui}
+.fin-floating-controls [data-action=close]{background:radial-gradient(circle,#ff6058 0 8px,transparent 9px)}
+.fin-floating-controls [data-action=minimize]{background:radial-gradient(circle,#ffbd2e 0 8px,transparent 9px)}
+.fin-floating-controls [data-action=zoom]{background:radial-gradient(circle,#28c840 0 8px,transparent 9px)}
+.fin-floating-grip{width:23px}
+.fin-floating-panel[data-maximized]{inset:0!important;transform:none!important;width:100vw!important;height:100dvh!important;border-radius:0;resize:none}
+.fin-floating-panel[data-minimized]{inset:auto auto var(--dock-bottom) var(--dock-left)!important;transform:none!important;width:114px!important;height:38px!important;min-width:0;min-height:0;resize:none}
+.fin-floating-panel iframe[hidden]{display:none}

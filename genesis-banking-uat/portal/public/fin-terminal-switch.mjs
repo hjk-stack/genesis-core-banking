@@ -133,8 +133,9 @@ export function createFinTerminalSwitch({root=document, windowApi=root.defaultVi
     let token;
     try {
       if (!nativeHost(windowApi)) {
-        webPanel = openFinPanel(root, {name:TERMINAL_NAME, title:'FinTerminal ISO 20022', onClose(){
+        webPanel = openFinPanel(root, {name:TERMINAL_NAME, title:'FinTerminal ISO 20022', onBeforeClose(){
           root.querySelectorAll('[data-fin-panel^="pdf-"]').forEach(doc=>doc.dispatchEvent(new root.defaultView.Event('fin-panel-close')));
+        }, onClose(){
           webPanel=null; paint(); panel?.querySelector('[data-fin-terminal-switch]')?.focus();
         }});
         paint(); return;

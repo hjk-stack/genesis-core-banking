@@ -138,7 +138,8 @@ test('slip and protocol render and print in sibling windows, and close with thei
   await documentFrame('Interbank session protocol');
   assert.equal(context.pages().length,1);
   await page.locator('[data-fin-terminal-switch]').evaluate(el=>el.click());
-  assert.equal(await page.locator('[data-fin-panel]').count(),0);
+  await page.locator('[data-fin-panel]').first().waitFor({state:'detached',timeout:3000});
+  assert.deepEqual(await page.locator('[data-fin-panel]').evaluateAll(panels=>panels.map(panel=>panel.dataset.finPanel)),[]);
  }finally{await context.close();}
 });
 
@@ -148,6 +149,13 @@ test('switching screens keeps the live draft and signing out dismisses the termi
   await page.goto(base+'/admin#payments');
   const terminal=await openTerminal(page,page.locator('[data-fin-terminal-switch]'));
   const field=terminal.locator('[data-fin-peer-text]');await field.fill('Unsubmitted draft');
+  const shell=page.locator('[data-fin-panel]');
+  await shell.getByRole('button',{name:'Minimise FinTerminal ISO 20022'}).click();
+  assert.equal(await shell.locator('iframe').isVisible(),false);
+  await shell.getByRole('button',{name:'Restore FinTerminal ISO 20022'}).click();
+  await shell.getByRole('button',{name:'Maximise FinTerminal ISO 20022'}).click();
+  await shell.getByRole('button',{name:'Restore size of FinTerminal ISO 20022'}).click();
+  assert.equal(await field.inputValue(),'Unsubmitted draft');
   await terminal.getByRole('tab',{name:/Interbank Direct/}).click();await terminal.getByRole('tab',{name:/FIN – ISO/}).click();
   assert.equal(await field.inputValue(),'Unsubmitted draft');
   await page.locator('#signout').evaluate(el=>el.click());
