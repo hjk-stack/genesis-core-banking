@@ -1,50 +1,165 @@
-// A finished PDF (a transaction slip or the interbank protocol) shown in its own free-floating window, over the page, without a
-// browser address bar and without a header or a white frame around it - only the PDF floats, with a print option (the bank owner:
-// "convert into free floating popup window without address bar ... here must be the print option"; "Remove the header text and the
-// white framed window and only popup free floating the pdf"). No download is forced.
-// Every style is set through the CSSOM (element.style), never an injected <style> or a style="" attribute, because the page's
-// Content-Security-Policy (style-src 'self') blocks those but allows programmatic styles.
-const esc=value=>String(value).replace(/[&<>"]/g,character=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[character]));
+import {openFinPanel, panelDesk} from './fin-panel.mjs';
+import {closeOwnWindow, openNative, ownedTerminal, pdfId, SESSION_CHANNEL} from './fin-terminal-switch.mjs';
 
-export function openPdfWindow(root,blob,{title='Document'}={}){
- const view=root.defaultView||globalThis,url=view.URL.createObjectURL(blob);
- const own=root.createElement('dialog');own.setAttribute('aria-label',title);
- // The floating window itself: fixed over the page, large and readable, white to the edge like the document it holds, no border and
- // no black (the bank owner: "Remove the black pdf handling window").
- own.style.cssText='position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(900px,94vw);height:min(90vh,1150px);'
-  +'max-width:94vw;max-height:92vh;margin:0;padding:0;border:0;border-radius:0;outline:none;background:#ffffff;'
-  +'overflow:hidden;z-index:2147483000;display:flex;flex-direction:column';
- // A thin strip, the colour of the page, holds only the print and close buttons - no title text (the bank owner: "Remove the header
- // text").
- const bar=root.createElement('div');bar.style.cssText='display:flex;justify-content:flex-end;gap:8px;padding:2px 4px;background:#ffffff;cursor:move;touch-action:none;flex:0 0 auto';
- const print=root.createElement('button'),shut=root.createElement('button');
- print.type='button';print.textContent='Print';
- shut.type='button';shut.setAttribute('aria-label','Close');shut.textContent='✕';
- for(const button of [print,shut])button.style.cssText='background:#eceef1;color:#1a1b1f;border:1px solid #d7d9df;border-radius:7px;padding:7px 14px;font:600 13px Inter,Arial,sans-serif;cursor:pointer';
- bar.append(print,shut);
- // The PDF fills the rest of the window, edge to edge, white, no frame.
- const frame=root.createElement('iframe');frame.title=esc(title);
- frame.style.cssText='flex:1 1 auto;width:100%;border:0;background:#ffffff;display:block';
- own.append(bar,frame);root.body.append(own);own.show();
- const close=()=>{try{view.URL.revokeObjectURL(url);}catch{/* already gone */}own.remove();};
- own.oncancel=event=>{event.preventDefault();close();};
- shut.onclick=close;
- // The print option: the browser's print dialog on the PDF itself; where the frame cannot be reached, the window.
- print.onclick=()=>{try{frame.contentWindow.focus();frame.contentWindow.print();}catch{try{view.print();}catch{/* nothing to print */}}};
- // Moved by its strip, kept on the screen; once moved, it is pinned by its corner (the centring transform is dropped).
- bar.onpointerdown=event=>{
-  if(event.button!==0||event.target.closest('button'))return;
-  const box=own.getBoundingClientRect();own.style.transform='none';own.style.left=box.left+'px';own.style.top=box.top+'px';
-  const startX=event.clientX,startY=event.clientY;bar.setPointerCapture(event.pointerId);
-  bar.onpointermove=move=>{if(!bar.hasPointerCapture(move.pointerId))return;
-   own.style.left=Math.max(0,Math.min(view.innerWidth-box.width,box.left+move.clientX-startX))+'px';
-   own.style.top=Math.max(0,Math.min(view.innerHeight-box.height,box.top+move.clientY-startY))+'px';};
-  const release=move=>{if(bar.hasPointerCapture(move.pointerId))bar.releasePointerCapture(move.pointerId);bar.onpointermove=null;};
-  bar.onpointerup=release;bar.onpointercancel=release;
- };
- // iOS Safari does not render PDFs in iframes from blob: URLs; a base64 data URL works everywhere.
- const iOS=/iPad|iPhone|iPod/.test(view.navigator?.userAgent)||(view.navigator?.platform==='MacIntel'&&view.navigator?.maxTouchPoints>1);
- if(iOS){const reader=new view.FileReader();reader.onload=()=>{frame.src=reader.result;};reader.readAsDataURL(blob);}
- else frame.src=url;
- return {dialog:own,close};
+export function openPdfWindow(root, blob, {title='Document'}={}) {
+  const view = root.defaultView;
+  if (!view.BroadcastChannel || !blob?.size || view.location.hash) {
+    throw new Error('The PDF could not open.');
+  }
+  const id = view.crypto.randomUUID();
+  const channel = new view.BroadcastChannel('avis-fin-pdf-' + id);
+  const session = new view.BroadcastChannel(SESSION_CHANNEL);
+  return new Promise((resolve, reject) => {
+    let offered = false, displayed = false, disposed = false;
+    const finish = reason => {
+      if (disposed) return;
+      disposed = true;
+      if (reason) channel.postMessage({type:'cancel'});
+      view.clearTimeout(timer);
+      channel.close();
+      session.close();
+      view.removeEventListener('pagehide', cancelled);
+      if (!displayed) reject(reason || new Error('The PDF window closed before displaying the document.'));
+    };
+    const cancelled = () => finish(new Error('The PDF request ended.'));
+    const timer = view.setTimeout(() => finish(new Error('The PDF window did not confirm opening.')), 45000);
+    view.addEventListener('pagehide', cancelled, {once:true});
+    session.onmessage = ({data}) => {
+      if (data?.type === 'signed-out' || data?.type === 'session-changed') cancelled();
+    };
+    channel.onmessage = ({data}) => {
+      if (data?.type === 'request' && !offered) {
+        offered = true;
+        try { channel.postMessage({type:'document', blob, title:String(title)}); }
+        catch (e) { finish(e); }
+        blob = null;
+      } else if (offered && !displayed && data?.type === 'displayed') {
+        displayed = true;
+        view.clearTimeout(timer);
+        resolve();
+      } else if (data?.type === 'closed') finish();
+      else if (data?.type === 'failed') finish(new Error('The PDF window could not display this document.'));
+    };
+    try {
+      const name='pdf-' + id.replaceAll('-', '').slice(0,27), hash='#avis-pdf-' + id;
+      const result=ownedTerminal(view) ? openNative(view,name,hash) :
+        openFinPanel(panelDesk(view),{name,title:String(title),hash,onClose:()=>{cancelled();}});
+      Promise.resolve(result).then(opened => {
+        if (opened === false) finish(new Error('The device declined the PDF window.'));
+      }, finish);
+    } catch (reason) { finish(reason); }
+  });
+}
+
+export async function startPdfWindow(root, view, readSession, render = renderPdf) {
+  const id = pdfId(view.location.hash);
+  const embedded=panelDesk(view)!==view.document;
+  if (!id || (!embedded && !ownedTerminal(view)) || !view.BroadcastChannel) return;
+  const session = new view.BroadcastChannel(SESSION_CHANNEL);
+  const channel = new view.BroadcastChannel('avis-fin-pdf-' + id);
+  const abort = new AbortController();
+  const signal = abort.signal;
+  const content = root.createElement('main');
+  content.className = 'fin-document';
+  content.hidden = true;
+  root.body.append(content);
+  let requested = false, received = false, displayed = false, confirmed = false, sequence = 0;
+  const timeout = view.setTimeout(() => close(), 45000);
+  function close(report = true) {
+    if (signal.aborted) return;
+    if (report) channel.postMessage({type:confirmed?'closed':'failed'});
+    abort.abort();
+    view.clearTimeout(timeout);
+    content.replaceChildren();
+    content.remove();
+    channel.close();
+    session.close();
+    if (embedded) view.frameElement?.closest('[data-fin-panel]')?.dispatchEvent(new view.parent.Event('fin-panel-close'));
+    else closeOwnWindow(view);
+  }
+  async function check() {
+    const current = ++sequence;
+    const allowed = await readSession();
+    if (signal.aborted || current !== sequence) return false;
+    if (!allowed) { close(); return false; }
+    content.hidden = !displayed;
+    if (displayed && !confirmed) {
+      confirmed = true;
+      view.clearTimeout(timeout);
+      channel.postMessage({type:'displayed'});
+    }
+    if (!requested) {
+      requested = true;
+      channel.postMessage({type:'request'});
+    }
+    return true;
+  }
+  channel.onmessage = async ({data}) => {
+    if (data?.type === 'cancel') { close(false); return; }
+    if (received || !requested || data?.type !== 'document' || !(data.blob instanceof view.Blob)) return;
+    received = true;
+    try {
+      await render(root, content, data.blob, data.title, signal, async () => {
+        const allowed=await readSession();
+        if (signal.aborted) return;
+        if (!allowed) { close(); return; }
+        if (typeof view.avisDesktop?.printBankDocument === 'function') view.avisDesktop.printBankDocument();
+        else view.print();
+      });
+      if (signal.aborted) return;
+      displayed = true;
+      await check();
+    } catch { close(); }
+  };
+  session.onmessage = ({data}) => {
+    if (data?.type === 'signed-out' || data?.type === 'session-changed') close();
+  };
+  view.addEventListener('pagehide', () => close(), {once:true, signal});
+  view.addEventListener('focus', () => void check(), {signal});
+  root.addEventListener('visibilitychange', () => {
+    if (root.hidden) { ++sequence; content.hidden = true; }
+    else void check();
+  }, {signal});
+  await check();
+}
+
+async function renderPdf(root, target, blob, title, signal, print) {
+  const engine = await import('/pdf.min.mjs');
+  if (signal.aborted) return;
+  engine.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
+  const data = new Uint8Array(await blob.arrayBuffer());
+  if (signal.aborted) return;
+  const task = engine.getDocument({data, isEvalSupported:false});
+  signal.addEventListener('abort', () => { void task.destroy().catch(() => {}); }, {once:true});
+  const pdf = await task.promise;
+  if (signal.aborted) return;
+  const button = root.createElement('button');
+  button.type = 'button';
+  button.textContent = 'Print';
+  button.className = 'fin-document-print';
+  button.onclick = print;
+  target.setAttribute('aria-label', String(title || 'Document'));
+  target.append(button);
+  // Keep the PDF bytes in memory only. Rasterise one page at a time and
+  // release its drawing surface before constructing the next.
+  for (let index = 1; index <= pdf.numPages; index++) {
+    const page = await pdf.getPage(index);
+    if (signal.aborted) return;
+    const base = page.getViewport({scale:1});
+    const viewport = page.getViewport({scale:Math.min(2, 2000 / Math.max(base.width, base.height))});
+    const canvas = root.createElement('canvas');
+    canvas.width = Math.ceil(viewport.width);
+    canvas.height = Math.ceil(viewport.height);
+    await page.render({canvas, canvasContext:canvas.getContext('2d'), viewport}).promise;
+    if (signal.aborted) return;
+    const image = root.createElement('img');
+    // Keep the PDF viewer compatible with the bank's existing img-src policy.
+    image.src = canvas.toDataURL('image/png');
+    image.alt = 'Page ' + index + ' of ' + pdf.numPages;
+    await image.decode();
+    canvas.width = canvas.height = 0;
+    page.cleanup();
+    if (signal.aborted) return;
+    target.append(image);
+  }
 }

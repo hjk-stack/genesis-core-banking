@@ -436,7 +436,7 @@ export function createFinComposer({root=document,request,view=root.defaultView||
   const bytes=Uint8Array.from(view.atob(pdf),character=>character.charCodeAt(0));
   // The advice opens in its own free-floating window with a print option, not as a download (the bank owner: "convert into free
   // floating popup window without address bar ... here must be the print option"; "drafts must be printed").
-  openPdfWindow(root,new Blob([bytes],{type:'application/pdf'}),{title:name?name.replace(/\.pdf$/i,''):'FIN transaction advice'});
+  await openPdfWindow(root,new Blob([bytes],{type:'application/pdf'}),{title:name?name.replace(/\.pdf$/i,''):'FIN transaction advice'});
  },slipButton));
  clearNostro.addEventListener('click',()=>void act(async()=>{
   if(!draft?.draftId)return;

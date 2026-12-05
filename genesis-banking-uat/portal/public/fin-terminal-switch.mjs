@@ -1,9 +1,73 @@
+import {openFinPanel} from './fin-panel.mjs';
+export const BANK_ORIGIN = 'https://bank.avispay.online';
+export const TERMINAL_NAME = 'avis-fin-terminal';
+export const SESSION_CHANNEL = 'avis-fin-terminal-session';
+const DOCUMENT_FRAGMENT = /^#avis-pdf-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/;
+
+export function pdfId(hash) {
+  return DOCUMENT_FRAGMENT.exec(hash)?.[1] ?? null;
+}
+
+export function nativeHost(view) {
+  return view.top === view && view.location?.origin === BANK_ORIGIN &&
+    typeof view.avisDesktop?.isServiceWindow === 'boolean' && typeof view.avisDesktop.openWindow === 'function' ? view.avisDesktop : null;
+}
+
+export function ownedTerminal(view) {
+  const host = nativeHost(view);
+  return !!host && host.isServiceWindow === true && view.location.pathname === '/fin-terminal' &&
+    view.location.search === '?own=1';
+}
+
+export function closeOwnWindow(view) {
+  if (!ownedTerminal(view)) return;
+  if (typeof view.avisDesktop.windowControl === 'function') view.avisDesktop.windowControl('close');
+  else view.close();
+}
+
+export function openNative(view, name, hash = '') {
+  const host = nativeHost(view);
+  if (!host) throw new Error('The native window host is unavailable for this action.');
+  if (hash && (!pdfId(hash) || !ownedTerminal(view) || view.location.hash)) throw new Error('Invalid document window.');
+  const url = new URL('/fin-terminal?own=1', BANK_ORIGIN);
+  url.hash = hash;
+  const {availWidth = 1440, availHeight = 900} = view.screen || {};
+  const dispatch = hash && typeof host.openBankDocument === 'function'
+    ? host.openBankDocument.bind(host) : host.openWindow.bind(host);
+  return dispatch(url.href, {name, title:'', width:Math.round(availWidth * 2 / 3), height:Math.round(availHeight * 2 / 3)});
+}
+
+// Only a signed-in FinTerminal child responds to a specific desk's probe.
+export function terminalPresence(view) {
+  if (!ownedTerminal(view) || view.location.hash || !view.BroadcastChannel) return null;
+  const id = view.crypto.randomUUID();
+  const channel = new view.BroadcastChannel(SESSION_CHANNEL);
+  let ready = false, disposed = false;
+  channel.onmessage = ({data}) => {
+    if (!ready) return;
+    if (data?.type === 'terminal-probe' && typeof data.probe === 'string') {
+      channel.postMessage({type:'terminal-ready', id, probe:data.probe});
+    }
+    if (data?.type === 'terminal-close' && data.id === id &&
+        view.avisWindowClose?.allow?.() !== false) closeOwnWindow(view);
+  };
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    if (ready) channel.postMessage({type:'terminal-gone', id});
+    ready = false;
+    channel.close();
+  };
+  view.addEventListener('pagehide', dispose, {once:true});
+  return {ready() { ready = true; }, dispose};
+}
+
 // Requested by the bank owner with the FinTerminal ISO 20022 specification: "That must be a further SWITCH to be opened in
 // the payments in sovereign admin". Its own section under the Manual IP-Handler, the same switch; the terminal is a window of
 // this bank (/fin-terminal) sharing its sign-in.
 export const FIN_TERMINAL_PATH='/fin-terminal';
-export const FIN_TERMINAL_WINDOW='avis-fin-terminal';
-export const FIN_TERMINAL_CHANNEL='avis-fin-terminal-session';
+export const FIN_TERMINAL_WINDOW=TERMINAL_NAME;
+export const FIN_TERMINAL_CHANNEL=SESSION_CHANNEL;
 // A FinTerminal whose sign-in had ended went to the sign-in from here; signed in again, the desk brings it back (app.mjs).
 export const FIN_TERMINAL_RETURN='avisFinTerminalAfterSignIn';
 
@@ -14,48 +78,114 @@ export function finTerminalControls(){
   '<p class="form-error" role="alert" data-fin-terminal-error></p></div></section>';
 }
 
-// A window of its own at two thirds of the screen, centred on it - never maximised and never exactly over the bank's page.
-export function finTerminalWindowFeatures(screen={}){
- const wide=screen.availWidth||1440,high=screen.availHeight||900,width=Math.round(wide*2/3),height=Math.round(high*2/3);
- return 'popup=yes,width='+width+',height='+height+',left='+Math.round((screen.availLeft||0)+(wide-width)/2)+',top='+Math.round((screen.availTop||0)+(high-height)/2);
-}
-
-export function createFinTerminalSwitch({root=document,windowApi=root.defaultView}={}){
- let panel=null,terminal=null,timer=null;
- const isOpen=()=>{try{return !!terminal&&!terminal.closed;}catch{return false;}};
- const error=message=>{const slot=panel?.querySelector('[data-fin-terminal-error]');if(slot)slot.textContent=message;};
- function paint(){
-  const button=panel?.isConnected?panel.querySelector('[data-fin-terminal-switch]'):null;if(!button)return;
-  const state=isOpen()?'ACTIVE':'CLOSED';button.dataset.state=state;button.setAttribute('aria-checked',String(state==='ACTIVE'));
- }
- function stop(){if(timer!==null){windowApi.clearInterval(timer);timer=null;}}
- // The terminal closed with its own window button turns its switch off.
- function watch(){if(timer===null)timer=windowApi.setInterval(()=>{if(isOpen())return;stop();terminal=null;paint();},500);}
- function open(){
-  error('');
-  try{
-   const child=windowApi.open('',FIN_TERMINAL_WINDOW,finTerminalWindowFeatures(windowApi.screen));
-   if(!child)throw Error('Allow this page to open the FinTerminal window.');
-   // A terminal already open - its switch lost with a reload of this page - comes forward as it is, never reloaded, so
-   // nothing written in it is lost.
-   let shown='';try{shown=child.location.pathname;}catch{}
-   if(shown!==FIN_TERMINAL_PATH){try{child.sessionStorage?.setItem('avisFinTerminalAfterAdmission',FIN_TERMINAL_PATH);}catch{}child.location.replace(FIN_TERMINAL_PATH);}
-   try{child.focus();}catch{}
-   terminal=child;watch();
-  }catch(reason){terminal=null;error(reason.message||'Could not open the FinTerminal window. Try again.');}
-  paint();
- }
- function shut(){const child=terminal;terminal=null;stop();try{child?.close();}catch{}paint();}
- function bind(container=root){
-  const next=container.matches?.('[data-fin-terminal-controls]')?container:container.querySelector?.('[data-fin-terminal-controls]');if(!next)return;
-  panel=next;panel.querySelector('[data-fin-terminal-switch]').onclick=()=>isOpen()?shut():open();
-  if(isOpen())watch();
-  paint();
- }
- // Signing out or changing the workspace closes the terminal with the session it was opened in. A terminal this page lost
- // its handle on with a reload is told as well: it checks its sign-in again and closes once that has ended (Codex review
- // finding, P2).
- function announce(){try{const channel=new windowApi.BroadcastChannel(FIN_TERMINAL_CHANNEL);channel.postMessage({type:'session-changed'});channel.close();}catch{}}
- function close(){shut();error('');announce();}
- return {bind,close};
+export function createFinTerminalSwitch({root=document, windowApi=root.defaultView}={}) {
+  let panel, channel, child, probe, interval, deadline, webPanel, launching = false;
+  const error = message => {
+    const field = panel?.querySelector('[data-fin-terminal-error]');
+    if (field) field.textContent = message;
+  };
+  function paint() {
+    const toggle = panel?.querySelector('[data-fin-terminal-switch]');
+    if (!toggle) return;
+    toggle.dataset.state = (child || webPanel?.isConnected) ? 'ACTIVE' : 'CLOSED';
+    toggle.setAttribute('aria-checked', String(!!child || !!webPanel?.isConnected));
+    toggle.setAttribute('aria-busy', String(launching));
+  }
+  function stopProbe() {
+    windowApi.clearInterval(interval);
+    windowApi.clearTimeout(deadline);
+    probe = null;
+    launching = false;
+  }
+  function listen() {
+    if (channel) return channel;
+    channel = new windowApi.BroadcastChannel(SESSION_CHANNEL);
+    channel.onmessage = ({data}) => {
+      if (data?.type === 'terminal-ready' && probe && data.probe === probe && typeof data.id === 'string') {
+        child = data.id;
+        stopProbe();
+        error('');
+      } else if (data?.type === 'terminal-gone' && child === data.id) child = null;
+      paint();
+    };
+    return channel;
+  }
+  function discover(opening) {
+    stopProbe();
+    launching = opening;
+    const token = windowApi.crypto.randomUUID();
+    probe = token;
+    const send = () => channel.postMessage({type:'terminal-probe', probe:token});
+    send();
+    interval = windowApi.setInterval(send, 350);
+    deadline = windowApi.setTimeout(() => {
+      child = null;
+      stopProbe();
+      if (opening) error('FinTerminal did not confirm that its window opened.');
+      paint();
+    }, opening ? 20000 : 3500);
+    paint();
+    return token;
+  }
+  async function open() {
+    if (launching) return;
+    error('');
+    let token;
+    try {
+      if (!nativeHost(windowApi)) {
+        webPanel = openFinPanel(root, {name:TERMINAL_NAME, title:'FinTerminal ISO 20022', onBeforeClose(){
+          root.querySelectorAll('[data-fin-panel^="pdf-"]').forEach(doc=>doc.dispatchEvent(new root.defaultView.Event('fin-panel-close')));
+        }, onClose(){
+          webPanel=null; paint(); panel?.querySelector('[data-fin-terminal-switch]')?.focus();
+        }});
+        paint(); return;
+      }
+      listen();
+      token = discover(true);
+      if (await openNative(windowApi, TERMINAL_NAME) === false) throw new Error('The device declined the FinTerminal window.');
+    } catch (reason) {
+      if (token && token !== probe) return;
+      if (child) return;
+      stopProbe();
+      error(reason.message);
+      paint();
+    }
+  }
+  function shut() {
+    webPanel?.dispatchEvent(new root.defaultView.Event('fin-panel-close'));
+    if (child) channel?.postMessage({type:'terminal-close', id:child});
+    child = null;
+    stopProbe();
+    paint();
+  }
+  function refresh() {
+    if (channel && !launching) discover(false);
+  }
+  function bind(container=root) {
+    const selector = '[data-fin-terminal-controls]';
+    panel = container.matches?.(selector) ? container : container.querySelector?.(selector);
+    if (!panel) return;
+    panel.querySelector('[data-fin-terminal-switch]').onclick = () => {
+      if (webPanel?.isConnected) shut();
+      else if (child) channel?.postMessage({type:'terminal-close', id:child});
+      else void open();
+    };
+    if (nativeHost(windowApi) && windowApi.BroadcastChannel && !channel) {
+      listen();
+      refresh();
+      windowApi.addEventListener('focus', refresh);
+    }
+    paint();
+  }
+  function close() {
+    shut();
+    error('');
+    if (windowApi.BroadcastChannel) {
+      listen().postMessage({type:'session-changed'});
+      channel.close();
+      channel = null;
+    }
+    windowApi.removeEventListener('focus', refresh);
+  }
+  return {bind, close, open};
 }
