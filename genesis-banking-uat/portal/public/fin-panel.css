@@ -1,4 +1,7 @@
 .fin-floating-panel{box-sizing:border-box;position:fixed;z-index:10000;left:50%;top:50%;transform:translate(-50%,-50%);width:min(96vw,max(760px,68vw));height:min(92dvh,max(640px,76dvh));max-width:100vw;max-height:100dvh;min-width:min(320px,100vw);min-height:min(240px,100dvh);margin:0;padding:0;border:0;border-radius:10px;overflow:hidden;resize:both;background:#0a1220;box-shadow:0 12px 50px #0007}
+@media (pointer:coarse){
+ .fin-floating-panel[data-fin-panel="avis-fin-terminal"]:not([data-minimized]):not([data-maximized]){width:calc(100vw - 16px);height:calc(100dvh - 16px);min-width:0;min-height:0}
+}
 .fin-floating-panel[data-fin-pdf]{border:0;border-radius:0;box-shadow:none;outline:none;padding:0}
 .fin-floating-panel iframe{display:block;width:100%;height:100%;border:0}
 .fin-floating-controls{position:absolute;top:3px;left:6px;display:flex;align-items:center;gap:3px}

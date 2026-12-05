@@ -1,13 +1,13 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FinTerminal ISO 20022</title><link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/favicon-180.png"><link rel="stylesheet" href="/fin-terminal.css"><script type="module" src="/fin-terminal.mjs"></script><link rel="stylesheet" href="/fin-panel.css"></head>
 <body><main class="fin-terminal" data-fin-terminal hidden>
-<header class="fin-terminal-bar"><h1>FinTerminal ISO 20022</h1>
+<div class="fin-terminal-bar"><h1>FinTerminal ISO 20022</h1>
 <button type="button" class="fin-stp" data-fin-stp data-state="LOCKED" aria-pressed="false">MANUAL INTERVENTION: LOCKED</button>
 <div class="fin-terminal-screens" role="tablist" aria-label="FinTerminal screens">
 <button type="button" role="tab" id="fin-tab-fin" aria-controls="fin-screen-fin" aria-selected="true" data-fin-screen-tab="fin">1 · FIN – ISO 20022 Composer</button>
 <button type="button" role="tab" id="fin-tab-ip" aria-controls="fin-screen-ip" aria-selected="false" tabindex="-1" data-fin-screen-tab="ip">2 · Interbank Direct IP-to-IP Composer</button>
 </div>
-<p class="fin-uptime" role="status" data-fin-uptime data-state="CLOSED"></p></header>
+<p class="fin-uptime" role="status" data-fin-uptime data-state="CLOSED"></p></div>
 <section class="fin-access" aria-labelledby="fin-access-title" data-fin-access hidden>
 <h2 id="fin-access-title">Access &amp; 4-Eyes</h2>
 <p class="fin-access-names"><span>Authorised</span><span data-fin-access-names></span></p>
@@ -124,7 +124,7 @@
 <p class="fin-status" role="status"><span data-fin-xsd data-state="unchecked">XSD: not checked</span><span data-fin-draft-state>New message</span></p>
 <ul class="fin-errors" data-fin-errors hidden></ul>
 </section>
-<footer class="fin-actions">
+<div class="fin-actions" role="group" aria-label="Message actions">
 <label class="fin-drafts"><span>Listing</span><input data-fin-search type="text" placeholder="Search…" autocomplete="off"><select data-fin-listing-filter><option value="all">All</option><option value="transacted">Transacted</option><option value="drafts">Drafts</option></select><select data-fin-drafts><option value="">New message</option></select></label>
 <button type="button" data-fin-new>New</button>
 <button type="button" data-fin-save>Save Draft</button>
@@ -132,7 +132,7 @@
 <button type="button" class="fin-primary" data-fin-register hidden>Register incoming</button>
 <button type="button" data-fin-slip hidden>Slip (PDF)</button>
 <button type="button" class="fin-primary" data-fin-clear-nostro hidden>Clear at NOSTRO</button>
-</footer>
+</div>
 </section>
 <section class="fin-terminal-screen fin-settle" role="tabpanel" id="fin-screen-ip" aria-labelledby="fin-tab-ip" data-fin-screen="ip" hidden>
 <section class="fin-wire" aria-labelledby="fin-wire-title" data-fin-wire>
@@ -165,5 +165,5 @@
 <div class="fin-node-art" data-fin-node-art aria-hidden="true"><span class="fin-node-figure" data-fin-node-figure hidden></span></div>
 </section>
 </section>
-<footer class="fin-terminal-foot"><button type="button" data-fin-sign-out>Sign out</button></footer>
+<button type="button" data-fin-sign-out>Sign out</button>
 </main></body></html>
