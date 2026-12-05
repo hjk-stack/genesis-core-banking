@@ -97,7 +97,8 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
     const art=/^[a-f0-9]{64}$/.test(s.artId||'')?`<img class="coin-icon" alt="" src="https://avis.land/exchange/converter/art/${s.artId}.png?w=64">`:'<span class="security-symbol" aria-hidden="true">◈</span>';
     return `<article class="crypto-wallet security-wallet solana-card ${selected===s.card_id?'selected':''}" role="listitem" tabindex="0" data-security="${esc(s.card_id)}" aria-label="${esc(title)} wallet">
      <button type="button" class="crypto-wallet-title security-holding-title" data-security-details aria-label="Select ${esc(title)}">${art}<strong>${esc(title)}</strong></button>
-     <span>Solana · SPL</span>${source?.quantity!=null?details([['Source holding',fmt(source.quantity)+' units']]):''}
+     <span>Solana · SPL</span>
+     <dl><dt>Available</dt><dd>${available!==null&&reserved!==null?fmt(unitsText(available-reserved)):'—'}</dd><dt>Reserved</dt><dd>${reserved===null?'—':fmt(unitsText(reserved))}</dd>${source?.quantity!=null?`<dt>Source holding</dt><dd>${fmt(source.quantity)} units</dd>`:''}</dl>
      <p class="wallet-robot-frozen">Trade allowance: ${tradeAllowance(account)}</p>
      <div class="crypto-wallet-actions">${tool('delegate','Trade allowance','◈',!!account)}${tool('buy','Buy','⇄',!!account)}${tool('solana-receive','Receive','▦')}${isAdmin()?tool('hide','Remove wallet card','×',!!account):''}${tool('send','Send','↗',!!account&&canSend(account))}</div>
      <p class="form-error" role="alert" data-security-wallet-error></p></article>`;

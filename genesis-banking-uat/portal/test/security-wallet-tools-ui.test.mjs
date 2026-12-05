@@ -126,7 +126,9 @@ test('the Solana card opens its QR, copy and share tools in Receive and keeps th
  const ui=await setup({cardRows:rows,action:path=>path==='crypto/wallet'?{address_id:wallet.id,user_id:'1',network:'SOLANA',public_address:wallet.address,qr:wallet.qr}:undefined});
  const detail=document.querySelector('.security-conversion'),card=ui.card(rows[0].card_id);
  assert.ok(detail.children[1].querySelector('canvas[tabindex="0"]'));assert.doesNotMatch(detail.textContent,/Solana receiving address|Copy address/);
- assert.doesNotMatch(card.textContent,/aAVISP|Available|Reserved|Receiving wallet|Create receiving wallet|Details|Delivery standard|Selling terms/);
+ assert.doesNotMatch(card.textContent,/aAVISP|Receiving wallet|Create receiving wallet|Details|Delivery standard|Selling terms/);
+ assert.match(card.textContent,/Available/,'Solana card shows Available');assert.match(card.textContent,/Reserved/,'Solana card shows Reserved');
+ const dds=[...card.querySelectorAll('dl dd')].map(dd=>dd.textContent);assert.equal(dds[0],'—','Available dash');assert.equal(dds[1],'—','Reserved dash');
  const receive=card.querySelector('[data-security-solana-receive]');await receive.onclick();
  const popup=document.querySelector('dialog');assert.equal(popup.querySelector('img').src,wallet.qr);
  await popup.querySelector('[data-security-copy]').onclick();await popup.querySelector('[data-security-share]').onclick();assert.deepEqual(ui.copied,[wallet.address]);assert.ok(ui.shared[0].text.includes(wallet.address));
