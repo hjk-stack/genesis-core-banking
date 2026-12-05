@@ -576,7 +576,7 @@ const cryptoManager=createCryptoWorkspace({api,identity:()=>identity,registerOff
 const paymentWizard=createPaymentWizard({api,accounts:()=>cache.accounts||[],refresh:render,notice,data:view=>cache[view]||[],isAdmin:()=>identity.admin,userId:()=>identity.customerUserId,settle:async r=>{if(!await openForm('settletransfer'))return;$('#action-form').elements.requestId.value=r.request_id;$('#action-form').elements.requestId.readOnly=true;}});
 const cardManager=createCardManager({api,refresh:render,notice});
 const abiqGenerator=createAbiqGenerator({api});
-const accountStatements=createAccountStatements({api,assignNumber:abiqGenerator.assign,canAssign:()=>identity.admin||identity.canSwitchWorkspace});
+const accountStatements=createAccountStatements({api,assignNumber:abiqGenerator.assign,canAssign:()=>identity.admin||identity.canSwitchWorkspace,refresh:render});
 const nostroStatements=createNostroStatements({api});
 const custodyTickets=createCustodyTickets();
 const frontendUsersWindow=createFrontendUsers({api});
