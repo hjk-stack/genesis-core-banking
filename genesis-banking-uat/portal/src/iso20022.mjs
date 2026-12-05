@@ -51,10 +51,10 @@ export async function readIso20022(xml){
    debtorAgentBic:tx.DbtrAgt?.FinInstnId?.BICFI||'',creditorAgentBic,
    intermediaryBic:tx.IntrmyAgt1?.FinInstnId?.BICFI||'',
    intermediaryAddress:joinAll(tx.IntrmyAgt1?.FinInstnId?.PstlAdr?.AdrLine),
-   ultimateDebtorName:tx.UltmtDbtr?.Nm||'',ultimateDebtorStreet:tx.UltmtDbtr?.PstlAdr?.StrtNm||joinAll(tx.UltmtDbtr?.PstlAdr?.AdrLine),
-   ultimateDebtorCity:tx.UltmtDbtr?.PstlAdr?.TwnNm||'',ultimateDebtorPlz:tx.UltmtDbtr?.PstlAdr?.PstCd||'',ultimateDebtorCountry:tx.UltmtDbtr?.PstlAdr?.Ctry||'',
-   ultimateCreditorName:tx.UltmtCdtr?.Nm||'',ultimateCreditorStreet:tx.UltmtCdtr?.PstlAdr?.StrtNm||joinAll(tx.UltmtCdtr?.PstlAdr?.AdrLine),
-   ultimateCreditorCity:tx.UltmtCdtr?.PstlAdr?.TwnNm||'',ultimateCreditorPlz:tx.UltmtCdtr?.PstlAdr?.PstCd||'',ultimateCreditorCountry:tx.UltmtCdtr?.PstlAdr?.Ctry||'',
+   debtorStreet:tx.Dbtr?.PstlAdr?.StrtNm||tx.UltmtDbtr?.PstlAdr?.StrtNm||joinAll(tx.UltmtDbtr?.PstlAdr?.AdrLine),
+   debtorCity:tx.Dbtr?.PstlAdr?.TwnNm||tx.UltmtDbtr?.PstlAdr?.TwnNm||'',debtorPlz:tx.Dbtr?.PstlAdr?.PstCd||tx.UltmtDbtr?.PstlAdr?.PstCd||'',debtorCountry:tx.Dbtr?.PstlAdr?.Ctry||tx.UltmtDbtr?.PstlAdr?.Ctry||'',
+   creditorStreet:tx.Cdtr?.PstlAdr?.StrtNm||tx.UltmtCdtr?.PstlAdr?.StrtNm||joinAll(tx.UltmtCdtr?.PstlAdr?.AdrLine),
+   creditorCity:tx.Cdtr?.PstlAdr?.TwnNm||tx.UltmtCdtr?.PstlAdr?.TwnNm||'',creditorPlz:tx.Cdtr?.PstlAdr?.PstCd||tx.UltmtCdtr?.PstlAdr?.PstCd||'',creditorCountry:tx.Cdtr?.PstlAdr?.Ctry||tx.UltmtCdtr?.PstlAdr?.Ctry||'',
    unstructuredRemittance,structuredReference:tx.RmtInf?.Strd?.CdtrRefInf?.Ref||'',
    regulatoryCountry:tx.RgltryRptg?.Authrty?.Ctry||'',regulatoryCode:tx.RgltryRptg?.Dtls?.Cd||'',
    regulatoryDetails:joinAll(tx.RgltryRptg?.Dtls?.Inf)};
@@ -73,16 +73,16 @@ export async function buildPacs008(p){
  const clrSys=clrCd?'<ClrSys><Cd>'+esc(clrCd)+'</Cd></ClrSys>':'';
  const pmtTpInf=instrPrty||svcLvl?'<PmtTpInf>'+(instrPrty?'<InstrPrty>'+esc(instrPrty)+'</InstrPrty>':'')+(svcLvl?'<SvcLvl><Cd>'+esc(svcLvl)+'</Cd></SvcLvl>':'')+'</PmtTpInf>':'';
  const intermediary=p.intermediaryBic?'<IntrmyAgt1><FinInstnId><BICFI>'+esc(bic(p.intermediaryBic))+'</BICFI></FinInstnId></IntrmyAgt1>':'';
- const ultmtAddr=({street,plz,city,country})=>{if(!street&&!plz&&!city&&!country)return '';return '<PstlAdr>'+(street?'<StrtNm>'+esc(street)+'</StrtNm>':'')+(plz?'<PstCd>'+esc(plz)+'</PstCd>':'')+(city?'<TwnNm>'+esc(city)+'</TwnNm>':'')+(country?'<Ctry>'+esc(country)+'</Ctry>':'')+'</PstlAdr>';};
- const ultmtDbtr=p.ultimateDebtorName?'<UltmtDbtr><Nm>'+esc(p.ultimateDebtorName)+'</Nm>'+ultmtAddr({street:p.ultimateDebtorStreet,plz:p.ultimateDebtorPlz,city:p.ultimateDebtorCity,country:p.ultimateDebtorCountry})+'</UltmtDbtr>':'';
- const ultmtCdtr=p.ultimateCreditorName?'<UltmtCdtr><Nm>'+esc(p.ultimateCreditorName)+'</Nm>'+ultmtAddr({street:p.ultimateCreditorStreet,plz:p.ultimateCreditorPlz,city:p.ultimateCreditorCity,country:p.ultimateCreditorCountry})+'</UltmtCdtr>':'';
+ const partyAddr=({street,plz,city,country})=>{if(!street&&!plz&&!city&&!country)return '';return '<PstlAdr>'+(street?'<StrtNm>'+esc(street)+'</StrtNm>':'')+(plz?'<PstCd>'+esc(plz)+'</PstCd>':'')+(city?'<TwnNm>'+esc(city)+'</TwnNm>':'')+(country?'<Ctry>'+esc(country)+'</Ctry>':'')+'</PstlAdr>';};
+ const debtorAddr=partyAddr({street:p.debtorStreet,plz:p.debtorPlz,city:p.debtorCity,country:p.debtorCountry});
+ const creditorAddr=partyAddr({street:p.creditorStreet,plz:p.creditorPlz,city:p.creditorCity,country:p.creditorCountry});
  const ustrd=p.unstructuredRemittance||p.reference||'';
  const rmtUstrd=ustrd?'<Ustrd>'+esc(text(ustrd,'reference',140))+'</Ustrd>':'';
  const rmtStrd=p.structuredReference?'<Strd><CdtrRefInf><Tp><CdOrPrtry><Cd>SCOR</Cd></CdOrPrtry></Tp><Ref>'+esc(p.structuredReference)+'</Ref></CdtrRefInf></Strd>':'';
  const rmtInf=rmtUstrd||rmtStrd?'<RmtInf>'+rmtUstrd+rmtStrd+'</RmtInf>':'<RmtInf><Ustrd>'+esc(text(p.endToEndId,'reference',140))+'</Ustrd></RmtInf>';
  const rgltry=p.regulatoryCountry||p.regulatoryCode||p.regulatoryDetails?'<RgltryRptg>'+(p.regulatoryCountry?'<Authrty><Ctry>'+esc(p.regulatoryCountry)+'</Ctry></Authrty>':'')+(p.regulatoryCode||p.regulatoryDetails?'<Dtls>'+(p.regulatoryCode?'<Cd>'+esc(p.regulatoryCode)+'</Cd>':'')+(p.regulatoryDetails?'<Inf>'+esc(p.regulatoryDetails)+'</Inf>':'')+'</Dtls>':'')+'</RgltryRptg>':'';
  const debtorAgentBic=p.debtorAgentBic||p.senderBic;
- const xml=`<?xml version="1.0" encoding="UTF-8"?><Document xmlns="urn:iso:std:iso:20022:tech:xsd:pacs.008.001.08"><FIToFICstmrCdtTrf><GrpHdr><MsgId>${id}</MsgId><CreDtTm>${esc(p.createdAt||new Date().toISOString())}</CreDtTm><NbOfTxs>1</NbOfTxs><CtrlSum>${amount}</CtrlSum><SttlmInf><SttlmMtd>${esc(sttlmMtd)}</SttlmMtd>${sttlmAcct}${clrSys}</SttlmInf><InstgAgt>${agent(p.senderBic)}</InstgAgt><InstdAgt>${agent(p.receiverBic)}</InstdAgt></GrpHdr><CdtTrfTxInf><PmtId><EndToEndId>${esc(text(p.endToEndId,'endToEndId',35))}</EndToEndId><UETR>${uetr}</UETR></PmtId>${pmtTpInf}<IntrBkSttlmAmt Ccy="${esc(p.currency)}">${amount}</IntrBkSttlmAmt><IntrBkSttlmDt>${date}</IntrBkSttlmDt><ChrgBr>${chrgBr}</ChrgBr>${intermediary}${ultmtDbtr}<Dbtr><Nm>${esc(text(p.debtorName,'debtorName',140))}</Nm></Dbtr><DbtrAcct>${account(p.debtorIban,p.debtorAccountType)}</DbtrAcct><DbtrAgt>${agent(debtorAgentBic)}</DbtrAgt><CdtrAgt>${agent(p.creditorBic||p.creditorAgentBic||p.receiverBic)}</CdtrAgt><Cdtr><Nm>${esc(text(p.creditorName,'creditorName',140))}</Nm>${postal(p.creditorAddress)}</Cdtr><CdtrAcct>${account(p.creditorIban,p.creditorAccountType)}</CdtrAcct>${ultmtCdtr}${rgltry}${rmtInf}</CdtTrfTxInf></FIToFICstmrCdtTrf></Document>`;
+ const xml=`<?xml version="1.0" encoding="UTF-8"?><Document xmlns="urn:iso:std:iso:20022:tech:xsd:pacs.008.001.08"><FIToFICstmrCdtTrf><GrpHdr><MsgId>${id}</MsgId><CreDtTm>${esc(p.createdAt||new Date().toISOString())}</CreDtTm><NbOfTxs>1</NbOfTxs><CtrlSum>${amount}</CtrlSum><SttlmInf><SttlmMtd>${esc(sttlmMtd)}</SttlmMtd>${sttlmAcct}${clrSys}</SttlmInf><InstgAgt>${agent(p.senderBic)}</InstgAgt><InstdAgt>${agent(p.receiverBic)}</InstdAgt></GrpHdr><CdtTrfTxInf><PmtId><EndToEndId>${esc(text(p.endToEndId,'endToEndId',35))}</EndToEndId><UETR>${uetr}</UETR></PmtId>${pmtTpInf}<IntrBkSttlmAmt Ccy="${esc(p.currency)}">${amount}</IntrBkSttlmAmt><IntrBkSttlmDt>${date}</IntrBkSttlmDt><ChrgBr>${chrgBr}</ChrgBr>${intermediary}<Dbtr><Nm>${esc(text(p.debtorName,'debtorName',140))}</Nm>${debtorAddr}</Dbtr><DbtrAcct>${account(p.debtorIban,p.debtorAccountType)}</DbtrAcct><DbtrAgt>${agent(debtorAgentBic)}</DbtrAgt><CdtrAgt>${agent(p.creditorBic||p.creditorAgentBic||p.receiverBic)}</CdtrAgt><Cdtr><Nm>${esc(text(p.creditorName,'creditorName',140))}</Nm>${creditorAddr||postal(p.creditorAddress)}</Cdtr><CdtrAcct>${account(p.creditorIban,p.creditorAccountType)}</CdtrAcct>${rgltry}${rmtInf}</CdtTrfTxInf></FIToFICstmrCdtTrf></Document>`;
  await readIso20022(xml);return xml;
 }
 export async function buildPacs002(p){
