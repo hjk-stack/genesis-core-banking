@@ -19,7 +19,7 @@ test('bank service windows retain edits, move, raise, close and preserve modal a
     if(url.pathname==='/fin-terminal')return route.fulfill({contentType:'text/html',body:'<button style="margin-top:60px">Terminal entry</button>'});
     await route.fulfill({contentType:'text/html',body:`<!doctype html><link rel="stylesheet" href="/fin-panel.css">
      <button id="panel">FinTerminal</button><button id="open">Accounts</button><button id="approve">Review</button><input id="desk" aria-label="Desk edit">
-     <dialog id="accounts"><header class="dialog-heading">Account statement</header><textarea aria-label="Notes"></textarea></dialog>
+     <div style="height:140vh"></div><dialog id="accounts"><header class="dialog-heading">Account statement</header><textarea aria-label="Notes"></textarea></dialog>
      <dialog id="confirmation"><h2>Review</h2><button id="cancel">Cancel</button></dialog>
      <script type="module">import {showBankDialog} from '/bank-dialog.mjs';
      import {openFinPanel} from '/fin-panel.mjs';
@@ -32,6 +32,7 @@ test('bank service windows retain edits, move, raise, close and preserve modal a
    await page.getByRole('button',{name:'Accounts'}).click();const win=page.locator('#accounts');
    await win.locator('textarea').fill('kept while moving');
    const handle=await win.locator('header').boundingBox(),before=await win.boundingBox();
+   assert.ok(before.y>=0&&before.y+before.height<=800,'a service appended below a long desk opens inside the viewport');
    await page.mouse.move(handle.x+4,handle.y+4);await page.mouse.down();await page.mouse.move(handle.x+24,handle.y+24);await page.mouse.up();
    const after=await win.boundingBox();assert.ok(after.x>before.x&&after.y>before.y);
    await page.getByRole('button',{name:'Accounts'}).click();assert.equal(await win.locator('textarea').inputValue(),'kept while moving');

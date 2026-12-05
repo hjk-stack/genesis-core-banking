@@ -214,7 +214,7 @@ for(const width of [1440,390])test('collapsible accounts show credit/debit/refer
  const page=await browser.newPage({viewport:{width,height:950}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  try{
   await page.goto(base+'/admin#accounts');await page.getByRole('heading',{name:'Account holders',exact:true}).waitFor();assert.equal(await page.locator('[data-account-row]').count(),0);
-  await page.getByRole('button',{name:'Open accounts of '+business.full_name,exact:true}).click();const holder=page.locator('.account-group-dialog');await holder.getByRole('heading',{name:business.full_name,exact:true}).waitFor();assert.equal(await holder.locator('[data-account-row="'+personal.account_id+'"]').count(),0);
+  await page.getByRole('button',{name:'Open AVISPay Core Institution accounts',exact:true}).click();const holder=page.locator('.account-group-dialog');await holder.getByRole('heading',{name:'AVISPay Core Institution',exact:true}).waitFor();assert.equal(await holder.locator('[data-account-row="'+personal.account_id+'"]').count(),0);
   assert.equal(await holder.getByRole('columnheader',{name:'ABIQ code',exact:true}).count(),0);
   for(const label of ['ABIQ IBAN','Credit','Debit','Reference'])assert.ok(await holder.getByRole('columnheader',{name:label,exact:true}).count()>0);
   const row=holder.locator('[data-account-row="'+business.account_id+'"]'),group=holder.locator('.account-group').filter({has:page.locator('[data-account-row="'+business.account_id+'"]')});

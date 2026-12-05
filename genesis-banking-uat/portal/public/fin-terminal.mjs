@@ -67,7 +67,11 @@ export async function startFinTerminal({root=document,fetcher=fetch,windowApi=ro
   try{if(windowApi.opener)windowApi.close();}catch{}
   windowApi.setTimeout(()=>{if(!windowApi.closed)windowApi.location.replace('/');},300);
  }
+ let suspended=false;
+ windowApi.addEventListener('pagehide',()=>{suspended=true;checks++;});
+ windowApi.addEventListener('pageshow',e=>{suspended=false;if(e.persisted)void check();});
  async function check(){
+  if(leaving||suspended)return;
   const serial=++checks,session=await signInOf(fetcher);if(serial!==checks||session===undefined||leaving)return;
   // A browser holds one sign-in under way at a time (its pending cookie, Codex review finding, P2): a terminal of its own
   // that is not in front stays as it is and goes when it comes forward; the one the desk opened just closes.

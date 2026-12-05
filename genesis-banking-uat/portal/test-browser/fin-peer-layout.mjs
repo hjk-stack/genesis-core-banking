@@ -63,6 +63,8 @@ for(const width of [260,390,820,1440])test('screen A on '+(width<500?'a phone':w
   // The stream as it stands (the widths before this one sent theirs), then this one's message and the peer's answer.
   await page.waitForFunction(()=>document.querySelector('[data-fin-peer-link]').textContent!=='Peer link: NOT CONNECTED'||document.querySelector('[data-fin-peer-stream]').children.length===0);
   const before=await page.locator('[data-fin-peer-stream] li').count();
+  const outgoing=page.locator('[data-fin-peer-text]');
+  await outgoing.fill((await outgoing.inputValue())+' / layout '+width);
   await page.getByRole('button',{name:'Send to Peer Server'}).click();
   await page.waitForFunction(count=>document.querySelectorAll('[data-fin-peer-stream] li').length===count+2&&!document.querySelector('[data-fin-peer-send]').disabled,before);
   assert.equal(await page.locator('[data-fin-peer-link]').getAttribute('data-state'),'READY');
@@ -81,14 +83,14 @@ for(const width of [260,390,820,1440])test('screen A on '+(width<500?'a phone':w
   assert.ok(look.form.top>=look.panel.bottom-1,'composer under the panel');
   if(width>640)assert.ok(look.in.left>=look.out.right-1,'stream beside the message');else assert.ok(look.in.top>=look.out.bottom-1,'stream under the message');
   await page.screenshot({path:'test-results/fin-peer-'+width+'.png'});
-  // Step 5: the listening port opened for an hour to the peer's whitelisted address; nothing is sent meanwhile.
+  // A listening port accepts the peer while the registered outbound route remains available.
   if(!(await page.locator('[data-fin-peer-addresses] li').count())){
    await page.locator('[data-fin-peer-address]').fill('127.0.0.1');await page.getByRole('button',{name:'Add IP address'}).click();await page.locator('[data-fin-peer-addresses] li').waitFor();
   }
   await page.locator('[data-fin-listen-time]').selectOption('60');await page.locator('[data-fin-listen]').click();
   await page.waitForFunction(()=>document.querySelector('[data-fin-listen-state]').dataset.state==='LISTENING');
   assert.match(await page.locator('[data-fin-listen-state]').textContent(),/^Listening on port \d+ until .+ UTC · 0[01]:\d\d:\d\d left$/);
-  assert.equal(await page.locator('[data-fin-peer-send]').isDisabled(),true);
+  assert.equal(await page.locator('[data-fin-peer-send]').isEnabled(),true);
   const listening=await page.evaluate(()=>({sideways:document.documentElement.scrollWidth>innerWidth,state:getComputedStyle(document.querySelector('[data-fin-listen-state]')).color,
    parts:['.fin-peer-listen','.fin-peer-whitelist'].map(part=>document.querySelector(part).getBoundingClientRect().toJSON())}));
   assert.deepEqual({sideways:listening.sideways,state:listening.state},{sideways:false,state:'rgb(52, 211, 153)'});
