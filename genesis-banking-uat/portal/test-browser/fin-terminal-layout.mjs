@@ -37,6 +37,25 @@ before(async()=>{
 });
 after(async()=>{await browser?.close();await new Promise(resolve=>server?.close(resolve));});
 
+for (const width of [320, 390, 1024, 1440]) test('FinTerminal header clears the Mac window controls at '+width+'px', async () => {
+ const page=await browser.newPage({viewport:{width,height:900}});
+ try {
+  await page.goto(base+'/fin-terminal');
+  const bar=page.locator('.fin-terminal-bar');
+  await bar.waitFor();
+  const geometry=await bar.evaluate(header=>{
+   const title=header.querySelector('h1'), range=document.createRange();
+   range.selectNodeContents(title);
+   const text=range.getBoundingClientRect();
+   return {titleLeft:text.left,titleRight:text.right,width:innerWidth,
+    toggleRight:header.querySelector('[data-fin-stp]').getBoundingClientRect().right,
+    tabsRight:header.querySelector('[role=tablist]').getBoundingClientRect().right};
+  });
+  assert.ok(geometry.titleLeft >= (width===320 ? 96 : 113), 'clear space for the three top-left window controls');
+  for(const end of [geometry.titleRight,geometry.toggleRight,geometry.tabsRight])assert.ok(end<=geometry.width+1);
+ } finally { await page.close(); }
+});
+
 for(const width of [390,1440])test('the Payments switch opens the FinTerminal in its own window, dark blue with orange, at '+width+'px',async()=>{
  signedIn=true;required=false;gate=true;const context=await browser.newContext({viewport:{width,height:1000}}),page=await context.newPage(),errors=[];
  page.on('pageerror',error=>errors.push(error.message));context.on('page',tab=>tab.on('pageerror',error=>errors.push(error.message)));
