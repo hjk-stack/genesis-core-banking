@@ -481,16 +481,29 @@ export class FinPeers{
   // The booking enrichment must never stop the proof from printing: if the lookup fails, the protocol prints without it rather than
   // not at all (the bank owner, on the whole session proof: "The protocol proof could not be made" - it must always be printable).
   let bookings={};try{bookings=await this.terminal.receivedBookings(Object.values(outcome).map(o=>o.uetr));}catch{bookings={};}
+  // Every pacs.008's logistic transaction number - outgoing (event_parameters[0] is its UETR) and incoming (through the outcome
+  // map) - so the protocol prints it on every transfer, not only incoming (the bank owner: "Numbering still not showing").
+  const allUetrs=[];
+  for(const r of raw){
+   if(r.message_type===PACS008&&r.direction==='OUT'&&Array.isArray(r.event_parameters)&&r.event_parameters[0])allUetrs.push(r.event_parameters[0]);
+   if(r.direction==='IN'&&r.message_type===PACS008&&outcome[r.message_id])allUetrs.push(outcome[r.message_id].uetr);
+  }
+  let txNumbers={};try{txNumbers=await this.terminal.transactionNumbers(allUetrs);}catch{txNumbers={};}
   const rows=raw.map(r=>{
    let fin='';try{fin=asFin(r);}catch{fin=String(r.content||'');}
-   let booking=null;
+   let booking=null,number=null;
    try{
     // The UETR of the transfer (always printed), what became of it (booked, converted or held) and whether the bank's answer was
     // delivered to the sender (the world transmission). A transfer with no booking kept is held in suspense all the same.
     const got=r.direction==='IN'&&r.message_type===PACS008?outcome[r.message_id]:null;
     booking=got?{...(bookings[got.uetr]||{}),uetr:got.uetr,delivered:got.delivered,answer:got.status,peer:peer.display_name||peer.name||'the sender'}:null;
+    if(got)number=txNumbers[got.uetr]||null;
    }catch{booking=null;}
-   return {...r,fin,booking};
+   try{
+    if(!number&&r.message_type===PACS008&&r.direction==='OUT'&&Array.isArray(r.event_parameters)&&r.event_parameters[0])
+     number=txNumbers[r.event_parameters[0]]||null;
+   }catch{/* never stop the proof */}
+   return {...r,fin,booking,number};
   });
   return sessionProtocol({peer,rows});
  }

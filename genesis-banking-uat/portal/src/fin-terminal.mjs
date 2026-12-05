@@ -844,11 +844,11 @@ export class FinTerminal{
   // internally to shown in the printer and it is traseable"): its place in the book of transactions, by the order they were kept -
   // the same number every time it is printed, found again by its UETR.
   const numbers={};
-  for(const r of (await this.pool.query(`SELECT d.uetr,
+  for(const r of (await this.pool.query(`SELECT d.uetr,d.created_at,
      (SELECT count(*) FROM avis_core_v2.fin_terminal_drafts x
        WHERE x.created_at<d.created_at OR (x.created_at=d.created_at AND x.draft_id<=d.draft_id)) AS n
      FROM avis_core_v2.fin_terminal_drafts d WHERE d.uetr=ANY($1::uuid[])`,[ids])).rows)
-   numbers[r.uetr]=String(r.n).padStart(10,'0');
+   numbers[r.uetr]=FinTerminal.#logisticNumber(r.created_at,r.n);
   // The Suspense wallet's own Ethereum address - AVISPay PLC's own, the one official address that never changes (the bank owner:
   // "Must be the official allways the same wallet address for Eutherium we can't change. It is just the name of the Wallet is
   // Suspens"). The same address for every transaction, read once.
@@ -872,6 +872,18 @@ export class FinTerminal{
    walletAddress,
    clearing:r.clearing_at?(r.clearing_cleared_at?'CLEARED at the NOSTRO':'PENDING - awaiting clearing at the NOSTRO'):null,
    clearingRef:r.form?.settlementAccount||null};
+  return out;
+ }
+ // Logistic transaction numbers by UETR, for all directions (the protocol prints every transaction's number, not only incoming).
+ async transactionNumbers(uetrs){
+  const ids=[...new Set(uetrs)].filter(uetr=>ID.test(String(uetr)));
+  if(!ids.length)return {};
+  const out={};
+  for(const r of (await this.pool.query(`SELECT d.uetr,d.created_at,
+    (SELECT count(*) FROM avis_core_v2.fin_terminal_drafts x
+      WHERE x.created_at<d.created_at OR (x.created_at=d.created_at AND x.draft_id<=d.draft_id)) AS n
+    FROM avis_core_v2.fin_terminal_drafts d WHERE d.uetr=ANY($1::uuid[])`,[ids])).rows)
+   out[r.uetr]=FinTerminal.#logisticNumber(r.created_at,r.n);
   return out;
  }
  // A transfer taken before is answered as it was - booked or converted, or held - when every field that makes the payment is the
