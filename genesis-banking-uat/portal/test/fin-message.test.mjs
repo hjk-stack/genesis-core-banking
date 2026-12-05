@@ -43,7 +43,7 @@ test('a Debit is a direct debit (pacs.003.001.08) under the debtor\'s mandate - 
 
 test('optional parts left empty are left out, and the message still passes both schemas',async()=>{
  const form={...exampleForm()};
- for(const field of ['intermediaryBic','intermediaryAddress','ultimateDebtorName','ultimateDebtorAddress','ultimateCreditorName','ultimateCreditorAddress','structuredReference','unstructuredRemittance','regulatoryCountry','regulatoryCode','regulatoryDetails'])form[field]='';
+ for(const field of ['intermediaryBic','intermediaryAddress','ultimateDebtorName','ultimateDebtorStreet','ultimateDebtorCity','ultimateDebtorPlz','ultimateDebtorCountry','ultimateCreditorName','ultimateCreditorStreet','ultimateCreditorCity','ultimateCreditorPlz','ultimateCreditorCountry','structuredReference','unstructuredRemittance','regulatoryCountry','regulatoryCode','regulatoryDetails'])form[field]='';
  for(const [settlement,method] of [['INDA','INDA'],['INGA','INGA']]){
   const xml=buildFinMessage({...form,settlement,priority:'NORM/NURG'});
   assert.equal((await validateFinMessage(xml)).valid,true,settlement);
@@ -74,7 +74,7 @@ test('a character beyond the basic plane is never cut in two between lines: line
  assert.deepEqual(lines,['a'.repeat(69)+'\u{1F600}','b']);
  assert.ok(lines.every(line=>!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(line)));
  assert.deepEqual(detailPieces('\u{20000}'.repeat(36)),['\u{20000}'.repeat(35),'\u{20000}']);
- const xml=buildFinMessage({...exampleForm(),ultimateDebtorAddress:word});
+ const xml=buildFinMessage({...exampleForm(),intermediaryAddress:word});
  assert.deepEqual(await validateFinMessage(xml),{valid:true,errors:[]});
 });
 
@@ -142,15 +142,15 @@ test('no LEI: the intermediary agent and the ultimate parties carry an address, 
  const lines=detailPieces(long,70);
  assert.ok(lines.length===2&&lines.every(line=>line.length<=70),lines.join('|'));
  assert.ok(flat.includes('<IntrmyAgt1><FinInstnId><PstlAdr>'+lines.map(line=>'<AdrLine>'+line+'</AdrLine>').join('')+'</PstlAdr></FinInstnId></IntrmyAgt1>'),flat);
- assert.ok(flat.includes('<UltmtDbtr><Nm>Example Holding AG</Nm><PstlAdr><AdrLine>Examplestrasse 2, 8000 Example Town, Switzerland</AdrLine></PstlAdr></UltmtDbtr>'),flat);
- assert.ok(flat.includes('<UltmtCdtr><Nm>Example Supplier Group</Nm><PstlAdr><AdrLine>3 Rue Exemple, 75000 Example Ville, France</AdrLine></PstlAdr></UltmtCdtr>'),flat);
+ assert.ok(flat.includes('<UltmtDbtr><Nm>Example Holding AG</Nm><PstlAdr><StrtNm>Examplestrasse 2</StrtNm><PstCd>8000</PstCd><TwnNm>Example Town</TwnNm><Ctry>CH</Ctry></PstlAdr></UltmtDbtr>'),flat);
+ assert.ok(flat.includes('<UltmtCdtr><Nm>Example Supplier Group</Nm><PstlAdr><StrtNm>3 Rue Exemple</StrtNm><PstCd>75000</PstCd><TwnNm>Example Ville</TwnNm><Ctry>FR</Ctry></PstlAdr></UltmtCdtr>'),flat);
  assert.deepEqual(await validateFinMessage(xml),{valid:true,errors:[]});
  assert.deepEqual(readFinMessage(xml,DOMParser).form,normalizeForm(form));
  // At its longest an address still fits the schema's seven lines; written over several lines, it is one line of text.
  const longest='Word '.repeat(28).trim();
  assert.equal(longest.length,LIMITS.intermediaryAddress-1);
- assert.equal((await validateFinMessage(buildFinMessage({...exampleForm(),ultimateCreditorAddress:longest}))).valid,true);
- assert.equal(normalizeForm({ultimateDebtorAddress:' 2 Example Road \n Example Town '}).ultimateDebtorAddress,'2 Example Road Example Town');
+ assert.equal((await validateFinMessage(buildFinMessage({...exampleForm(),intermediaryAddress:longest}))).valid,true);
+ assert.equal(normalizeForm({ultimateDebtorStreet:' 2 Example Road \n Example Town '}).ultimateDebtorStreet,'2 Example Road Example Town');
  assert.equal(FIELDS.some(field=>/Lei$/.test(field)),false);
 });
 
