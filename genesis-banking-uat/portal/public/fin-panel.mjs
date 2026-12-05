@@ -1,3 +1,5 @@
+import {raiseBankWindow} from './bank-dialog.mjs';
+
 // Each document has one bank desk. A PDF opened by a terminal belongs to the same desk.
 export function panelDesk(view) {
  if (view.location?.search === '?window=1' && view.parent && view.parent !== view) {
@@ -45,9 +47,15 @@ export function openFinPanel(root, {name, title, hash='', onBeforeClose, onClose
   button(zoom,'zoom',full?'Restore size of':'Maximise',full?'−':'+');
   zoom.setAttribute('aria-pressed',String(full));
  };
- panel.addEventListener('fin-panel-focus',()=>{restore();panel.focus();});
+ panel.addEventListener('fin-panel-focus',()=>{restore();raiseBankWindow(panel);panel.focus();});
  grip.className='fin-floating-grip';grip.title='Move '+title;grip.setAttribute('aria-hidden','true');
  frame.dataset.finPanelFrame='';frame.title=title;frame.src='/fin-terminal?window=1'+hash;
+ // Pointer and focus events inside a terminal or a PDF stay in its own document.
+ frame.addEventListener('load',()=>{
+  const content=frame.contentDocument;
+  if(!content)return;
+  for(const type of ['pointerdown','focusin'])content.addEventListener(type,()=>raiseBankWindow(panel),true);
+ });
  let closing=false;
  const remove=()=>{
   if (closing || !panel.isConnected) return;
@@ -78,6 +86,6 @@ export function openFinPanel(root, {name, title, hash='', onBeforeClose, onClose
  };
  panel.addEventListener('fin-panel-close',remove);
  view.addEventListener('resize',fit);
- controls.append(close,minimize,zoom,grip);panel.append(frame,controls);root.body.append(panel);panel.focus();
+ controls.append(close,minimize,zoom,grip);panel.append(frame,controls);root.body.append(panel);raiseBankWindow(panel);panel.focus();
  return panel;
 }
