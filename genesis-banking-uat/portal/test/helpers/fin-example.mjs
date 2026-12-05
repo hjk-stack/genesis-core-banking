@@ -8,8 +8,9 @@ export const exampleForm=()=>({...blankForm(new Date('2026-11-27T09:00:00Z')),ue
  debtorName:'Example Debtor GmbH',debtorIban:exampleIban('DE','000000000001234567'),debtorAgentBic:'EXMPDEFFXXX',
  creditorName:'Example Creditor SARL',creditorIban:exampleIban('FR','00000000000000000000123'),creditorAgentBic:'SMPLFRPPXXX',
  intermediaryBic:'INTMGB2LXXX',intermediaryAddress:'1 Example Street, Example City EX1 1AA, United Kingdom',ultimateDebtorName:'Example Holding AG',
- ultimateDebtorAddress:'Examplestrasse 2, 8000 Example Town, Switzerland',ultimateCreditorName:'Example Supplier Group',
- ultimateCreditorAddress:'3 Rue Exemple, 75000 Example Ville, France',structuredReference:'RF18539007547034',
+ ultimateDebtorStreet:'Examplestrasse 2',ultimateDebtorCity:'Example Town',ultimateDebtorPlz:'8000',ultimateDebtorCountry:'CH',
+ ultimateCreditorName:'Example Supplier Group',ultimateCreditorStreet:'3 Rue Exemple',ultimateCreditorCity:'Example Ville',
+ ultimateCreditorPlz:'75000',ultimateCreditorCountry:'FR',structuredReference:'RF18539007547034',
  unstructuredRemittance:'Invoice EX-2026-0001',regulatoryCountry:'DE',regulatoryCode:'GDDS',
  regulatoryDetails:'Goods payment for industrial equipment, non-military use, licence EX-2201'});
 // An administrator the bank owner gave FinTerminal access in avis.land's User access management, as avis.land's admission answer

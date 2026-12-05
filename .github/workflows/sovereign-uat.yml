@@ -134,7 +134,36 @@ jobs:
           docker build -t "$SERVER/avispay-sovereign:$GITHUB_SHA" genesis-banking-uat/portal
           docker push "$SERVER/avispay-sovereign:$GITHUB_SHA"
           echo "AVISPAY_IMAGE=$SERVER/avispay-sovereign:$GITHUB_SHA" >> "$GITHUB_ENV"
+      - name: Release a window-only update to the existing bank container
+        if: github.event_name == 'push' && startsWith(github.event.head_commit.message, '[bank windows] ')
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=(-g genesis-banking-rg -n genesis-banking-uat)
+          revision=$(az containerapp show "${app[@]}" --query "properties.template.containers[].{name:name,image:image,release:env[?name=='RELEASE_SHA'].value|[0]}" -o json)
+          name=$(jq -er 'if length == 1 then .[0].name else empty end' <<<"$revision")
+          previous_image=$(jq -er '.[0].image' <<<"$revision")
+          previous_sha=$(jq -er '.[0].release' <<<"$revision")
+          [[ "$previous_sha" = "$BEFORE_SHA" ]]
+          base=https://bank.avispay.online
+          health() { curl --fail --silent --show-error --max-time 10 "$base/healthz" | jq -e --arg sha "$1" '.status == "ok" and .release == $sha' >/dev/null; }
+          health "$previous_sha"
+          update() { az containerapp update "${app[@]}" --container-name "$name" --image "$1" --set-env-vars "RELEASE_SHA=$2" --output none; }
+          update "$AVISPAY_IMAGE" "$GITHUB_SHA"
+          for attempt in {1..36}; do
+            if health "$GITHUB_SHA" && curl -fsS --max-time 10 "$base/fin-terminal.css" | cmp -s genesis-banking-uat/portal/public/fin-terminal.css - && curl -fsS --max-time 10 "$base/fin-panel.mjs" | cmp -s genesis-banking-uat/portal/public/fin-panel.mjs -; then
+              echo "Bank release $GITHUB_SHA is serving the verified window assets."
+              exit 0
+            fi
+            sleep 5
+          done
+          current=$(az containerapp show "${app[@]}" --query 'properties.template.containers[0].image' -o tsv)
+          if [[ "$current" = "$AVISPAY_IMAGE" ]]; then update "$previous_image" "$previous_sha"; fi
+          exit 1
       - name: Update existing application and verify authenticated banking reads
+        if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, '[bank windows] ')
         env:
           AVISPAY_PROVIDER_COINAPI_EMS_API_KEY: ${{ secrets.AVISPAY_PROVIDER_COINAPI_EMS_API_KEY }}
           AVISPAY_PROVIDER_COINAPI_NAAS_API_KEY: ${{ secrets.AVISPAY_PROVIDER_COINAPI_NAAS_API_KEY }}
@@ -149,8 +178,10 @@ jobs:
           AVISPAY_PROVIDER_STRIPE_WEBHOOK_SECRET: ${{ secrets.AVISPAY_PROVIDER_STRIPE_WEBHOOK_SECRET }}
         run: python3 genesis-banking-uat/azure/deploy-sovereign.py
       - name: Activate existing AG and AGi wallets and verify authenticated receiving evidence
+        if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, '[bank windows] ')
         run: python3 genesis-banking-uat/azure/verify-existing-crypto.py
       - name: Save authenticated wallet activation evidence
+        if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, '[bank windows] ')
         uses: actions/upload-artifact@v4
         with:
           name: avispay-crypto-wallet-evidence

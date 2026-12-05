@@ -51,8 +51,10 @@ export async function readIso20022(xml){
    debtorAgentBic:tx.DbtrAgt?.FinInstnId?.BICFI||'',creditorAgentBic,
    intermediaryBic:tx.IntrmyAgt1?.FinInstnId?.BICFI||'',
    intermediaryAddress:joinAll(tx.IntrmyAgt1?.FinInstnId?.PstlAdr?.AdrLine),
-   ultimateDebtorName:tx.UltmtDbtr?.Nm||'',ultimateDebtorAddress:joinAll(tx.UltmtDbtr?.PstlAdr?.AdrLine),
-   ultimateCreditorName:tx.UltmtCdtr?.Nm||'',ultimateCreditorAddress:joinAll(tx.UltmtCdtr?.PstlAdr?.AdrLine),
+   ultimateDebtorName:tx.UltmtDbtr?.Nm||'',ultimateDebtorStreet:tx.UltmtDbtr?.PstlAdr?.StrtNm||joinAll(tx.UltmtDbtr?.PstlAdr?.AdrLine),
+   ultimateDebtorCity:tx.UltmtDbtr?.PstlAdr?.TwnNm||'',ultimateDebtorPlz:tx.UltmtDbtr?.PstlAdr?.PstCd||'',ultimateDebtorCountry:tx.UltmtDbtr?.PstlAdr?.Ctry||'',
+   ultimateCreditorName:tx.UltmtCdtr?.Nm||'',ultimateCreditorStreet:tx.UltmtCdtr?.PstlAdr?.StrtNm||joinAll(tx.UltmtCdtr?.PstlAdr?.AdrLine),
+   ultimateCreditorCity:tx.UltmtCdtr?.PstlAdr?.TwnNm||'',ultimateCreditorPlz:tx.UltmtCdtr?.PstlAdr?.PstCd||'',ultimateCreditorCountry:tx.UltmtCdtr?.PstlAdr?.Ctry||'',
    unstructuredRemittance,structuredReference:tx.RmtInf?.Strd?.CdtrRefInf?.Ref||'',
    regulatoryCountry:tx.RgltryRptg?.Authrty?.Ctry||'',regulatoryCode:tx.RgltryRptg?.Dtls?.Cd||'',
    regulatoryDetails:joinAll(tx.RgltryRptg?.Dtls?.Inf)};
@@ -71,8 +73,9 @@ export async function buildPacs008(p){
  const clrSys=clrCd?'<ClrSys><Cd>'+esc(clrCd)+'</Cd></ClrSys>':'';
  const pmtTpInf=instrPrty||svcLvl?'<PmtTpInf>'+(instrPrty?'<InstrPrty>'+esc(instrPrty)+'</InstrPrty>':'')+(svcLvl?'<SvcLvl><Cd>'+esc(svcLvl)+'</Cd></SvcLvl>':'')+'</PmtTpInf>':'';
  const intermediary=p.intermediaryBic?'<IntrmyAgt1><FinInstnId><BICFI>'+esc(bic(p.intermediaryBic))+'</BICFI></FinInstnId></IntrmyAgt1>':'';
- const ultmtDbtr=p.ultimateDebtorName?'<UltmtDbtr><Nm>'+esc(p.ultimateDebtorName)+'</Nm>'+(p.ultimateDebtorAddress?'<PstlAdr><AdrLine>'+esc(p.ultimateDebtorAddress)+'</AdrLine></PstlAdr>':'')+'</UltmtDbtr>':'';
- const ultmtCdtr=p.ultimateCreditorName?'<UltmtCdtr><Nm>'+esc(p.ultimateCreditorName)+'</Nm>'+(p.ultimateCreditorAddress?'<PstlAdr><AdrLine>'+esc(p.ultimateCreditorAddress)+'</AdrLine></PstlAdr>':'')+'</UltmtCdtr>':'';
+ const ultmtAddr=({street,plz,city,country})=>{if(!street&&!plz&&!city&&!country)return '';return '<PstlAdr>'+(street?'<StrtNm>'+esc(street)+'</StrtNm>':'')+(plz?'<PstCd>'+esc(plz)+'</PstCd>':'')+(city?'<TwnNm>'+esc(city)+'</TwnNm>':'')+(country?'<Ctry>'+esc(country)+'</Ctry>':'')+'</PstlAdr>';};
+ const ultmtDbtr=p.ultimateDebtorName?'<UltmtDbtr><Nm>'+esc(p.ultimateDebtorName)+'</Nm>'+ultmtAddr({street:p.ultimateDebtorStreet,plz:p.ultimateDebtorPlz,city:p.ultimateDebtorCity,country:p.ultimateDebtorCountry})+'</UltmtDbtr>':'';
+ const ultmtCdtr=p.ultimateCreditorName?'<UltmtCdtr><Nm>'+esc(p.ultimateCreditorName)+'</Nm>'+ultmtAddr({street:p.ultimateCreditorStreet,plz:p.ultimateCreditorPlz,city:p.ultimateCreditorCity,country:p.ultimateCreditorCountry})+'</UltmtCdtr>':'';
  const ustrd=p.unstructuredRemittance||p.reference||'';
  const rmtUstrd=ustrd?'<Ustrd>'+esc(text(ustrd,'reference',140))+'</Ustrd>':'';
  const rmtStrd=p.structuredReference?'<Strd><CdtrRefInf><Tp><CdOrPrtry><Cd>SCOR</Cd></CdOrPrtry></Tp><Ref>'+esc(p.structuredReference)+'</Ref></CdtrRefInf></Strd>':'';

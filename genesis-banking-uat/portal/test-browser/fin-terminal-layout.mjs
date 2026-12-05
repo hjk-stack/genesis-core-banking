@@ -97,6 +97,8 @@ for(const width of [390,1440])test('the Payments switch opens the FinTerminal in
    const body=getComputedStyle(document.body),chosen=getComputedStyle(document.querySelector('[role=tab][aria-selected=true]'));
    return {ground:body.backgroundColor,chosen:chosen.color,border:chosen.borderTopColor,screens:[...document.querySelectorAll('[role=tabpanel]')].map(screen=>screen.hidden),sideways:document.documentElement.scrollWidth>innerWidth};
   });
+  if(look.sideways)console.log('Overflow',await terminal.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,
+   elements:[...document.querySelectorAll('body *')].filter(el=>el.getBoundingClientRect().right>innerWidth+1).slice(0,24).map(el=>[el.tagName,el.className,el.id,Math.round(el.getBoundingClientRect().right)])})));
   assert.deepEqual(look,{ground:'rgb(10, 18, 32)',chosen:'rgb(245, 159, 11)',border:'rgb(245, 159, 11)',screens:[false,true],sideways:false});
   await page.locator('[data-fin-panel]').screenshot({path:'test-results/fin-terminal-window-'+width+'.png'});
   await terminal.getByRole('tab',{name:'2 · Interbank Direct IP-to-IP Composer'}).click();
@@ -129,7 +131,7 @@ test('slip and protocol render and print in sibling windows, and close with thei
   }
   const slip=await documentFrame('Advice');
   await slip.evaluate(()=>{window.print=()=>{document.body.dataset.printed='yes';};});
-  await slip.getByRole('button',{name:'Print'}).click();await slip.locator('body[data-printed=yes]').waitFor();
+  await slip.getByRole('button',{name:'Print'}).click();await slip.waitForFunction(()=>document.body.dataset.printed==='yes');
   await page.getByRole('button',{name:'Close Advice'}).click();
   await terminal.locator('[data-fin-peer-server]').selectOption('fixture-peer');
   await terminal.locator('[data-fin-peer-protocol]').click();

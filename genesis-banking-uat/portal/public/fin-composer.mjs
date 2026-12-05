@@ -170,7 +170,8 @@ export function createFinComposer({root=document,request,view=root.defaultView||
  // the XML holds that the lists do not offer is shown as a choice of its own (choose).
  const regions=(()=>{try{return new Intl.DisplayNames(['en'],{type:'region'});}catch{return null;}})();
  const named=(code,name)=>name&&name!==code?code+' · '+name:code;
- for(const [field,items] of [['regulatoryCountry',COUNTRIES.map(code=>[code,regions?.of(code)])],['regulatoryCode',REPORTING_CODES]])
+ const countryItems=COUNTRIES.map(code=>[code,regions?.of(code)]);
+ for(const [field,items] of [['regulatoryCountry',countryItems],['regulatoryCode',REPORTING_CODES],['ultimateDebtorCountry',countryItems],['ultimateCreditorCountry',countryItems]])
   $('[data-fin-field="'+field+'"]')?.replaceChildren(option('','—'),...items.map(([code,name])=>option(code,named(code,name))));
  // The NOSTRO accounts a message can go with: incoming, any - it is where the bank books what arrived; outgoing and for a Debit,
  // one whose number the message can name as its settlement account (review finding).

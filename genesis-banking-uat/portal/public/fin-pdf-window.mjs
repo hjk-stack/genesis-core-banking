@@ -79,7 +79,6 @@ export async function startPdfWindow(root, view, readSession, render = renderPdf
   }
   async function check() {
     const current = ++sequence;
-    content.hidden = true;
     const allowed = await readSession();
     if (signal.aborted || current !== sequence) return false;
     if (!allowed) { close(); return false; }
@@ -101,7 +100,9 @@ export async function startPdfWindow(root, view, readSession, render = renderPdf
     received = true;
     try {
       await render(root, content, data.blob, data.title, signal, async () => {
-        if (!await check()) return;
+        const allowed=await readSession();
+        if (signal.aborted) return;
+        if (!allowed) { close(); return; }
         if (typeof view.avisDesktop?.printBankDocument === 'function') view.avisDesktop.printBankDocument();
         else view.print();
       });

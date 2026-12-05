@@ -241,3 +241,9 @@ body:has(.fin-document) { margin: 0; background: white; }
   .fin-document img { break-after: page; break-inside: avoid; max-height: 100vh; object-fit: contain; }
   .fin-document img:last-child { break-after: auto; }
 }
+
+@media (max-width:480px) {
+  .fin-terminal-bar, .fin-terminal-screens, .fin-form { min-width:0; max-width:100%; }
+  .fin-uptime { white-space:normal; overflow-wrap:anywhere; }
+  .fin-peer-in-head, .fin-drafts { flex-wrap:wrap; }
+}
