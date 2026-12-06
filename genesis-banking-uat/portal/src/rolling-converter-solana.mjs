@@ -70,17 +70,18 @@ export function validateCollateralQuantity(asset,record){
  const bps=BigInt(match[1])*100n+BigInt((match[2]||'').padEnd(2,'0'));
  if(bps>9500n)issueError('Review the registered collateral haircut.',409);
  const gross=BigInt(asset.amount.replace('.','')),retention=10000n-bps,net=gross*retention/10000n,supply=net/100n,credit=net*retention/10000n;
+ const tdParts=(asset.tokenDenomination||'1').split('.'),expectedFace=tdParts[0]+'.'+(tdParts[1]||'').padEnd(2,'0').slice(0,2);
  if(supply<1n||supply*1000000n>18446744073709551615n||
    record.haircutPct!==moneyText(bps)||record.marginHaircutBps!==Number(bps)||
    record.netCollateral!==moneyText(net)||record.creditLine!==moneyText(credit)||
-   record.faceValuePerToken!=='1.00'||record.tokenSupply!==String(supply)||record.tokenVolume!==String(supply)||
+   record.faceValuePerToken!==expectedFace||record.tokenSupply!==String(supply)||record.tokenVolume!==String(supply)||
    record.solana?.volume!==String(supply)||record.solana?.baseUnits!==String(supply*1000000n))
   issueError('Prepared token quantity differs from the registered net collateral. Prepare the holding again.',409);
 }
 async function source(db,record,bookingId,positionId,metadata,lock=false){
  const row=(await db.query(`SELECT p.position_id,p.user_id,p.security_id,p.treasury_booking_id,p.version,p.register_terms,u.account_role,
    p.quantity::text,(p.quantity-p.reserved_quantity)::text AS available_quantity,p.converter_quantity::text,p.issuing_price::text,p.market_price::text,
-   s.name,s.short_name,s.kind,s.currency_code,s.isin,s.cusip,s.denomination::text,s.quote_basis,
+   s.name,s.short_name,s.kind,s.currency_code,s.isin,s.cusip,s.denomination::text,s.token_denomination::text,s.quote_basis,
    t.booking_id,t.owner_user_id,t.asset_class,t.asset_name,t.asset_code,t.source_reference,t.destination
    FROM avis_core_v2.portfolio_positions p LEFT JOIN avis_core_v2.treasury_opening_positions t ON p.treasury_booking_id=t.booking_id
    JOIN avis_core_v2.sovereign_users u USING(user_id) JOIN avis_core_v2.portfolio_securities s USING(security_id)
