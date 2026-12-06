@@ -21,13 +21,15 @@ function identifier(value,field,pattern){if(!value)return null;const s=text(valu
 export function securityMetadata(input){
  const name=text(input.name,'name',200),shortName=text(input.shortName,'shortName',80),currency=text(input.currency,'currency',3).toUpperCase();
  if(!Object.hasOwn(ABIQ_PARTITIONS,currency))fault('INVALID_FIELD','currency');
- const denomination=decimal(money(input.denomination));if(!['PERCENT','UNIT'].includes(input.quoteBasis))fault('INVALID_FIELD','quoteBasis');
+ const denomination=decimal(money(input.denomination));
+ const tokenDenomination=input.tokenDenomination!==undefined&&input.tokenDenomination!==''?decimal(money(input.tokenDenomination)):decimal(money('1'));
+ if(!['PERCENT','UNIT'].includes(input.quoteBasis))fault('INVALID_FIELD','quoteBasis');
  const isin=identifier(input.isin,'isin',/^[A-Z]{2}[A-Z0-9]{9}[0-9]$/),cusip=identifier(input.cusip,'cusip',/^[A-Z0-9*@#]{8}[0-9]$/);
  if(isin){const digits=[...isin].map(c=>/[A-Z]/.test(c)?String(c.charCodeAt(0)-55):c).join('');let sum=0;[...digits].reverse().forEach((v,i)=>{let n=Number(v)*(i%2?2:1);sum+=n>9?n-9:n;});if(sum%10)fault('INVALID_FIELD','isin');}
  if(cusip){let sum=0;[...cusip.slice(0,8)].forEach((c,i)=>{let n=(/[A-Z]/.test(c)?c.charCodeAt(0)-55:/[0-9]/.test(c)?Number(c):{'*':36,'@':37,'#':38}[c])*(i%2?2:1);sum+=Math.floor(n/10)+n%10;});if((10-sum%10)%10!==Number(cusip[8]))fault('INVALID_FIELD','cusip');}
  const kind=['bond','note','cd','share','fund','token','crypto','other'].includes(input.kind)?input.kind:'other';
  const quantityDecimals=Number(input.quantityDecimals??0);if(!Number.isInteger(quantityDecimals)||quantityDecimals<0||quantityDecimals>18)fault('INVALID_FIELD','quantityDecimals');
- return {name,shortName,currency,denomination,quoteBasis:input.quoteBasis,quantityDecimals,isin,cusip,kind};
+ return {name,shortName,currency,denomination,tokenDenomination,quoteBasis:input.quoteBasis,quantityDecimals,isin,cusip,kind};
 }
 // The Quality of a securities account (Open account → Currency "Securities"): its security type and converter asset class. Bonds
 // and CDs are priced in % of their denomination.
@@ -79,8 +81,8 @@ export async function greenBondCatalogue(fetcher=fetch){
  const answer=[...bySymbol.values()];answer.unresolved=unresolved;return answer;
 }
 
-const securitySelect=`SELECT security_id,name,short_name,currency_code,isin,cusip,denomination::text,quote_basis,quantity_decimals,kind,source,exchange_symbol,reference_price::text,source_updated_at FROM avis_core_v2.portfolio_securities`;
-const positionSelect=`SELECT p.position_id,p.user_id,u.full_name,u.account_role,s.security_id,s.name,s.short_name,s.currency_code,s.isin,s.cusip,s.denomination::text,s.quote_basis,s.kind,s.source,s.exchange_symbol,
+const securitySelect=`SELECT security_id,name,short_name,currency_code,isin,cusip,denomination::text,token_denomination::text,quote_basis,quantity_decimals,kind,source,exchange_symbol,reference_price::text,source_updated_at FROM avis_core_v2.portfolio_securities`;
+const positionSelect=`SELECT p.position_id,p.user_id,u.full_name,u.account_role,s.security_id,s.name,s.short_name,s.currency_code,s.isin,s.cusip,s.denomination::text,s.token_denomination::text,s.quote_basis,s.kind,s.source,s.exchange_symbol,
  p.quantity::text,p.reserved_quantity::text,(p.quantity-p.reserved_quantity)::text AS available_quantity,p.issuing_price::text,p.market_price::text,p.version,p.updated_at,p.register_terms,
  p.converter_quantity::text,p.custody_cash_account_id,
  pa.identifier AS portfolio_abiq_iban,p.treasury_booking_id,t.source_reference AS treasury_source_reference,

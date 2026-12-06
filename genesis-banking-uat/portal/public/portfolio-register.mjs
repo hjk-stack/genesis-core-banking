@@ -6,7 +6,7 @@ const field=(n,t,attrs='')=>`<label>${t}<input name="${n}" aria-label="${t}" ${a
 const select=(n,t,options)=>`<label>${t}<select name="${n}" aria-label="${t}">${options}</select></label>`;
 // "Only European form must be accepted in all the banking": every figure of the editor is typed and shown 1.234.567,89.
 const numberField=(n,t)=>field(n,t,`required inputmode="decimal" pattern="${EUROPEAN_PATTERN}"`);
-const numeric=['denomination','quantity','reserved','dedicated','issuingPrice','marketPrice','portfolioValue','dedicatedValue'];
+const numeric=['denomination','tokenDenomination','quantity','reserved','dedicated','issuingPrice','marketPrice','portfolioValue','dedicatedValue'];
 // The bank owner: "the issuing price is 100% the market price is 100% not 100. This means we must change the 2 fields into %":
 // a bond, note or certificate of deposit is priced in % of its denomination, with no other price basis to pick.
 const percentPriced=['bond','note','cd'];
@@ -48,7 +48,7 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
  ${select('kind','Security type',choices(kinds))}${select('assetClass','Converter asset class',option('','Use security type')+choices(classes))}
  ${field('issuerName','Issuer','maxlength="200"')}${field('issuerId','Issuer ID (LEI / DUNS)','maxlength="40"')}
  ${field('isin','ISIN','maxlength="12"')}${field('wkn','WKN','maxlength="6"')}${field('cusip','CUSIP','maxlength="9"')}${field('dateOfIssue','Date of issue','type="date"')}
- ${field('currency','Currency','required maxlength="3"')}${numberField('denomination','Denomination')}
+ ${field('currency','Currency','required maxlength="3"')}${numberField('denomination','Denomination')}${numberField('tokenDenomination','Token denomination')}
  ${select('quoteBasis','Price basis',choices([['UNIT','Price per unit'],['PERCENT','% of denomination']]))}${numberField('quantity','Registered units')}
  ${field('reserved','Reserved units','readonly')}${numberField('dedicated','Volume')}
  ${numberField('issuingPrice','Issuing price')}${numberField('marketPrice','Market price')}
@@ -96,7 +96,7 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
   const s=securities.find(x=>x.security_id===e.securityId.value);
   position=original||positions.find(p=>p.security_id===s?.security_id&&String(p.user_id)===String(source?.owner_user_id||e.userId.value));
   const terms={...identityByBooking.get(source?.booking_id),...position?.register_terms};
-  for(const [k,v] of Object.entries({name:s?.name??source?.asset_name,shortName:s?.short_name,kind:s?.kind||(source?.asset_code==='AVISPAY-PLC-SHARES'?'share':source?.isin?'bond':'share'),isin:s?.isin??source?.isin,cusip:s?.cusip,currency:s?.currency_code,denomination:trim(s?.denomination||'1'),quoteBasis:s?.quote_basis||'UNIT',quantity:trim(position?.quantity??source?.quantity),dedicated:trim(position?.converter_quantity||'0'),issuingPrice:trim(position?.issuing_price??s?.reference_price),marketPrice:trim(position?.market_price??s?.reference_price),deliveryTerms:terms.deliveryTerms,sellingTerms:terms.sellingTerms,issuerName:terms.issuerName,issuerId:terms.issuerId,dateOfIssue:terms.dateOfIssue,wkn:terms.wkn,assetClass:terms.assetClass,registrarName:terms.registrarName,registrationType:terms.registrationType,termsUri:terms.termsUri,termsSha256:terms.termsSha256,transferRestriction:terms.transferRestriction||'NONE',sourceReference:terms.sourceReference??source?.source_reference}))set(k,v);
+  for(const [k,v] of Object.entries({name:s?.name??source?.asset_name,shortName:s?.short_name,kind:s?.kind||(source?.asset_code==='AVISPAY-PLC-SHARES'?'share':source?.isin?'bond':'share'),isin:s?.isin??source?.isin,cusip:s?.cusip,currency:s?.currency_code,denomination:trim(s?.denomination||'1'),tokenDenomination:trim(s?.token_denomination||'1'),quoteBasis:s?.quote_basis||'UNIT',quantity:trim(position?.quantity??source?.quantity),dedicated:trim(position?.converter_quantity||'0'),issuingPrice:trim(position?.issuing_price??s?.reference_price),marketPrice:trim(position?.market_price??s?.reference_price),deliveryTerms:terms.deliveryTerms,sellingTerms:terms.sellingTerms,issuerName:terms.issuerName,issuerId:terms.issuerId,dateOfIssue:terms.dateOfIssue,wkn:terms.wkn,assetClass:terms.assetClass,registrarName:terms.registrarName,registrationType:terms.registrationType,termsUri:terms.termsUri,termsSha256:terms.termsSha256,transferRestriction:terms.transferRestriction||'NONE',sourceReference:terms.sourceReference??source?.source_reference}))set(k,v);
   if(!terms.assetClass)set('assetClass',defaultClass[e.kind.value]||'');
   pricing(true);
   // Units held by conversions and open orders stay reserved; the dedicated amount is what the editor changes.
@@ -127,7 +127,7 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
  e.kind.onchange=()=>{set('assetClass',defaultClass[e.kind.value]||'');pricing();accounts();};
  for(const k of ['quantity','denomination','marketPrice','currency','quoteBasis','dedicated'])e[k].addEventListener('input',valuation);
  // A figure typed without dots ("50000000") is shown the European way ("50.000.000") once the field is left.
- for(const k of ['denomination','quantity','dedicated','issuingPrice','marketPrice','portfolioValue'])e[k].addEventListener('change',()=>{const v=plainNumber(e[k].value);if(v!==null)set(k,v);});
+ for(const k of ['denomination','tokenDenomination','quantity','dedicated','issuingPrice','marketPrice','portfolioValue'])e[k].addEventListener('change',()=>{const v=plainNumber(e[k].value);if(v!==null)set(k,v);});
  function priceFromValue(field,units,other,otherUnits){
   try{
    const percent=e.quoteBasis.value==='PERCENT';
@@ -154,7 +154,7 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
    if(original&&!original.treasury_booking_id)payload.bookingId='';
    payload.assignedUserId=payload.userId;
   }
-  if(action==='save')for(const k of ['name','shortName','kind','assetClass','issuerName','issuerId','isin','wkn','cusip','dateOfIssue','currency','denomination','quoteBasis','quantity','issuingPrice','marketPrice','portfolioValue','sourceReference','deliveryTerms','sellingTerms','registrarName','registrationType','termsUri','termsSha256','transferRestriction','dedicated','custodyAccountId'])payload[k]=numeric.includes(k)?plain(k):e[k].value;
+  if(action==='save')for(const k of ['name','shortName','kind','assetClass','issuerName','issuerId','isin','wkn','cusip','dateOfIssue','currency','denomination','tokenDenomination','quoteBasis','quantity','issuingPrice','marketPrice','portfolioValue','sourceReference','deliveryTerms','sellingTerms','registrarName','registrationType','termsUri','termsSha256','transferRestriction','dedicated','custodyAccountId'])payload[k]=numeric.includes(k)?plain(k):e[k].value;
   const hash=JSON.stringify(payload);if(hash!==previous){previous=hash;key=crypto.randomUUID();}
   busy=true;const fs=form.querySelector('fieldset');fs.disabled=true;for(const b of form.querySelectorAll('button'))b.disabled=true;
   try{await api('portfolio/register',payload,key);if(active())await onSaved(action);}

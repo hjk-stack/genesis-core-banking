@@ -121,14 +121,14 @@ export async function ratifyPortfolioRegister(core,actor,input,key){
    if(number(p.market_price,'marketPrice')!==market||Object.keys(extra).some(k=>String(p.register_terms?.[k]??'')!==extra[k])||
     TOKEN_TERMS.some(k=>String(p.register_terms?.[k]??'')!==String(token[k]??'')))fault('REGISTER_IN_USE','marketPrice',409);
   }
-  const args=[id,meta.name,meta.shortName,meta.currency,meta.isin,meta.cusip,meta.denomination,meta.quoteBasis,meta.kind];
+  const args=[id,meta.name,meta.shortName,meta.currency,meta.isin,meta.cusip,meta.denomination,meta.quoteBasis,meta.kind,meta.tokenDenomination];
   if(registered){
-   const changed=registered.name!==meta.name||registered.short_name!==meta.shortName||registered.currency_code!==meta.currency||registered.isin!==meta.isin||registered.cusip!==meta.cusip||number(registered.denomination,'denomination')!==number(meta.denomination,'denomination')||registered.quote_basis!==meta.quoteBasis||registered.kind!==meta.kind;
+   const changed=registered.name!==meta.name||registered.short_name!==meta.shortName||registered.currency_code!==meta.currency||registered.isin!==meta.isin||registered.cusip!==meta.cusip||number(registered.denomination,'denomination')!==number(meta.denomination,'denomination')||number(registered.token_denomination,'tokenDenomination')!==number(meta.tokenDenomination,'tokenDenomination')||registered.quote_basis!==meta.quoteBasis||registered.kind!==meta.kind;
    if(changed){
     if(locked||await one("SELECT 1 FROM avis_core_v2.portfolio_positions WHERE security_id=$1 AND position_id IS DISTINCT FROM $2 AND NOT register_removed UNION ALL SELECT 1 FROM avis_core_v2.securities_orders WHERE security_id=$1 AND (status='OPEN' OR status='REVIEW' AND expires_at>now()) LIMIT 1",[id,positionId||null]))fault('TREASURY_SECURITY_SHARED','name',409);
-    await db.query('UPDATE avis_core_v2.portfolio_securities SET name=$2,short_name=$3,currency_code=$4,isin=$5,cusip=$6,denomination=$7,quote_basis=$8,kind=$9,manually_ratified=true WHERE security_id=$1',args);
+    await db.query('UPDATE avis_core_v2.portfolio_securities SET name=$2,short_name=$3,currency_code=$4,isin=$5,cusip=$6,denomination=$7,quote_basis=$8,kind=$9,token_denomination=$10,manually_ratified=true WHERE security_id=$1',args);
    }
-  }else await db.query("INSERT INTO avis_core_v2.portfolio_securities(security_id,name,short_name,currency_code,isin,cusip,denomination,quote_basis,kind,quantity_decimals,created_by,source,manually_ratified) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'MANUAL',true)",[...args,meta.quantityDecimals,actor.id]);
+  }else await db.query("INSERT INTO avis_core_v2.portfolio_securities(security_id,name,short_name,currency_code,isin,cusip,denomination,quote_basis,kind,token_denomination,quantity_decimals,created_by,source,manually_ratified) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'MANUAL',true)",[...args,meta.quantityDecimals,actor.id]);
   let booking=bookingId||null;
   if(owner!==originalOwner){
    if(!p&&!source||reserved||await activeOrders())fault('REGISTER_IN_USE','userId',409);
