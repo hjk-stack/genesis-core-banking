@@ -6,7 +6,7 @@ const field=(n,t,attrs='')=>`<label>${t}<input name="${n}" aria-label="${t}" ${a
 const select=(n,t,options)=>`<label>${t}<select name="${n}" aria-label="${t}">${options}</select></label>`;
 // "Only European form must be accepted in all the banking": every figure of the editor is typed and shown 1.234.567,89.
 const numberField=(n,t)=>field(n,t,`required inputmode="decimal" pattern="${EUROPEAN_PATTERN}"`);
-const numeric=['denomination','tokenDenomination','quantity','reserved','dedicated','issuingPrice','marketPrice','portfolioValue','dedicatedValue'];
+const numeric=['denomination','tokenDenomination','quantity','reserved','dedicated','issuingPrice','marketPrice','portfolioValue','dedicatedValue','converterUnits'];
 // The bank owner: "the issuing price is 100% the market price is 100% not 100. This means we must change the 2 fields into %":
 // a bond, note or certificate of deposit is priced in % of its denomination, with no other price basis to pick.
 const percentPriced=['bond','note','cd'];
@@ -52,7 +52,7 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
  ${select('quoteBasis','Price basis',choices([['UNIT','Price per unit'],['PERCENT','% of denomination']]))}${numberField('quantity','Registered units')}
  ${field('reserved','Reserved units','readonly')}${numberField('dedicated','Volume')}
  ${numberField('issuingPrice','Issuing price')}${numberField('marketPrice','Market price')}
- ${numberField('portfolioValue','Portfolio value')}${field('dedicatedValue','Dedicated converter value','readonly')}
+ ${numberField('portfolioValue','Portfolio value')}${field('dedicatedValue','Dedicated converter value','readonly')}${field('converterUnits','Converter units','readonly')}
  ${field('sourceReference','Custody / source reference','maxlength="128"')}
  ${field('deliveryTerms','Delivery terms','maxlength="256"')}${field('sellingTerms','Selling terms','maxlength="256"')}
  ${field('registrarName','Registrar · BaFin ID','maxlength="120"')}${select('registrationType','Registration type',option('','—')+choices(registrations))}
@@ -83,6 +83,8 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
   const amount=q=>portfolioValue(q,plain('denomination'),plain('marketPrice'),e.quoteBasis.value,e.currency.value);
   try{set('portfolioValue',amount(plain('quantity')));}catch{set('portfolioValue','');}
   try{set('dedicatedValue',amount(plain('dedicated')));}catch{set('dedicatedValue','');}
+  // "We have a converter value but not a converter unit": converter units = dedicated × denomination / tokenDenomination.
+  try{set('converterUnits',display(fixed(plain('dedicated'))*fixed(plain('denomination'))/fixed(plain('tokenDenomination'))));}catch{set('converterUnits','');}
  }
  function pricing(loaded){
   const percent=percentPriced.includes(e.kind.value),basis=e.quoteBasis.closest('label');
@@ -125,7 +127,7 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
   if(!source&&selected?.treasury_booking_id){set('bookingId',selected.treasury_booking_id);booking();}else holding();
  };
  e.kind.onchange=()=>{set('assetClass',defaultClass[e.kind.value]||'');pricing();accounts();};
- for(const k of ['quantity','denomination','marketPrice','currency','quoteBasis','dedicated'])e[k].addEventListener('input',valuation);
+ for(const k of ['quantity','denomination','tokenDenomination','marketPrice','currency','quoteBasis','dedicated'])e[k].addEventListener('input',valuation);
  // A figure typed without dots ("50000000") is shown the European way ("50.000.000") once the field is left.
  for(const k of ['denomination','tokenDenomination','quantity','dedicated','issuingPrice','marketPrice','portfolioValue'])e[k].addEventListener('change',()=>{const v=plainNumber(e[k].value);if(v!==null)set(k,v);});
  function priceFromValue(field,units,other,otherUnits){
