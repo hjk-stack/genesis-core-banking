@@ -1,10 +1,8 @@
 name: AVISPay sovereign UAT
 on:
-  pull_request:
-    paths: ['genesis-banking-uat/portal/**', 'genesis-banking-uat/azure/deploy-sovereign.py', 'genesis-banking-uat/azure/test_deploy_sovereign.py', 'genesis-banking-uat/azure/verify-existing-crypto.py', 'genesis-banking-uat/azure/test_verify_existing_crypto.py', '.github/workflows/sovereign-uat.yml']
   push:
     branches: [main]
-    paths: ['genesis-banking-uat/portal/**', 'genesis-banking-uat/azure/deploy-sovereign.py', 'genesis-banking-uat/azure/test_deploy_sovereign.py', 'genesis-banking-uat/azure/verify-existing-crypto.py', 'genesis-banking-uat/azure/test_verify_existing_crypto.py', '.github/workflows/sovereign-uat.yml']
+    paths: ['genesis-banking-uat/portal/**', 'genesis-banking-uat/azure/deploy-sovereign.py', 'genesis-banking-uat/azure/verify-existing-crypto.py']
   workflow_dispatch:
     inputs:
       deploy_existing_uat:
@@ -18,97 +16,8 @@ on:
 permissions:
   contents: read
 jobs:
-  verify:
-    # The owner: "Remove all testing from GitHub" and "You dont need an extra test engine for the bank": this test runs only on
-    # the AVIS Azure test engines that also test avis.land - avis-test-cloud for main, claude/* and cloud/* branches,
-    # avis-test-gptchat for every other branch. GitHub only switches it on and off: this repository's variable
-    # AVIS_CLOUD_TEST_RUNNER or AVIS_GPTCHAT_TEST_RUNNER set to offline switches that channel off. Fork PRs never run on AVIS hardware.
-    # The bank owner, with a peer bank online: "Hotfix only that has nothing to do with test" - a dispatch with hotfix_without_test
-    # skips this test, and deploy (needs.verify skipped) runs at once.
-    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.hotfix_without_test) && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association))) && ((github.ref_name == 'main' || startsWith(github.head_ref || github.ref_name, 'claude/') || startsWith(github.head_ref || github.ref_name, 'cloud/')) && vars.AVIS_CLOUD_TEST_RUNNER != 'offline' || !(github.ref_name == 'main' || startsWith(github.head_ref || github.ref_name, 'claude/') || startsWith(github.head_ref || github.ref_name, 'cloud/')) && vars.AVIS_GPTCHAT_TEST_RUNNER != 'offline') }}
-    runs-on: ${{ (github.ref_name == 'main' || startsWith(github.head_ref || github.ref_name, 'claude/') || startsWith(github.head_ref || github.ref_name, 'cloud/')) && 'avis-test-cloud' || 'avis-test-gptchat' }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22.x'
-      - name: Install application and test dependencies
-        working-directory: genesis-banking-uat/portal
-        run: npm ci --no-audit --no-fund
-      # Python 3.12 from the engines' own image (Ubuntu 24.04). actions/setup-python's copy is built for GitHub's machines: on the
-      # engines it finds libpython only through LD_LIBRARY_PATH, which the trading runner's clean environment never passes
-      # ("error while loading shared libraries: libpython3.12.so.1.0" in the isolated runner test).
-      - name: Python 3.12 from the engine's image
-        run: |
-          python3.12 -m venv "$RUNNER_TEMP/python"
-          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
-      - name: Verify Nautilus W-effect runtime and exact contract artifacts
-        working-directory: genesis-banking-uat/portal
-        run: |
-          pip install -r trading/requirements.txt
-          python -m unittest discover -s trading -p 'test_*.py'
-          npm run contracts:compile
-          git diff --exit-code -- contracts/artifacts
-      - name: Check server and browser module syntax
-        working-directory: genesis-banking-uat/portal
-        run: |
-          node --check server.mjs
-          node --check public/app.mjs
-          node --check public/checkout-ip.mjs
-          node --check src/checkout-ip-processing.mjs
-          node --check src/checkout-pos-auth.mjs
-          node --check public/payment-wizard.mjs
-          node --check public/card-message.mjs
-          node --check public/cards.mjs
-          node --check public/accounts.mjs
-          node --check public/portfolio.mjs
-          node --check public/crypto-workspace.mjs
-          python3 -m py_compile ../azure/deploy-sovereign.py ../azure/verify-existing-crypto.py
-          python3 -m unittest discover -s ../azure -p 'test_*.py'
-      # No extra container (the owner: "with not extra container installation"): the engines' image carries PostgreSQL 17,
-      # and this job starts its own private database as the job's user. It ends with the job.
-      - name: Start this job's own PostgreSQL 17
-        shell: bash
-        run: |
-          set -euo pipefail
-          export PGDATA="$RUNNER_TEMP/postgres"
-          initdb -D "$PGDATA" -U avispay_ci -A trust --no-instructions >/dev/null
-          pg_ctl -D "$PGDATA" -l "$RUNNER_TEMP/postgres.log" -o "-c listen_addresses=localhost -c port=5432 -c unix_socket_directories=$RUNNER_TEMP" -w start
-          createdb -h localhost -p 5432 -U avispay_ci avispay_ci
-      - name: Verify sovereign banking on PostgreSQL
-        working-directory: genesis-banking-uat/portal
-        env:
-          TEST_DATABASE_URL: postgres://avispay_ci:avispay_ci@localhost:5432/avispay_ci
-        run: |
-          export AVIS_TRADING_TEST_PYTHON="$(command -v python)"
-          env -i PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 TZ=UTC "$AVIS_TRADING_TEST_PYTHON" -I -c 'import nautilus_trader; print(nautilus_trader.__version__)'
-          npm test
-      # The container image is built by the deploy job below, on GitHub's machine: the test engines run no Docker.
-      - name: Verify payment popup layout in Chromium
-        working-directory: genesis-banking-uat/portal
-        run: |
-          npx playwright install chromium
-          node --test test-browser/*.mjs
-      - name: Save trading test layout evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: trading-test-layout
-          path: |
-            genesis-banking-uat/portal/test-results/crypto-trading-tests-*.png
-            genesis-banking-uat/portal/test-results/crypto-live-trader-*.png
-            genesis-banking-uat/portal/test-results/crypto-trader-instructions-*.png
-            genesis-banking-uat/portal/test-results/treasury-source-*.png
-            genesis-banking-uat/portal/test-results/checkout-ip-*.png
-            genesis-banking-uat/portal/test-results/nostro-clearing-*.png
-            genesis-banking-uat/portal/test-results/nostro-statements-*.png
-            genesis-banking-uat/portal/test-results/bank-access-*.png
-          if-no-files-found: ignore
-          retention-days: 7
   deploy:
-    needs: verify
-    # Runs when the test passed or was switched off, never after a failed test.
-    if: ${{ !cancelled() && (needs.verify.result == 'success' || needs.verify.result == 'skipped') && (github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.deploy_existing_uat)) }}
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.deploy_existing_uat) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     concurrency:

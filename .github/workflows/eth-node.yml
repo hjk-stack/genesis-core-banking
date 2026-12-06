@@ -10,9 +10,6 @@ name: GENESIS Ethereum node (read and validate only)
 #            it runs) and starts them.
 #   status - says how far the node is: caught up or syncing, its block, its peers, its disk.
 on:
-  pull_request:
-    paths: ['genesis-banking-uat/azure/eth-node.py', 'genesis-banking-uat/azure/test_eth_node.py',
-            'genesis-banking-uat/azure/sigp-release-key.asc', '.github/workflows/eth-node.yml']
   workflow_dispatch:
     inputs:
       mode:
@@ -27,21 +24,8 @@ concurrency:
   group: ${{ github.event_name == 'workflow_dispatch' && 'genesis-eth-node' || format('eth-node-{0}', github.ref) }}
   cancel-in-progress: false
 jobs:
-  verify:
-    # The owner: "Remove all testing from GitHub" and "You dont need an extra test engine for the bank": this test runs only on
-    # the AVIS Azure test engines that also test avis.land - avis-test-cloud for main, claude/* and cloud/* branches,
-    # avis-test-gptchat for every other branch. GitHub only switches it on and off: this repository's variable
-    # AVIS_CLOUD_TEST_RUNNER or AVIS_GPTCHAT_TEST_RUNNER set to offline switches that channel off. Fork PRs never run on AVIS hardware.
-    if: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association))) && ((github.ref_name == 'main' || startsWith(github.head_ref || github.ref_name, 'claude/') || startsWith(github.head_ref || github.ref_name, 'cloud/')) && vars.AVIS_CLOUD_TEST_RUNNER != 'offline' || !(github.ref_name == 'main' || startsWith(github.head_ref || github.ref_name, 'claude/') || startsWith(github.head_ref || github.ref_name, 'cloud/')) && vars.AVIS_GPTCHAT_TEST_RUNNER != 'offline') }}
-    runs-on: ${{ (github.ref_name == 'main' || startsWith(github.head_ref || github.ref_name, 'claude/') || startsWith(github.head_ref || github.ref_name, 'cloud/')) && 'avis-test-cloud' || 'avis-test-gptchat' }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Verify the node job, its checks and that it shows nothing secret
-        run: python3 -m unittest discover -s genesis-banking-uat/azure -p test_eth_node.py
   node:
-    needs: verify
-    # Runs when the test passed or was switched off, never after a failed test.
-    if: ${{ !cancelled() && (needs.verify.result == 'success' || needs.verify.result == 'skipped') && (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
