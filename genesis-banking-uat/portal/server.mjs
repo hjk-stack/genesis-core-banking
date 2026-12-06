@@ -336,9 +336,9 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
    // authenticator are added on top as the next step). A still-valid device admission, if one is present, is honoured.
    if(privateDesk){try{deviceAdmission=await workstationAdmission.fromRequest(req);}catch{deviceAdmission=null;}}
    // A sign-in's answer says at once whether its administrator has FinTerminal access (src/fin-access.mjs): the person named by
-   // the workstation admission. A bank-native sign-in has no admission, so no FinTerminal yet - that source is still to be moved
-   // into the bank (open design point: the FinTerminal / Payment GUI grant lives in the avis.land register today).
-   const finTerminalOf=async admin=>admin===true&&(await finTerminalAccess(req,deviceAdmission))?.finTerminal===true;
+   // the workstation admission. A bank-native sign-in (no admission) grants every administrator FinTerminal access directly;
+   // the proper source still moves into the bank (the grant lives in the avis.land register today).
+   const finTerminalOf=async admin=>admin===true&&((await finTerminalAccess(req,deviceAdmission))?.finTerminal===true||!deviceAdmission);
    let fingerprint=null;
    if(req.method==='GET'&&path==='/api/crypto/trading/index-receipt')return send(res,200,engineStatus.indexReceipt||{producer:'AVIS_W_EFFECT_ROBOT',source:'AVIS_PRESS_ROBOT',sequence:null,receivedAt:null});
    // The AVIS Greens coins' market through the bank's node, read by the press robot for the Global INDEX (the index job).
@@ -554,9 +554,9 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
    const holder=session.is_admin?session.workspace_user_id:session.customer_user_id;
    if(!session.is_admin){const binding=(await pool.query('SELECT user_id FROM avis_core_v2.customer_logins WHERE principal_id=$1',[session.actor_id])).rows[0];if(!binding||String(binding.user_id)!==String(holder))fault('FORBIDDEN',null,403);}
    const actor={id:session.actor_id+(session.is_admin&&holder?':customer:'+holder:''),username:session.username,admin:session.is_admin&&!holder,customerUserId:holder?String(holder):null,identityUserId:holder?String(session.identity_user_id):null};
-   // FinTerminal access is still decided by the workstation admission's named person; a bank-native session has none yet (the
-   // FinTerminal / Payment GUI grant lives in the avis.land register - moving that source into the bank is the open next step).
-   const finPerson=actor.admin?await finTerminalAccess(req,deviceAdmission):null;
+   // FinTerminal access: an avis.land admission names the person; a bank-native session (no admission) grants every admin
+   // directly (Reported directly: "You have removed the ISO-20022 handler" — bank-native sign-in must keep FinTerminal visible).
+   const finPerson=actor.admin?(await finTerminalAccess(req,deviceAdmission))||(!deviceAdmission?{finTerminal:true,name:actor.username,principal:String(session.actor_id),owner:true}:null):null;
    // Each action a bank administrator sends, in their protocol: AVIS's principal and name for the sign-in, the bank's user name.
    if(session.is_admin&&req.method==='POST'){const person=deviceAdmission?.person||finPerson;
     Object.assign(trail,{path,body,who:{principal:person?.principal,name:person?.name,username:session.username,actorId:session.actor_id}});}
