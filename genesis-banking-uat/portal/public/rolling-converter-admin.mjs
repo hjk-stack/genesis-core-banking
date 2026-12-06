@@ -75,7 +75,7 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
      ?id+' · '+result.name+' · '+result.volume+' token on Solana mainnet · Treasury collateral: '+result.sourceQuantity+' '+result.sourceName:id;
     if(result.status==='PREPARED'){
      receiver.querySelector('code').textContent=result.receiver||result.wallets[0]?.address||'—';
-     status.textContent=result.wallets.length?'The bank’s institutional wallet signs and pays the network fee and account rent in SOL.':'No signing wallet is registered for this holding on Solana.';
+     status.textContent=result.wallets.length?'The bank’s institutional wallet signs and pays the network fee in SOL.':'No signing wallet is registered for this holding on Solana.';
      action.textContent='Sign and issue to wallet';action.disabled=!result.wallets.length;
     }else if(result.status==='BOOKED'){
      status.textContent='Booked to '+result.wallet+' · Mint '+result.mint+' · Signature '+result.signature+' · Journal '+result.journalId;
@@ -113,8 +113,9 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
    const address=wallet.receiver||wallet.wallets?.[0]?.address;
    if(!address)throw Error('Register the institutional Solana receiving wallet for this holding.');
    if(wallet.receiverKind==='METAMASK')dialog.querySelector('code').previousSibling.previousSibling.textContent='Solana receiving wallet (MetaMask)';
-   dialog.querySelector('[data-security]').textContent=holding.name+' · '+european(holding.availableQuantity)+' units · '+european(holding.amount)+' '+holding.currency+(haircut===undefined?'':' · haircut '+european(haircut)+' %');
-   dialog.querySelector('code').textContent=address;status.textContent='Issue one security token into the receiving wallet. The bank’s institutional wallet pays the Solana network fee and account rent.';
+   const tq=holding.tokenDenomination?String(Number(holding.availableQuantity)*Number(holding.denomination)/Number(holding.tokenDenomination)):holding.availableQuantity;
+   dialog.querySelector('[data-security]').textContent=holding.name+' · '+european(tq)+' units'+(haircut===undefined?'':' · haircut '+european(haircut)+' %');
+   dialog.querySelector('code').textContent=address;status.textContent='Issue one security token into the receiving wallet. The bank’s institutional wallet pays the Solana network fee.';
    button.disabled=false;
    button.onclick=async()=>{
     if(button.disabled||!current()||asset!==selectedAsset)return;

@@ -73,7 +73,7 @@ export function portfolioConverterAssets(rows,metadata=[],treasury=[]){
    isin:text(p?p.isin:t.isin,12),wkn:text(manual.wkn,6),registrarName:text(manual.registrarName,120),registrationType:text(manual.registrationType,20),
    termsUri:text(manual.termsUri,200),termsSha256:text(manual.termsSha256,64),transferRestriction:text(manual.transferRestriction,20)||'NONE',
    quantity:quantity(p?.quantity??t.quantity),availableQuantity:quantity(p?.converter_quantity),marketPrice:quantity(p?.market_price),
-   denomination:quantity(p?.denomination),quoteBasis:text(p?.quote_basis,10),source:'Treasury / Portfolio Management',linked:Boolean(p),...(unresolved?{issuanceEligible:false}:{})};
+   denomination:quantity(p?.denomination),tokenDenomination:quantity(p?.token_denomination||'1'),quoteBasis:text(p?.quote_basis,10),source:'Treasury / Portfolio Management',linked:Boolean(p),...(unresolved?{issuanceEligible:false}:{})};
   // "for holdings Haircut must be off from treasury ... The haircut is to be registered in the left side of the converter":
   // the haircut comes with each conversion, never from the Treasury register.
   const revision=hash(JSON.stringify([String(p?.version??''),asset]));
@@ -82,7 +82,7 @@ export function portfolioConverterAssets(rows,metadata=[],treasury=[]){
 }
 export function portfolioSnapshot(asset){
  const fields=["key","assetClass","issuerName","issuerId","isinOrWkn","currency","amount","dateOfIssue","revision",
-  "unitValue","totalValue","cusip","issuingPrice","sourceReference","quantity","availableQuantity","marketPrice","denomination","quoteBasis",
+  "unitValue","totalValue","cusip","issuingPrice","sourceReference","quantity","availableQuantity","marketPrice","denomination","tokenDenomination","quoteBasis",
   "symbol","isin","wkn","registrarName","registrationType","termsUri","termsSha256","transferRestriction"];
  if(asset.haircut)fields.push("haircut");
  return {...Object.fromEntries(fields.map(field=>[field,asset[field]])),...(asset.artId?{name:asset.name,artId:asset.artId}:{})};
