@@ -10,6 +10,13 @@ const positive=v=>numeric.test(String(v??''))&&/[1-9]/.test(String(v));
 const clean=v=>String(v??'').trim();
 const text=(v,max=200)=>clean(v).slice(0,max);
 const quantity=v=>numeric.test(clean(v))?clean(v).replace(/(\.\d*?[1-9])0+$|\.0+$/,'$1'):'';
+// The bank owner: "The 5 bln we have now for issuance are the serial 003 (serial 002 is for Tunisia) ... Let's make 50 sub
+// 003a …b serials each 100mln": a holding's conversions are the sub-series of its series, lettered in their order - a to z,
+// then aa, ab and on (the 50th is ax).
+export function subSeriesLetters(n){let out='';for(;n>0;n=Math.floor((n-1)/26))out=String.fromCharCode(97+(n-1)%26)+out;return out;}
+// Whole and fractional units, exact (18 decimals), for the down counter.
+const fixed=v=>{const m=/^(\d{1,36})(?:\.(\d{1,18}))?$/.exec(clean(v));return m?BigInt(m[1])*10n**18n+BigInt((m[2]||'').padEnd(18,'0')):null;};
+const unfixed=n=>quantity(String(n/10n**18n)+'.'+String(n%10n**18n).padStart(18,'0'));
 export const portfolioKey=id=>'portfolio:'+hash('AVISPay Treasury booking v1:'+String(id).toLowerCase());
 export const positionKey=id=>'portfolio:'+hash('AVISPay Portfolio position v1:'+String(id).toLowerCase());
 export function portfolioSources(rows,treasury){
@@ -60,6 +67,7 @@ export function portfolioConverterAssets(rows,metadata=[],treasury=[]){
  if(!Array.isArray(rows)||!Array.isArray(metadata)||!Array.isArray(treasury))throw Error('Treasury source response');
  return portfolioSources(rows,treasury).map(({p,t,key,unresolved})=>{
   const manual=p?.register_terms||{};
+  const issued=Number(p?.issued_series||0),seriesBase=/^[0-9A-Za-z]{1,8}$/.test(manual.series||'')?manual.series:'';
   const assetClass=manual.assetClass||classes[p?.kind]||'',m=p?matchMetadata(p,metadata,assetClass):null;
   const asset={key,name:text(p?.name||t.asset_name),symbol:text(p?.short_name||t.asset_code,80),assetClass,
    issuerName:text(manual.issuerName??m?.issuerName),issuerId:text(manual.issuerId??m?.issuerId,40),isinOrWkn:text(p?(p.isin||manual.wkn):t.isin,12),
@@ -73,11 +81,18 @@ export function portfolioConverterAssets(rows,metadata=[],treasury=[]){
    isin:text(p?p.isin:t.isin,12),wkn:text(manual.wkn,6),registrarName:text(manual.registrarName,120),registrationType:text(manual.registrationType,20),
    termsUri:text(manual.termsUri,200),termsSha256:text(manual.termsSha256,64),transferRestriction:text(manual.transferRestriction,20)||'NONE',
    quantity:quantity(p?.quantity??t.quantity),availableQuantity:quantity(p?.converter_quantity),marketPrice:quantity(p?.market_price),
-   denomination:quantity(p?.denomination),tokenDenomination:quantity(p?.token_denomination||'1'),quoteBasis:text(p?.quote_basis,10),source:'Treasury / Portfolio Management',linked:Boolean(p),...(unresolved?{issuanceEligible:false}:{})};
+   denomination:quantity(p?.denomination),tokenDenomination:quantity(p?.token_denomination||'1'),quoteBasis:text(p?.quote_basis,10),source:'Treasury / Portfolio Management',linked:Boolean(p),...(unresolved?{issuanceEligible:false}:{}),
+   ...(seriesBase?{series:seriesBase+subSeriesLetters(issued+1)}:{})};
   // "for holdings Haircut must be off from treasury ... The haircut is to be registered in the left side of the converter":
   // the haircut comes with each conversion, never from the Treasury register.
   const revision=hash(JSON.stringify([String(p?.version??''),asset]));
-  return {...asset,revision,...(p?{positionRef:positionKey(p.position_id),artId:hash('AVISPay security art v1:'+p.security_id.toLowerCase())}:{})};
+  // "NO block on same security is autorized as long there is from same security still amounts available. That means we must
+  // have a down counter": what the holding's issuances took, counted down from its units (shown, never signed).
+  const held=fixed(p?.quantity),taken=fixed(p?.issued_quantity??'0'),face=fixed(p?.denomination),token=fixed(p?.token_denomination||'1');
+  const left=held!==null&&taken!==null&&held>=taken?held-taken:null;
+  const counter=p&&left!==null?{leftUnits:unfixed(left),...(face!==null&&token?{leftVolume:unfixed(left*face/token)}:{}),
+   ...(seriesBase?{seriesBase,seriesIssued:issued,seriesCount:/^[1-9]\d{0,2}$/.test(manual.subSeries||'')?Number(manual.subSeries):null}:{})}:{};
+  return {...asset,revision,...counter,...(p?{positionRef:positionKey(p.position_id),artId:hash('AVISPay security art v1:'+p.security_id.toLowerCase())}:{})};
  });
 }
 export function portfolioSnapshot(asset){
@@ -88,6 +103,8 @@ export function portfolioSnapshot(asset){
  const fields=["key","assetClass","issuerName","issuerId","isinOrWkn","currency","amount","dateOfIssue","revision",
   "unitValue","totalValue","cusip","issuingPrice","sourceReference","quantity","availableQuantity","marketPrice","denomination","quoteBasis",
   "symbol","isin","wkn","registrarName","registrationType","termsUri","termsSha256","transferRestriction"];
+ // The sub-series a holding's conversion issues travels with it (avis.land names the token after it).
+ if(asset.series)fields.push("series");
  if(asset.haircut)fields.push("haircut");
  return {...Object.fromEntries(fields.map(field=>[field,asset[field]])),...(asset.artId?{name:asset.name,artId:asset.artId}:{})};
 }

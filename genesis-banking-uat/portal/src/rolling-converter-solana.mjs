@@ -83,6 +83,7 @@ export function validateCollateralQuantity(asset,record){
 async function source(db,record,bookingId,positionId,metadata,lock=false){
  const row=(await db.query(`SELECT p.position_id,p.user_id,p.security_id,p.treasury_booking_id,p.version,p.register_terms,u.account_role,
    p.quantity::text,(p.quantity-p.reserved_quantity)::text AS available_quantity,p.converter_quantity::text,p.issuing_price::text,p.market_price::text,
+   (SELECT count(*) FROM avis_core_v2.solana_rolling_issuances i WHERE i.position_id=p.position_id AND i.status<>'FAILED')::int AS issued_series,
    s.name,s.short_name,s.kind,s.currency_code,s.isin,s.cusip,s.denomination::text,s.token_denomination::text,s.quote_basis,
    t.booking_id,t.owner_user_id,t.asset_class,t.asset_name,t.asset_code,t.source_reference,t.destination
    FROM avis_core_v2.portfolio_positions p LEFT JOIN avis_core_v2.treasury_opening_positions t ON p.treasury_booking_id=t.booking_id
@@ -98,7 +99,9 @@ async function source(db,record,bookingId,positionId,metadata,lock=false){
    (asset.isinOrWkn||'SPV-PRIVATE-PLACEMENT')!==record.isinOrWkn||asset.issuerName!==record.issuerName||asset.issuerId!==record.issuerId||asset.dateOfIssue!==record.dateOfIssue||
    (asset.haircut!==undefined&&Number(asset.haircut)!==Number(record.haircutPct))||
    (snap&&['assetClass','unitValue','totalValue','quantity','availableQuantity','quoteBasis','marketPrice','denomination','sourceReference','cusip','issuingPrice','haircut','artId','name',
-    'symbol','isin','wkn','registrarName','registrationType','termsUri','termsSha256','transferRestriction'].some(k=>k in snap&&snap[k]!==asset[k])))
+    'symbol','isin','wkn','registrarName','registrationType','termsUri','termsSha256','transferRestriction','series'].some(k=>k in snap&&snap[k]!==asset[k]))||
+   // A record prepared for one sub-series is never signed as another, nor one without a series for a holding that has one.
+   (snap&&snap.series!==asset.series))
   issueError('The current Treasury holding differs from the prepared token record.',409);
  validateCollateralQuantity(asset,record);
  return {asset,row};

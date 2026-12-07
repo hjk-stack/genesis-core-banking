@@ -114,7 +114,7 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
    if(!address)throw Error('Register the institutional Solana receiving wallet for this holding.');
    if(wallet.receiverKind==='METAMASK')dialog.querySelector('code').previousSibling.previousSibling.textContent='Solana receiving wallet (MetaMask)';
    const tq=holding.tokenDenomination?String(Number(holding.availableQuantity)*Number(holding.denomination)/Number(holding.tokenDenomination)):holding.availableQuantity;
-   dialog.querySelector('[data-security]').textContent=holding.name+' · '+european(tq)+' units'+(haircut===undefined?'':' · haircut '+european(haircut)+' %');
+   dialog.querySelector('[data-security]').textContent=holding.name+(holding.series?' · Series '+holding.series:'')+' · '+european(tq)+' units'+(haircut===undefined?'':' · haircut '+european(haircut)+' %');
    dialog.querySelector('code').textContent=address;status.textContent='Issue '+european(tq)+' security token'+(Number(tq)===1?'':'s')+' into the receiving wallet. The bank\u2019s institutional wallet pays the Solana network fee.';
    button.disabled=false;
    button.onclick=async()=>{

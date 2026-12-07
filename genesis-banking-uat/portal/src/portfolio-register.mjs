@@ -26,11 +26,16 @@ function terms(input){
 // the registrar with its BaFin ID, the eWpG registration type, the terms document (its link and SHA-256) and the transfer
 // restriction travel from the holding onto the token. A field the editor does not send keeps its saved value.
 const REGISTRATION=['Einzeleintragung','Sammeleintragung'],RESTRICTION=['KYC_ALLOWLIST_ONLY','NONE'];
-export const TOKEN_TERMS=['registrarName','registrationType','termsUri','termsSha256','transferRestriction'];
+// The bank owner: "The 5 bln we have now for issuance are the serial 003 (serial 002 is for Tunisia) ... Let's make 50 sub
+// 003a …b serials each 100mln": the holding's series and how many sub-series it is issued in; each conversion is one of them.
+export const TOKEN_TERMS=['registrarName','registrationType','termsUri','termsSha256','transferRestriction','series','subSeries'];
 function tokenTerms(input,saved={}){
  const value=k=>String(input[k]??saved[k]??'').trim();
  const out={registrarName:optional(value('registrarName'),'registrarName',120),registrationType:value('registrationType'),
-  termsUri:value('termsUri'),termsSha256:value('termsSha256').toLowerCase(),transferRestriction:value('transferRestriction')};
+  termsUri:value('termsUri'),termsSha256:value('termsSha256').toLowerCase(),transferRestriction:value('transferRestriction'),
+  series:value('series'),subSeries:value('subSeries')};
+ if(out.series&&!/^[0-9A-Za-z]{1,8}$/.test(out.series))fault('INVALID_FIELD','series');
+ if(out.subSeries&&(!/^[1-9]\d{0,2}$/.test(out.subSeries)||Number(out.subSeries)>702||!out.series))fault('INVALID_FIELD',out.series?'subSeries':'series');
  if(out.registrationType&&!REGISTRATION.includes(out.registrationType))fault('INVALID_FIELD','registrationType');
  if(out.transferRestriction&&!RESTRICTION.includes(out.transferRestriction))fault('INVALID_FIELD','transferRestriction');
  if(out.termsUri&&(out.termsUri.length>200||!/^https:\/\/[^\s"'<>\\]+$/.test(out.termsUri)||!URL.canParse(out.termsUri)))fault('INVALID_FIELD','termsUri');
@@ -114,6 +119,13 @@ export async function ratifyPortfolioRegister(core,actor,input,key){
    if(value)walletTerms[field]=value;
   }
   const token=tokenTerms(input,p?.register_terms);
+  // Each sub-series is the same share of the holding (5.000.000 units in 50: 100.000 units, 100 mln); the dedicated
+  // converter amount is one of them.
+  if(token.subSeries){
+   const count=BigInt(token.subSeries);
+   if(qty%count||(qty/count)%10n**BigInt(18-meta.quantityDecimals))fault('SUB_SERIES_UNITS','subSeries');
+   if(dedicated&&dedicated!==qty/count)fault('SUB_SERIES_VOLUME','dedicated');
+  }
   const total=securityValue(decimal(qty),meta.denomination,decimal(market),meta.quoteBasis,meta.currency);
   if(input.portfolioValue!==undefined&&number(input.portfolioValue,'portfolioValue')!==number(total,'portfolioValue'))fault('INVALID_FIELD','portfolioValue');
   // A token on its way to Solana or written there keeps the terms it carries.

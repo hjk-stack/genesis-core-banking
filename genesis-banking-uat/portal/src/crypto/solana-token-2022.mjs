@@ -20,7 +20,7 @@ export function validLei(value){return /^[A-Z0-9]{18}\d{2}$/.test(String(value))
 // The template's keys in its order, each with the registered value; a field the register leaves empty is not written.
 // avis.land's converter writes the same list into the record (rolling-token-converter.mjs tokenFields).
 export function tokenFields(asset,{supply,currency}){
- return [['isin',asset.isin],['wkn',asset.wkn],['legal_framework',legalFramework(asset.assetClass)],['issuer_name',asset.issuerName],
+ return [['isin',asset.isin],['wkn',asset.wkn],['series',asset.series],['legal_framework',legalFramework(asset.assetClass)],['issuer_name',asset.issuerName],
   [validLei(asset.issuerId)?'issuer_lei':'issuer_id',asset.issuerId],['registrar_name',asset.registrarName],['nominal_value','1.00 '+currency],
   ['issue_volume',supply+'.00 '+currency],['registration_type',asset.registrationType],['terms_uri',asset.termsUri],
   ['terms_sha256',asset.termsSha256],['transfer_restriction',asset.transferRestriction]].filter(([,v])=>v);
@@ -28,7 +28,8 @@ export function tokenFields(asset,{supply,currency}){
 // What the bank signs for a prepared record: its own register's terms, never the record's word for them.
 export function token2022Terms(asset,record){
  const t=record.solana;
- const terms={name:asset.name,symbol:asset.wkn||asset.symbol,uri:'https://avis.land/exchange/converter/records/'+record.id+'/metadata.json',
+ // "Let's make 50 sub 003a …b serials each 100mln": each sub-series is a token of its own, named with it.
+ const terms={name:asset.name+(asset.series?' Series '+asset.series:''),symbol:asset.wkn||asset.symbol,uri:'https://avis.land/exchange/converter/records/'+record.id+'/metadata.json',
   fields:tokenFields(asset,{supply:record.tokenSupply,currency:record.currency}),defaultFrozen:asset.transferRestriction==='KYC_ALLOWLIST_ONLY',baseUnits:t?.baseUnits};
  if(t?.program!=='token-2022'||t.network!=='mainnet-beta'||t.decimals!==DECIMALS||t.mint||!terms.name||!terms.symbol||Buffer.byteLength(terms.symbol)>10||
    t.name!==terms.name||t.symbol!==terms.symbol||t.uri!==terms.uri||t.defaultFrozen!==terms.defaultFrozen||

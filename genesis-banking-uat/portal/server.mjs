@@ -184,6 +184,8 @@ const messages={...BASKET_MESSAGES,...ROBOT_MESSAGES,...CRYPTO_MESSAGES,...INDEX
  REGISTER_IN_USE:'This holding has reserved units or an active order.',
  REGISTER_NOT_RESTORABLE:'This holding is no longer deleted. Refresh the Treasury page.',
  CONVERTER_AMOUNT_TOO_HIGH:'The dedicated converter amount is more than the units still free in this holding.',
+ SUB_SERIES_UNITS:'The registered units cannot be divided evenly into this number of sub-series.',
+ SUB_SERIES_VOLUME:'The volume must be one sub-series: the registered units divided by the number of sub-series.',
  TREASURY_SECURITY_SHARED:'This security is in another portfolio or an open order. Update the shared instrument separately.',
  FORBIDDEN:'You do not have access to this action.',REQUEST_FAILED:'This action could not be completed. Reference this request in Administration.',
  CSRF:'Refresh the page and submit again.',TOO_MANY_ATTEMPTS:'Please wait before trying to sign in again.',

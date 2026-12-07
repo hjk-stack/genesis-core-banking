@@ -62,6 +62,15 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
   }
   return null;
  };
+ // The bank owner: "NO block on same security is autorized as long there is from same security still amounts available. That
+ // means we must have a down counter": what is left of the card's holding to issue, and how many of its sub-series are out.
+ const holdingCounter=s=>{
+  const p=(data.securitypositions||[]).find(x=>x.position_id===(s.sourceHolding?.positionId||s.position_id));
+  const held=allocationUnits(p?.quantity),taken=allocationUnits(p?.issued_quantity??'0'),face=allocationUnits(p?.denomination),token=allocationUnits(p?.token_denomination||'1');
+  if(!p||held===null||taken===null||face===null||!token||held<taken)return '';
+  const terms=p.register_terms||{},count=/^[1-9]\d{0,2}$/.test(terms.subSeries||'')?' of '+terms.subSeries:'';
+  return (terms.series?`<dt>Sub-series ${esc(terms.series)}</dt><dd>${Number(p.issued_series)||0}${count} issued</dd>`:'')+`<dt>Left to issue</dt><dd>${fmt(unitsText((held-taken)*face/token))}</dd>`;
+ };
  const securityAccount=s=>{
   if(s.mode!=='REAL'||s.state!=='BOOKED'){
    const receipt=s.solanaWallets?.find(w=>w.recordId&&w.mint&&(!w.status||w.status==='BOOKED'));
@@ -99,7 +108,7 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
     return `<article class="crypto-wallet security-wallet solana-card ${selected===s.card_id?'selected':''}" role="listitem" tabindex="0" data-security="${esc(s.card_id)}" aria-label="${esc(title)} wallet">
      <button type="button" class="crypto-wallet-title security-holding-title" data-security-details aria-label="Select ${esc(title)}">${art}<strong>${esc(title)}</strong></button>
      <span>Solana · SPL</span>
-     <dl><dt>Available</dt><dd>${available!==null&&reserved!==null?fmt(unitsText(available-reserved)):'—'}</dd><dt>Reserved</dt><dd>${reserved===null?'—':fmt(unitsText(reserved))}</dd>${source?.quantity!=null?`<dt>Source holding</dt><dd>${fmt(source.quantity)} units</dd>`:''}</dl>
+     <dl><dt>Available</dt><dd>${available!==null&&reserved!==null?fmt(unitsText(available-reserved)):'—'}</dd><dt>Reserved</dt><dd>${reserved===null?'—':fmt(unitsText(reserved))}</dd>${source?.quantity!=null?`<dt>Source holding</dt><dd>${fmt(source.quantity)} units</dd>`:''}${holdingCounter(s)}</dl>
      <p class="wallet-robot-frozen">Trade allowance: ${tradeAllowance(account)}</p>
      <div class="crypto-wallet-actions">${tool('delegate','Trade allowance','◈',!!account)}${tool('buy','Buy','⇄',!!account)}${tool('solana-receive','Receive','▦')}${isAdmin()?tool('hide','Remove wallet card','×',!!account):''}${tool('send','Send','↗',!!account&&canSend(account))}</div>
      <p class="form-error" role="alert" data-security-wallet-error></p></article>`;
@@ -108,7 +117,7 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
    return `<article class="crypto-wallet security-wallet ${selected===s.card_id?'selected':''}" role="listitem" tabindex="0" data-security="${esc(s.card_id)}" aria-label="${esc(title)} wallet" ${selected===s.card_id?'aria-current="true"':''}>
     <div class="security-wallet-top">${/^[a-f0-9]{64}$/.test(s.artId||'')?`<img width="44" height="44" alt="" src="https://avis.land/exchange/converter/art/${s.artId}.png?w=64">`:s.symbol==='aAVISP'?'<img class="security-brand-logo" src="/crypto-icons/avispay.webp" alt="AVISPay">':'<span class="security-symbol" aria-hidden="true">◈</span>'}<span class="crypto-badge">${esc(s.network||'')}</span></div>
     <strong>${esc(title)}</strong><span>${slot?'Security wallet':esc(s.symbol)+' · '+esc(s.dossier?.assetType||'Security')}</span>${holder?`<p class="crypto-holder">${esc(holder.full_name)}</p>`:''}
-    <dl><dt>Available</dt><dd>${available!==null&&reserved!==null?fmt(unitsText(available-reserved)):'—'}</dd><dt>Reserved</dt><dd>${reserved===null?'—':fmt(unitsText(reserved))}</dd>${source?.quantity!=null?`<dt>Source holding</dt><dd>${fmt(source.quantity)} units</dd>`:''}</dl>
+    <dl><dt>Available</dt><dd>${available!==null&&reserved!==null?fmt(unitsText(available-reserved)):'—'}</dd><dt>Reserved</dt><dd>${reserved===null?'—':fmt(unitsText(reserved))}</dd>${source?.quantity!=null?`<dt>Source holding</dt><dd>${fmt(source.quantity)} units</dd>`:''}${holdingCounter(s)}</dl>
     <p class="wallet-robot-frozen">Trade allowance: ${tradeAllowance(account)}</p>
     ${!slot?walletStandards(account,{deliveryTerms:source?.deliveryTerms||s.delivery_terms,sellingTerms:source?.sellingTerms||s.selling_terms},s.contract_address?s.network:null):''}
     <div class="security-wallet-receiving"><span>Receiving wallet</span><code class="security-wallet-address">${esc(s.wallet_public_address||(s.solanaWallets?.length===1?s.solanaWallets[0].address:null)||s.institutional_address||'—')}</code></div>
