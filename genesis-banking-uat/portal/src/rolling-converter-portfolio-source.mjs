@@ -81,8 +81,12 @@ export function portfolioConverterAssets(rows,metadata=[],treasury=[]){
  });
 }
 export function portfolioSnapshot(asset){
+ // The bank owner, converting GENESIS: "Check step 2". avis.land's converter takes only the fields it knows and answered a
+ // snapshot with the token denomination in it "Select a current Treasury security.". Its token is 1,00 each ("in token we
+ // have a denomination of 1"), and the bank checks that against its own register before it signs (rolling-converter-solana.mjs
+ // validateCollateralQuantity), so the snapshot goes without it.
  const fields=["key","assetClass","issuerName","issuerId","isinOrWkn","currency","amount","dateOfIssue","revision",
-  "unitValue","totalValue","cusip","issuingPrice","sourceReference","quantity","availableQuantity","marketPrice","denomination","tokenDenomination","quoteBasis",
+  "unitValue","totalValue","cusip","issuingPrice","sourceReference","quantity","availableQuantity","marketPrice","denomination","quoteBasis",
   "symbol","isin","wkn","registrarName","registrationType","termsUri","termsSha256","transferRestriction"];
  if(asset.haircut)fields.push("haircut");
  return {...Object.fromEntries(fields.map(field=>[field,asset[field]])),...(asset.artId?{name:asset.name,artId:asset.artId}:{})};
