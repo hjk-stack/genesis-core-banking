@@ -50,10 +50,10 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
  ${field('isin','ISIN','maxlength="12"')}${field('wkn','WKN','maxlength="6"')}${field('cusip','CUSIP','maxlength="9"')}${field('dateOfIssue','Date of issue','type="date"')}
  ${field('currency','Currency','required maxlength="3"')}${numberField('denomination','Denomination')}${numberField('tokenDenomination','Token denomination')}
  ${select('quoteBasis','Price basis',choices([['UNIT','Price per unit'],['PERCENT','% of denomination']]))}${numberField('quantity','Registered units')}
- ${field('reserved','Reserved units','readonly')}
- ${numberField('dedicated','Dedicated converter amount')}
  ${numberField('issuingPrice','Issuing price')}${numberField('marketPrice','Market price')}
- ${field('volume','Issued Bond Volume','readonly')}${numberField('portfolioValue','Portfolio value')}${field('dedicatedValue','Dedicated converter value','readonly')}${field('converterUnits','Converter units','readonly')}
+ ${field('volume','Token volume','readonly')}${numberField('portfolioValue','Portfolio value')}
+ ${field('reserved','Reserved units','readonly')}${numberField('dedicated','Dedicated converter amount')}
+ ${field('dedicatedValue','Dedicated converter value','readonly')}${field('converterUnits','Converter units','readonly')}
  ${field('sourceReference','Custody / source reference','maxlength="128"')}
  ${field('deliveryTerms','Delivery terms','maxlength="256"')}${field('sellingTerms','Selling terms','maxlength="256"')}
  ${field('registrarName','Registrar · BaFin ID','maxlength="120"')}${select('registrationType','Registration type',option('','—')+choices(registrations))}
@@ -86,7 +86,7 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
   try{set('dedicatedValue',amount(plain('dedicated')));}catch{set('dedicatedValue','');}
   // "We have a converter value but not a converter unit": converter units = dedicated × denomination / tokenDenomination.
   try{set('converterUnits',display(fixed(plain('dedicated'))*fixed(plain('denomination'))/fixed(plain('tokenDenomination'))));}catch{set('converterUnits','');}
-  try{set('volume',display(fixed(plain('quantity'))*fixed(plain('denomination'))));}catch{set('volume','');}
+  try{set('volume',display(fixed(plain('quantity'))*fixed(plain('denomination'))/fixed(plain('tokenDenomination'))));}catch{set('volume','');}
  }
  function pricing(loaded){
   const percent=percentPriced.includes(e.kind.value),basis=e.quoteBasis.closest('label');
