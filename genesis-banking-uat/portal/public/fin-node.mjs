@@ -11,6 +11,19 @@ export function nodeWords(node){
  return state==='synced'?'Caught up at block '+number(node.block):state==='syncing'?'Syncing, block '+number(node.block)+' of '+number(node.highest)
   :state==='starting'?'Starting, no blocks yet':state==='behind'?'Behind, at block '+number(node.block):'Not reachable';
 }
+// The bank owner: "You will now start automatically reporting each movement internally end externally where is AG involved to our
+// node": under the node's line, the reports (src/node-reports.mjs) - how many the node has, the register's address with the Ether
+// it holds for the chain's fees, and each movement with the block that holds it. Asked with the node's line.
+const amount=value=>Number(value).toLocaleString('de-DE',{maximumFractionDigits:4});
+const typeWords=type=>{const words=String(type||'').toLowerCase().replaceAll('_',' ');return words.charAt(0).toUpperCase()+words.slice(1);};
+export function reportCells(report,day=value=>value){
+ return ['#'+report.no,day(report.bookedAt),typeWords(report.type),amount(report.amount)+' '+report.coin,report.kind==='EXTERNAL'?'on the chain':'in the bank',
+  report.status==='REGISTERED'?'block '+number(Number(report.block)):report.status==='SENT'?'sent':'waiting'];
+}
+export function reportsHead(answer){
+ return ['AG reports',answer.registered+' on the node',answer.sent+' sent',answer.waiting+' waiting',answer.address?'register '+answer.address:'',
+  answer.gas==null?'':'gas '+Number(answer.gas).toLocaleString('de-DE',{maximumFractionDigits:6})+' ETH'].filter(Boolean).join(' · ');
+}
 
 export function createFinNode({root=document,request,view=root.defaultView||globalThis,art=createFinNodeArt({root,view})}){
  const box=root.querySelector('[data-fin-node]'),page=box?.closest('[data-fin-screen]');if(!box||!page)return null;
@@ -35,12 +48,26 @@ export function createFinNode({root=document,request,view=root.defaultView||glob
   });
   return asking;
  }
- box.querySelector('[data-fin-node-refresh]')?.addEventListener('click',()=>void ask(true));
+ const reports=box.querySelector('[data-fin-node-reports]'),head=reports?.querySelector('[data-fin-node-reports-head]'),list=reports?.querySelector('[data-fin-node-reports-list]');
+ const day=value=>value?new Date(value).toLocaleString('de-DE',{dateStyle:'short',timeStyle:'short'}):'';
+ function paintReports(answer){
+  if(!Array.isArray(answer?.rows))return;
+  reports.hidden=false;head.textContent=reportsHead(answer);
+  list.replaceChildren(...answer.rows.map(report=>{
+   const row=root.createElement('li');row.dataset.status=report.status;
+   for(const text of reportCells(report,day)){const cell=root.createElement('span');cell.textContent=text;row.append(cell);}
+   if(report.txHash){const hash=root.createElement('code');hash.textContent=report.txHash;row.append(hash);}
+   return row;
+  }));
+ }
+ // A list that could not be read leaves the one shown as it is.
+ const askReports=()=>{if(head&&list)void Promise.resolve().then(()=>request('GET','/api/fin-terminal/node/reports')).then(paintReports).catch(()=>{});};
+ box.querySelector('[data-fin-node-refresh]')?.addEventListener('click',()=>{void ask(true);askReports();});
  // Only while the last page is the one shown and the window is in view.
  function follow(){
   view.clearInterval(timer);timer=0;
   const shown=!page.hidden&&root.visibilityState!=='hidden';art?.run(shown);if(!shown)return;
-  void ask();timer=view.setInterval(()=>void ask(),EVERY);
+  void ask();askReports();timer=view.setInterval(()=>{void ask();askReports();},EVERY);
  }
  return {start(){new view.MutationObserver(follow).observe(page,{attributes:true,attributeFilter:['hidden']});root.addEventListener('visibilitychange',follow);follow();},ask};
 }

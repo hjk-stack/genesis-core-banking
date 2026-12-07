@@ -1,6 +1,7 @@
 // The bank owner: "We agreed mounting that at the ISO20022 last page" (the FinTerminal's, public/fin-node.mjs) and, for the
 // node, "The address must be a dedicated URL". GENESIS's own Ethereum node (genesis-banking-uat/azure/eth-node.py) answers on
-// its own name, known only inside the bank's network. The bank asks it how far it is, nothing else.
+// its own name, known only inside the bank's network. The bank asks it how far it is and a purchase's gas price, and gives it the
+// reports of the AG movements (src/node-reports.mjs).
 export const ETH_NODE_URL='http://eth-node.genesis.internal:8545';
 const CALLS=[['eth_syncing',[]],['eth_blockNumber',[]],['net_peerCount',[]],['eth_getBlockByNumber',['latest',false]]];
 // Mainnet makes a block every 12 seconds: a node whose newest block is older than this is behind, whatever it says.
@@ -40,6 +41,15 @@ export function createEthNodeStatus({url=ETH_NODE_URL,fetcher=fetch,now=()=>Date
   if(cached&&now()-cached.at<(fresh?ETH_NODE_FRESH_MS:cacheMs))return Promise.resolve(cached.value);
   return pending??=read().then(value=>{cached={at:now(),value};return value;}).finally(()=>{pending=null;});
  };
+}
+// One question to the node, answered or thrown; `refused` carries the node's own word when it answers with a refusal.
+export async function ethNodeRequest(method,params=[],{url=ETH_NODE_URL,fetcher=fetch,timeoutMs=8000}={}){
+ const response=await fetcher(url,{method:'POST',headers:{'content-type':'application/json',accept:'application/json'},redirect:'error',
+  body:JSON.stringify({jsonrpc:'2.0',id:1,method,params}),signal:AbortSignal.timeout(timeoutMs)});
+ if(!response.ok)throw Error('ETH_NODE_HTTP');
+ const answer=await bounded(response,1<<20);
+ if(answer?.error)throw Object.assign(Error('ETH_NODE_REFUSED'),{refused:String(answer.error.message||'').slice(0,160)});
+ return answer?.result;
 }
 // The gas price the bank's own node asks now (eth_gasPrice, in wei) - the bank owner, on a purchase's gas fee: "Live from our node".
 export async function ethNodeGasPrice({url=ETH_NODE_URL,fetcher=fetch,timeoutMs=4000}={}){

@@ -16,6 +16,7 @@ import {CheckoutPosAuthenticator,CheckoutIpHandlerAuthenticator,WorkstationAdmis
 import {recordActivity,activityProtocol} from './src/admin-activity.mjs';
 import {verifyDevRead,devReadEthMap,devReadMergeFootprint} from './src/dev-read.mjs';
 import {createEthNodeStatus} from './src/eth-node.mjs';
+import {reportMovements,nodeReports} from './src/node-reports.mjs';
 import {registerHandlerDraft,handlerDraftPdf} from './src/ip-handler-drafts.mjs';
 import {IP_PROOF_MAX_BYTES} from './src/checkout-ip-processing.mjs';
 import {CheckoutPosControl} from './src/checkout-pos.mjs';
@@ -693,6 +694,8 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
    // The bank's own Ethereum node at the foot of the last page (public/fin-node.mjs): read only, for the FinTerminal's own users;
    // ?fresh=1 from its ↻ (the bank owner: "There must be a refresh button").
    if(req.method==='GET'&&path==='/api/fin-terminal/node')return send(res,200,{node:await ethNode({fresh:url.searchParams.get('fresh')==='1'})});
+   // Under the node's line: the reports of the AG movements to the node (src/node-reports.mjs), read only.
+   if(req.method==='GET'&&path==='/api/fin-terminal/node/reports')return send(res,200,await nodeReports(core,transferOptions.ethNode));
    // Page 1's FIAT Converter: the live rate of the "+" wallet chosen and the tokens the amount converts to.
    if(req.method==='GET'&&path==='/api/fin-terminal/quote')return send(res,200,await finTerminal.quote(actor,
     {tokenWalletId:url.searchParams.get('tokenWalletId'),currency:url.searchParams.get('currency'),amount:url.searchParams.get('amount')}));
@@ -872,6 +875,15 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  }catch(e){console.error(JSON.stringify({operation:'AUTO_CRYPTO_DEPOSIT',code:e.code||e.message||'DEPOSIT_SCAN_FAILED'}));}
  finally{scanningDeposits=false;}};
  void scanDeposits();setInterval(scanDeposits,30000).unref();
+ // The bank owner: "You will now start automatically reporting each movement internally end externally where is AG involved to our
+ // node inclusive the 35mln purchase of last week" (src/node-reports.mjs): every half minute, by itself, never two rounds at once.
+ let reportingNode=false;
+ const reportNode=async()=>{if(reportingNode)return;reportingNode=true;try{
+  const outcome=await reportMovements(robotCore);
+  if(outcome.found||outcome.sent||outcome.registered)console.info(JSON.stringify({operation:'NODE_REPORT',...outcome}));
+ }catch(e){console.error(JSON.stringify({operation:'NODE_REPORT',code:e.code||e.message||'NODE_REPORT_FAILED',...(e.refused?{refused:e.refused}:{})}));}
+ finally{reportingNode=false;}};
+ void reportNode();setInterval(reportNode,30000).unref();
  let recoveringChain=false;const recoverChain=async()=>{if(recoveringChain)return;recoveringChain=true;try{const pending=(await pool.query("SELECT action_id,status,tx_hash FROM avis_core_v2.crypto_chain_actions WHERE status IN('SIGNED','SUBMITTED') ORDER BY created_at LIMIT 20")).rows;for(const a of pending){try{if(a.status==='SIGNED')await robotCore.broadcastCryptoAction({id:'system:chain-recovery',admin:true},{actionId:a.action_id});await robotCore.confirmCryptoAction({id:'system:chain-recovery',admin:true},{actionId:a.action_id},'confirm:'+a.tx_hash);}catch(e){console.error(JSON.stringify({operation:'CHAIN_RECOVERY',code:e.code||'CHAIN_RECEIPT'}));}}}finally{recoveringChain=false;}};void recoverChain();setInterval(recoverChain,15000).unref();const trading=new TradingRuntime(robotCore).start();
  const processTradingTests=()=>robotCore.processTradingTests().catch(error=>console.error(JSON.stringify({operation:'TRADING_TESTS',code:error.code||'TRADING_TEST_PROCESS'})));
  void processTradingTests();setInterval(processTradingTests,10000).unref();

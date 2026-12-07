@@ -46,6 +46,14 @@ html,body{margin:0;min-height:100%;background:var(--fin-ground);color:var(--fin-
 .fin-node[data-reading] .fin-node-refresh{animation:fin-node-turn .9s linear infinite}
 @keyframes fin-node-turn{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.fin-node[data-reading] .fin-node-refresh{animation:none;opacity:.55}}
+/* The reports of the AG movements to the node, under its line (fin-node.mjs): the register's address and one row for each
+   movement, the newest first; its last word green once the node holds it. */
+.fin-node-reports{flex:1 0 100%;min-width:0}
+.fin-node-reports-head{margin:0 0 6px;font-size:12px;color:var(--fin-muted);overflow-wrap:anywhere;user-select:text}
+.fin-node-reports-list{margin:0;padding:0;list-style:none;max-height:260px;overflow:auto;border-top:1px solid var(--fin-line)}
+.fin-node-reports-list li{display:flex;flex-wrap:wrap;gap:2px 12px;padding:6px 0;border-bottom:1px solid var(--fin-line);font:500 12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fin-text)}
+.fin-node-reports-list li[data-status=REGISTERED] span:last-of-type{color:var(--fin-right)}
+.fin-node-reports-list code{flex:1 0 100%;font:inherit;color:var(--fin-muted);overflow-wrap:anywhere;user-select:text}
 /* The node's artwork under its line (fin-node-art.mjs): turned by dragging, zoomed by pinching or scrolling; a tapped part's
    live figure floats over it. */
 .fin-node-art{position:relative;flex:1 0 100%;height:360px;margin-top:4px;border-radius:6px;overflow:hidden}
