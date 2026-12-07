@@ -29,7 +29,7 @@ export async function signMint(chain,record,wallet,secret){
     !t.name||Buffer.byteLength(t.name)>32||!t.symbol||Buffer.byteLength(t.symbol)>10)issueError('Review the Solana token terms on this record.');
  const units=BigInt(t.baseUnits),volume=BigInt(t.volume);
  if(volume<=0n||units!==volume*1000000n||units>18446744073709551615n)issueError('Invalid Solana issuance quantity.');
- if(record.tokenSupply!==undefined&&String(record.tokenSupply)!==t.volume)issueError('Issuance must equal the calculated net token supply.');
+ if(record.tokenSupply!==undefined&&String(record.tokenSupply)!==t.volume)issueError('Issuance must equal the calculated token supply.');
  const signer=Keypair.fromSecretKey(Buffer.from(secret.secretKey,'base64')),payer=signer.publicKey;
  if(payer.toBase58()!==wallet.public_address)issueError('The selected wallet signing key does not match its registered address.');
  const mintKey=Keypair.fromSeed(new Uint8Array(hkdfSync('sha256',signer.secretKey,'AVISPay rolling SPL mint v1',record.id,32)));

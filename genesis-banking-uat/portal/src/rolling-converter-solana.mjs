@@ -69,14 +69,16 @@ export function validateCollateralQuantity(asset,record){
  if(!match||!/^\d{1,15}\.\d{2}$/.test(asset.amount))issueError('Review the registered collateral valuation.',409);
  const bps=BigInt(match[1])*100n+BigInt((match[2]||'').padEnd(2,'0'));
  if(bps>9500n)issueError('Review the registered collateral haircut.',409);
- const gross=BigInt(asset.amount.replace('.','')),retention=10000n-bps,net=gross*retention/10000n,supply=net/100n,credit=net*retention/10000n;
+ // The bank owner, converting GENESIS: "the amount is allways the same 10.000.000 remains. For what is the haircut? That is
+ // the trading value for nautilus": one token for each unit of the amount; the haircut lowers the trading value, never the tokens.
+ const gross=BigInt(asset.amount.replace('.','')),retention=10000n-bps,net=gross*retention/10000n,supply=gross/100n,credit=net*retention/10000n;
  const tdParts=(asset.tokenDenomination||'1').split('.'),expectedFace=tdParts[0]+'.'+(tdParts[1]||'').padEnd(2,'0').slice(0,2);
  if(supply<1n||supply*1000000n>18446744073709551615n||
    record.haircutPct!==moneyText(bps)||record.marginHaircutBps!==Number(bps)||
    record.netCollateral!==moneyText(net)||record.creditLine!==moneyText(credit)||
    record.faceValuePerToken!==expectedFace||record.tokenSupply!==String(supply)||record.tokenVolume!==String(supply)||
    record.solana?.volume!==String(supply)||record.solana?.baseUnits!==String(supply*1000000n))
-  issueError('Prepared token quantity differs from the registered net collateral. Prepare the holding again.',409);
+  issueError('Prepared token quantity differs from the registered amount. Prepare the holding again.',409);
 }
 async function source(db,record,bookingId,positionId,metadata,lock=false){
  const row=(await db.query(`SELECT p.position_id,p.user_id,p.security_id,p.treasury_booking_id,p.version,p.register_terms,u.account_role,
