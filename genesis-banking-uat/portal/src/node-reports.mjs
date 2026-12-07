@@ -1,7 +1,8 @@
 // The bank owner: "You will now start automatically reporting each movement internally end externally where is AG involved to our
-// node inclusive the 35mln purchase of last week". Every booking of the ledger with AG in it is reported to the bank's own Ethereum
-// node (src/eth-node.mjs), the ones booked before today too, the oldest first. A report is written on Ethereum through the node,
-// as a transaction of the register's own address to itself, paid from that address's own Ether, and carries:
+// node inclusive the 35mln purchase of last week", and then "Include AGi as well". Every booking of the ledger with AG or AGi in
+// it is reported to the bank's own Ethereum node (src/eth-node.mjs), the ones booked before today too, the oldest first. A report
+// is written on Ethereum through the node, as a transaction of the register's own address to itself, paid from that address's own
+// Ether, and carries:
 //  - its number;
 //  - the units of the coin moved - "Every movement must be with amount", "Do not report withouth amount", and "The entirely world
 //    reports the volume what has been traded that is the reason no cash amount but unit amounts";
@@ -17,7 +18,7 @@ import {createEthNodeStatus,ethNodeRequest} from './eth-node.mjs';
 import {newWallet,encryptKey,decryptKey,networkInfo} from './crypto/networks.mjs';
 import {CheckoutTender} from './checkout-crypto-tender.mjs';
 
-export const NODE_REPORT_COINS=['AG'],NODE_REPORT_DEPTH=12;
+export const NODE_REPORT_COINS=['AG','AGi'],NODE_REPORT_DEPTH=12;
 // A report never pays more than this base fee (30 gwei): on a chain busier than that it waits for a calmer block.
 const BINDING='node-report-signer',LOCK="hashtextextended('avis_core_v2:node-reports',0)",MIN_TIP=100000000n,MAX_BASE_FEE=30000000000n;
 const WAIT_AGAIN="UPDATE avis_core_v2.node_reports SET status='WAITING',nonce=NULL,signed_transaction=NULL,tx_hash=NULL,sent_at=NULL WHERE report_no=$1 AND status='SENT'";

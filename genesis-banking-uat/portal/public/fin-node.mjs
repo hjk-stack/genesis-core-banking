@@ -22,7 +22,7 @@ export function reportCells(report,day=value=>value){
   report.kind==='EXTERNAL'?'on the chain':'in the bank',report.status==='REGISTERED'?'block '+number(Number(report.block)):report.status==='SENT'?'sent':'waiting'];
 }
 export function reportsHead(answer){
- return ['AG reports',answer.registered+' on the node',answer.sent+' sent',answer.waiting+' waiting',answer.address?'register '+answer.address:'',
+ return ['AG and AGi reports',answer.registered+' on the node',answer.sent+' sent',answer.waiting+' waiting',answer.address?'register '+answer.address:'',
   answer.gas==null?'':'gas '+Number(answer.gas).toLocaleString('de-DE',{maximumFractionDigits:6})+' ETH'].filter(Boolean).join(' · ');
 }
 
