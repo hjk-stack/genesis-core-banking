@@ -3,8 +3,8 @@
 // node (src/eth-node.mjs), the ones booked before today too, the oldest first:
 //  - a movement on the chain (a deposit, a send) is its own transaction: the node is asked for the block that holds it;
 //  - a booking inside the bank is written on Ethereum through the node, as a transaction of the register's own address to itself
-//    that carries the report's number and the booking's fingerprint - no name, no account, no amount - and is paid from that
-//    address's own Ether.
+//    that carries the report's number, the amount of the coin and the booking's fingerprint - no name, no account - and is paid
+//    from that address's own Ether. The bank owner: "Every movement must be with amount", "Do not report withouth amount".
 // No AG moves by a report, and nothing here touches a wallet, its key or the ledger. One report is on its way at a time; the node
 // has a report once NODE_REPORT_DEPTH blocks stand on the block that holds it.
 import {createHash} from 'node:crypto';
@@ -20,7 +20,14 @@ const big=value=>{if(typeof value!=='string'||!/^0x[0-9a-f]+$/i.test(value))thro
 // What a report stands for: the booking, its coin, its kind, its largest AG line and when it was booked. The same lines always
 // give the same fingerprint, so a report on the chain can be held against the bank's books.
 export const reportFingerprint=r=>createHash('sha256').update([r.journal_id,r.currency_code,r.event_type,r.amount,new Date(r.booked_at).toISOString()].join('|')).digest('hex');
-export const reportText=r=>'AVISPay node report '+r.currency_code+' '+r.report_no+' sha256 '+r.fingerprint;
+// "Every movement must be with amount": the amount in plain figures, its unused decimals left out. A report whose amount cannot
+// be written is not made at all.
+const plainAmount=amount=>{
+ const text=String(amount??'');
+ if(!/^\d+(\.\d+)?$/.test(text)||!(Number(text)>0))throw Object.assign(Error('NODE_REPORT_AMOUNT'),{code:'NODE_REPORT_AMOUNT'});
+ return text.includes('.')?text.replace(/0+$/,'').replace(/\.$/,''):text;
+};
+export const reportText=r=>'AVISPay node report '+r.report_no+' '+plainAmount(r.amount)+' '+r.currency_code+' sha256 '+r.fingerprint;
 
 // The register's own address, made once: its key is kept as the wallets' keys are (crypto/networks.mjs).
 async function registerSigner(db,env){
@@ -86,7 +93,7 @@ export async function reportMovements(core,{node={},status}={}){
    outcome.registered++;
   }
   if(onItsWay)return outcome;
-  const next=(await db.query("SELECT report_no,currency_code,fingerprint FROM avis_core_v2.node_reports WHERE status='WAITING' AND kind='INTERNAL' ORDER BY report_no LIMIT 1")).rows[0];
+  const next=(await db.query("SELECT report_no,currency_code,fingerprint,amount::text AS amount FROM avis_core_v2.node_reports WHERE status='WAITING' AND kind='INTERNAL' ORDER BY report_no LIMIT 1")).rows[0];
   if(!next)return outcome;
   const latest=big(await ask('eth_getTransactionCount',[signer.address,'latest'])),pending=big(await ask('eth_getTransactionCount',[signer.address,'pending']));
   if(pending!==latest)return outcome;
