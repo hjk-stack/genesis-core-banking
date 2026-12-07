@@ -6,7 +6,7 @@ import {SovereignCore,fault,money} from './core.mjs';
 // external custody instruction, blockchain transfer, or payment.
 export const TREASURY_REQUEST='avispay-treasury-registered-inventory-2026-11-16';
 export const TREASURY_POSITIONS=Object.freeze([
- {assetClass:'SECURITY',assetCode:'USU3712QAA05',assetName:'GENESIS Green Bond',isin:'USU3712QAA05',quantity:'5000000',destination:'TREASURY_PORTFOLIO',sourceReference:'GENESIS-EXISTING-5000000'},
+ {assetClass:'SECURITY',assetCode:'USU3712QAA05',assetName:'GENESIS Green Bond',isin:'USU3712QAA05',quantity:'5000000000',destination:'TREASURY_PORTFOLIO',sourceReference:'GENESIS-EXISTING-5000000000'},
  {assetClass:'SECURITY',assetCode:'AVISPAY-PLC-SHARES',assetName:'AVISPay PLC shares',isin:null,quantity:'100000000',destination:'TREASURY_PORTFOLIO',sourceReference:'AVISPAY-PLC-EXISTING-SHARES'},
  {assetClass:'CRYPTO',assetCode:'AG',assetName:'AVIS Green',isin:null,quantity:'10000000000',destination:'TREASURY_WALLET',sourceReference:'AVIS-GREENS-AG-REGISTERED'},
  {assetClass:'CRYPTO',assetCode:'AGi',assetName:'AVIS Green Investment',isin:null,quantity:'10000000000',destination:'TREASURY_WALLET',sourceReference:'AVIS-GREENS-AGI-REGISTERED'}
