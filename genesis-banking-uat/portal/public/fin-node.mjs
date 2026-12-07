@@ -13,12 +13,13 @@ export function nodeWords(node){
 }
 // The bank owner: "You will now start automatically reporting each movement internally end externally where is AG involved to our
 // node": under the node's line, the reports (src/node-reports.mjs) - how many the node has, the register's address with the Ether
-// it holds for the chain's fees, and each movement with the block that holds it. Asked with the node's line.
+// it holds for the chain's fees, and each movement with its units ("no cash amount but unit amounts"), the coin's price in Swiss
+// francs ("we report what is the pricing of the AGs in Swiss francs") and the block that holds its report. Asked with the node's line.
 const amount=value=>Number(value).toLocaleString('de-DE',{maximumFractionDigits:4});
 const typeWords=type=>{const words=String(type||'').toLowerCase().replaceAll('_',' ');return words.charAt(0).toUpperCase()+words.slice(1);};
 export function reportCells(report,day=value=>value){
- return ['#'+report.no,day(report.bookedAt),typeWords(report.type),amount(report.amount)+' '+report.coin,report.kind==='EXTERNAL'?'on the chain':'in the bank',
-  report.status==='REGISTERED'?'block '+number(Number(report.block)):report.status==='SENT'?'sent':'waiting'];
+ return ['#'+report.no,day(report.bookedAt),typeWords(report.type),amount(report.amount)+' '+report.coin,'at '+amount(report.price)+' CHF',
+  report.kind==='EXTERNAL'?'on the chain':'in the bank',report.status==='REGISTERED'?'block '+number(Number(report.block)):report.status==='SENT'?'sent':'waiting'];
 }
 export function reportsHead(answer){
  return ['AG reports',answer.registered+' on the node',answer.sent+' sent',answer.waiting+' waiting',answer.address?'register '+answer.address:'',
