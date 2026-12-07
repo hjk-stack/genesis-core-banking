@@ -6,7 +6,7 @@ import {SovereignCore,fault,money} from './core.mjs';
 // external custody instruction, blockchain transfer, or payment.
 export const TREASURY_REQUEST='avispay-treasury-registered-inventory-2026-11-16';
 export const TREASURY_POSITIONS=Object.freeze([
- {assetClass:'SECURITY',assetCode:'USU3712QAA05',assetName:'GENESIS Green Bond',isin:'USU3712QAA05',quantity:'5000000000',destination:'TREASURY_PORTFOLIO',sourceReference:'GENESIS-EXISTING-5000000000'},
+ {assetClass:'SECURITY',assetCode:'USU3712QAA05',assetName:'GENESIS Green Bond',isin:'USU3712QAA05',quantity:'500000',destination:'TREASURY_PORTFOLIO',sourceReference:'GENESIS-EXISTING-500000'},
  {assetClass:'SECURITY',assetCode:'AVISPAY-PLC-SHARES',assetName:'AVISPay PLC shares',isin:null,quantity:'100000000',destination:'TREASURY_PORTFOLIO',sourceReference:'AVISPAY-PLC-EXISTING-SHARES'},
  {assetClass:'CRYPTO',assetCode:'AG',assetName:'AVIS Green',isin:null,quantity:'10000000000',destination:'TREASURY_WALLET',sourceReference:'AVIS-GREENS-AG-REGISTERED'},
  {assetClass:'CRYPTO',assetCode:'AGi',assetName:'AVIS Green Investment',isin:null,quantity:'10000000000',destination:'TREASURY_WALLET',sourceReference:'AVIS-GREENS-AGI-REGISTERED'}
@@ -134,17 +134,9 @@ export async function verifyTreasuryOpening(pool,opening,move){
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const pool=new pg.Pool({host:process.env.PGHOST,port:Number(process.env.PGPORT||5432),database:process.env.PGDATABASE,user:process.env.PGUSER,password:process.env.PGPASSWORD,ssl:{rejectUnauthorized:true},max:1});
- try{let existing=false,result;
-  try{result=await bookTreasuryOpening(pool);}catch(e){
-   if(e.code!=='IDEMPOTENCY_CONFLICT')throw e;
-   const rows=await readTreasuryOpening(pool);
-   if(!rows.length)throw e;
-   existing=true;
-   console.log('AVISPAY_TREASURY_BOOKING_OK '+JSON.stringify({requestId:TREASURY_REQUEST,existing:true,booked:rows.length,consolidated:TREASURY_POSITIONS.filter(p=>p.assetClass==='CRYPTO').length}));
-  }
-  if(!existing){const walletMove=await consolidateTreasuryCrypto(pool);
-   await verifyTreasuryOpening(pool,result,walletMove);
-   console.log('AVISPAY_TREASURY_BOOKING_OK '+JSON.stringify({requestId:result.requestId,booked:result.positions.length,consolidated:walletMove.positions.length}));
-  }
+ try{const result=await bookTreasuryOpening(pool);const walletMove=await consolidateTreasuryCrypto(pool);
+  await verifyTreasuryOpening(pool,result,walletMove);
+  // Keep the Azure console receipt on one short line; full booking IDs are read via the authenticated API.
+  console.log('AVISPAY_TREASURY_BOOKING_OK '+JSON.stringify({requestId:result.requestId,booked:result.positions.length,consolidated:walletMove.positions.length}));
  }catch(e){console.error('AVISPAY_TREASURY_BOOKING_FAILED '+(e.code||e.message));process.exitCode=1;}finally{await pool.end();}
 }
