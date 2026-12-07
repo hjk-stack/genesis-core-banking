@@ -45,7 +45,10 @@ function signerOf(wallet,secret){
 // The same mint address as the classic issuance derives for its record.
 export const mintKeyOf=(signer,id)=>Keypair.fromSeed(new Uint8Array(hkdfSync('sha256',signer.secretKey,'AVISPay rolling SPL mint v1',id,32)));
 const update=(mint,authority,[field,value])=>createUpdateFieldInstruction({programId:PROGRAM,metadata:mint,updateAuthority:authority,field,value});
-const fits=(tx,signers)=>tx.serializeMessage().length+1+64*signers<=PACKET;
+// A message past Solana's packet does not serialise at all (web3.js writes it into a packet-sized buffer and throws): that is
+// "does not fit" too. Found before the bank owner's GENESIS conversion: a register as long as its name, issuer, registrar
+// and terms address made the setup stop here instead of leaving its last fields to the issue.
+const fits=(tx,signers)=>{try{return tx.serializeMessage().length+1+64*signers<=PACKET;}catch(error){if(error instanceof RangeError)return false;throw error;}};
 async function preflight(chain,wire){
  const simulation=await chain.request('SOLANA','simulateTransaction',[wire,{sigVerify:true,encoding:'base64',commitment:'confirmed'}]);
  if(!simulation?.value||simulation.value.err!==null)issueError('Solana preflight declined the issuance. Check the selected wallet’s SOL for rent and transaction fees.');
