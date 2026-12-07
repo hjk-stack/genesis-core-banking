@@ -71,10 +71,21 @@ export const FIN_TERMINAL_CHANNEL=SESSION_CHANNEL;
 // A FinTerminal whose sign-in had ended went to the sign-in from here; signed in again, the desk brings it back (app.mjs).
 export const FIN_TERMINAL_RETURN='avisFinTerminalAfterSignIn';
 
-export function finTerminalControls(){
+// iPadOS can identify as desktop Safari. Only the top-level bank page can hand
+// the terminal to the installed AVIS app. Its authenticated native switch takes precedence.
+function usesIPadLauncher(view) {
+  if (!view || view.top !== view || view.location?.origin !== BANK_ORIGIN || nativeHost(view)) return false;
+  const nav = view.navigator;
+  return /iPad/i.test(nav?.userAgent || '') || (nav?.platform === 'MacIntel' && nav.maxTouchPoints > 1);
+}
+
+export function finTerminalControls(view=globalThis.window){
+ const launch = usesIPadLauncher(view)
+  ? '<a href="/fin-terminal" data-fin-ipad-launch>Open on iPad desktop</a>'
+  : '<button type="button" class="pos-liquid-switch ip-liquid-slider" role="switch" aria-label="FinTerminal ISO 20022" aria-checked="false" data-fin-terminal-switch data-state="CLOSED"><span class="pos-liquid-knob" aria-hidden="true"></span></button>';
  return '<section class="panel ip-admin-controls fin-terminal-controls" data-fin-terminal-controls aria-label="FinTerminal administrator controls">'+
   '<div class="ip-admin-management"><div class="ip-admin-control-title"><h2>FinTerminal ISO 20022</h2><div class="ip-admin-switch-state">'+
-  '<button type="button" class="pos-liquid-switch ip-liquid-slider" role="switch" aria-label="FinTerminal ISO 20022" aria-checked="false" data-fin-terminal-switch data-state="CLOSED"><span class="pos-liquid-knob" aria-hidden="true"></span></button></div></div>'+
+  launch+'</div></div>'+
   '<p class="form-error" role="alert" data-fin-terminal-error></p></div></section>';
 }
 
@@ -133,6 +144,19 @@ export function createFinTerminalSwitch({root=document, windowApi=root.defaultVi
     if(canOpen()!==true){browser?.reset();error('FinTerminal access is required for this session.');return false;}
     let token;
     try {
+      if (usesIPadLauncher(windowApi)) {
+        const url = BANK_ORIGIN + FIN_TERMINAL_PATH;
+        // Earlier AVIS iPad builds expose the scene launcher but no privileged
+        // service-window marker. Use it only to open this fixed service URL.
+        if (windowApi.webkit?.messageHandlers?.avisDesk && typeof windowApi.avisDesktop?.openWindow === 'function') {
+          if (await windowApi.avisDesktop.openWindow(url, {name:TERMINAL_NAME, title:'FinTerminal'}) === false)
+            throw new Error('The device declined the FinTerminal window.');
+        } else {
+          const params = new URLSearchParams({path:url, name:TERMINAL_NAME});
+          windowApi.location.assign('avisland://window?' + params);
+        }
+        return;
+      }
       if (!nativeHost(windowApi)) {
         browser ??= createFinWindowController({root,view:windowApi,canOpen,fetcher,initialize,
           onError:error,onState:state=>{browserOpen=state.open;browserPending=state.pending;paint();}});
@@ -163,6 +187,14 @@ export function createFinTerminalSwitch({root=document, windowApi=root.defaultVi
     const selector = '[data-fin-terminal-controls]';
     panel = container.matches?.(selector) ? container : container.querySelector?.(selector);
     if (!panel) return;
+    if (usesIPadLauncher(windowApi)) {
+      panel.querySelector('[data-fin-ipad-launch]').onclick = event => {
+        if (event.defaultPrevented || event.button > 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        void open();
+      };
+      return;
+    }
     panel.querySelector('[data-fin-terminal-switch]').onclick = () => {
       if (browserOpen) shut();
       else if(browserPending)return;
