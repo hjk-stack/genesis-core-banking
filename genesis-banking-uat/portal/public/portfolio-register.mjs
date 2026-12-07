@@ -124,7 +124,16 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
  }
  booking();e.bookingId.onchange=booking;e.userId.onchange=()=>{if(!position&&!source)instruments();};e.securityId.onchange=()=>{
   const selected=positions.find(p=>p.security_id===e.securityId.value&&String(p.user_id)===e.userId.value);
-  if(!source&&selected?.treasury_booking_id){set('bookingId',selected.treasury_booking_id);booking();}else holding();
+  if(!source&&selected?.treasury_booking_id){set('bookingId',selected.treasury_booking_id);booking();return;}
+  // Auto-link a matching Treasury booking when a Green Bond Databank security is selected without one.
+  if(!source&&!selected){
+   const sec=securities.find(x=>x.security_id===e.securityId.value);
+   const byIsin=sec?.isin&&sources.find(t=>t.isin===sec.isin);
+   const byId=sec&&sources.find(t=>t.security_id===sec.security_id);
+   const match=byIsin||byId;
+   if(match){set('bookingId',match.booking_id);booking();return;}
+  }
+  holding();
  };
  e.kind.onchange=()=>{set('assetClass',defaultClass[e.kind.value]||'');pricing();accounts();};
  for(const k of ['quantity','denomination','tokenDenomination','marketPrice','currency','quoteBasis','dedicated'])e[k].addEventListener('input',valuation);
