@@ -1,6 +1,5 @@
 // Narrow server-to-server authority for the banking administrator's converter.
-// No browser receives this key. A distinct derived key separates the converter
-// from the existing internal desk channel; a dedicated secret may override it.
+// No browser receives this key. Both sides must use the same dedicated secret.
 import {createHash,createHmac,hkdfSync,timingSafeEqual,randomUUID} from "node:crypto";
 export const CONVERTER_BANK_ORIGIN = "https://bank.avispay.online";
 export const CONVERTER_WEB_ORIGIN = "https://avis.land";
@@ -20,7 +19,7 @@ export function converterBody(method,body){
 }
 const hash=value=>createHash("sha256").update(value).digest("hex");
 function key(env){
-  const secret=env.AVIS_ROLLING_CONVERTER_SECRET||env.BANK_DESK_CHANNEL_SECRET;
+  const secret=env.AVIS_ROLLING_CONVERTER_SECRET;
   if(typeof secret!=="string"||Buffer.byteLength(secret)<32)throw Error("Converter service credentials");
   return Buffer.from(hkdfSync("sha256",secret,"AVISPay rolling converter channel","admin-request:v1",32));
 }
