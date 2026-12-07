@@ -140,7 +140,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
    const rows=await readTreasuryOpening(pool);
    if(!rows.length)throw e;
    existing=true;
-   console.log('AVISPAY_TREASURY_BOOKING_OK '+JSON.stringify({requestId:TREASURY_REQUEST,existing:true,positions:rows.length}));
+   console.log('AVISPAY_TREASURY_BOOKING_OK '+JSON.stringify({requestId:TREASURY_REQUEST,existing:true,booked:rows.length,consolidated:TREASURY_POSITIONS.filter(p=>p.assetClass==='CRYPTO').length}));
   }
   if(!existing){const walletMove=await consolidateTreasuryCrypto(pool);
    await verifyTreasuryOpening(pool,result,walletMove);
