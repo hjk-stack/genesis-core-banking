@@ -86,7 +86,7 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
   try{set('dedicatedValue',amount(plain('dedicated')));}catch{set('dedicatedValue','');}
   // "We have a converter value but not a converter unit": converter units = dedicated × denomination / tokenDenomination.
   try{set('converterUnits',display(fixed(plain('dedicated'))*fixed(plain('denomination'))/fixed(plain('tokenDenomination'))));}catch{set('converterUnits','');}
-  try{set('volume',display(fixed(plain('quantity'))*fixed(plain('denomination'))/fixed(plain('tokenDenomination'))));}catch{set('volume','');}
+  try{set('volume',display(fixed(plain('quantity'))));}catch{set('volume','');}
  }
  function pricing(loaded){
   const percent=percentPriced.includes(e.kind.value),basis=e.quoteBasis.closest('label');
