@@ -121,6 +121,13 @@ async function book(core,db,actor,r,receipt){
  await db.query("INSERT INTO avis_core_v2.crypto_asset_wallet_routes(user_id,asset_id,network,address_id) VALUES($1,$2,'SOLANA',$3)",[userId,assetId,r.address_id]);
  await db.query(`INSERT INTO avis_core_v2.onchain_transactions(user_id,journal_id,tx_type,network,tx_hash,event_index,from_address,to_address,currency_code,asset_contract,amount,status,block_timestamp)
   VALUES($1,$2,'SECURITY_TOKEN_MINT','SOLANA',$3,0,$4,$5,$6,$4,$8,'CONFIRMED',$7)`,[userId,journal,r.signature,r.mint,r.wallet_address,currency,new Date(receipt.blockTime*1000),quantity]);
+ // The bank owner: "NO block on same security is autorized as long there is from same security still amounts available". A
+ // holding issued in sub-series dedicates its next one by itself once this one is booked, while units are left for it; the
+ // Volume is not entered again in the holding's editor between two sub-series.
+ await db.query(`UPDATE avis_core_v2.portfolio_positions p SET converter_quantity=n.next,reserved_quantity=p.reserved_quantity+n.next,version=p.version+1
+  FROM (SELECT position_id,quantity/CASE WHEN register_terms->>'subSeries' ~ '^[1-9][0-9]{0,2}$' THEN (register_terms->>'subSeries')::numeric END AS next
+   FROM avis_core_v2.portfolio_positions WHERE position_id=$1) n
+  WHERE p.position_id=n.position_id AND n.next>0 AND p.converter_quantity=0 AND p.reserved_quantity+n.next<=p.quantity`,[r.position_id]);
  return (await db.query('UPDATE '+table+" SET status='BOOKED',journal_id=$2 WHERE record_id=$1 RETURNING *",[currency,journal])).rows[0];
 }
 
