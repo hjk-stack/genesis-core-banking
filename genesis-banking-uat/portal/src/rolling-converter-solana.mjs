@@ -8,6 +8,7 @@ import {issueError,mainnet,mintReceipt,signMint,signedMintBaseUnits} from './cry
 import {readMint2022,signToken2022Issue,signToken2022Setup,token2022Terms,tokenAccountOf} from './crypto/solana-token-2022.mjs';
 
 const table='avis_core_v2.solana_rolling_issuances';
+export const OPEN_ISSUANCE='An issuance of this holding is still on its way to Solana. Wait for its booking.';
 const readAttempt=async(db,id,lock=false)=>(await db.query('SELECT * FROM '+table+' WHERE record_id=$1'+(lock?' FOR UPDATE':''),[id])).rows[0];
 const summary=r=>({id:r.record_id,status:r.status,wallet:r.wallet_address,mint:r.mint,signature:r.signature||r.setup_signature,journalId:r.journal_id});
 const FINALIZED={commitment:'finalized',encoding:'base64',maxSupportedTransactionVersion:0};
@@ -154,6 +155,9 @@ export function solanaBooking(core){
      if(prior&&prior.status!=='FAILED')return {id};
      const {asset,row}=await source(tx,record,bookingId,positionId,metadata,true);
      if(asset.revision!==body.revision)issueError('Refresh the Treasury holding before signing.',409);
+     // "NO block on same security ... as long there is from same security still amounts available": a holding is issued again
+     // and again, one sub-series at a time - the next is named after the ones before it, so it waits for the one on its way.
+     if((await tx.query('SELECT 1 FROM '+table+" WHERE position_id=$1 AND record_id<>$2 AND status IN ('SETUP','SIGNED')",[row.position_id,id])).rows.length)issueError(OPEN_ISSUANCE,409);
      const wallet=await solanaIssuanceWallet(tx,row,prior?.address_id,true);
      if(!wallet||String(wallet.id)!==String(body.addressId))issueError('Review the existing Solana wallet registered for this holding.',409);
      const secret=decryptKey(wallet.encrypted_key,'wallet:'+row.user_id+':SOLANA',core.secretEnv);

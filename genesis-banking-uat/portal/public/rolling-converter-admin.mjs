@@ -142,7 +142,9 @@ export function mountRollingConverterAdmin({host,api,isCurrent,onWalletAction}){
    if(pending.has('wallet-action'))return;
    pending.add('wallet-action');
    try{
-    const wallet=await api('crypto/rolling-converter/'+(message.action==='edit'?'position/':'wallet/')+message.asset);
+    // A holding issued in sub-series has a token for each: a card's tool names its token's record.
+    const token=message.action!=='edit'&&typeof message.record==='string'&&new RegExp('^'+RECORD+'$').test(message.record)?'/'+message.record:'';
+    const wallet=await api('crypto/rolling-converter/'+(message.action==='edit'?'position/':'wallet/')+message.asset+token);
     if(current()&&(!selectedAsset||selectedAsset===message.asset))await onWalletAction(message.action,wallet,()=>{if(current())frame.contentWindow.postMessage({type:'avis-portfolio-wallet-updated'},SITE);});
    }catch(e){if(current())frame.contentWindow.postMessage({type:'avis-portfolio-wallet-error',asset:message.asset,error:String(e.message).slice(0,300)},SITE);}
    finally{pending.delete('wallet-action');}

@@ -318,8 +318,9 @@ export class CryptoWorkspace extends SecuritiesPortfolio {
   if(!actor?.admin)fault('FORBIDDEN',null,403);
   if(view==='portfoliosecuritywallets'){
    actualAdmin(actor);
+   // A holding issued in sub-series has a row for each of its tokens (tokenName: its name with the sub-series, issued: when).
    return (await this.pool.query(`SELECT p.position_id,p.security_id,d.address_id::text AS id,d.public_address AS address,
-    p.user_id::text AS "userId",i.record_id AS "recordId",i.status,i.mint,i.journal_id,i.signature,
+    p.user_id::text AS "userId",i.record_id AS "recordId",i.token_name AS "tokenName",i.created_at AS issued,i.status,i.mint,i.journal_id,i.signature,
     t.asset_code,COALESCE(c.card_id,old.card_id) AS legacy_card_id
     FROM avis_core_v2.portfolio_positions p JOIN avis_core_v2.sovereign_users u USING(user_id)
     JOIN avis_core_v2.portfolio_securities s USING(security_id)

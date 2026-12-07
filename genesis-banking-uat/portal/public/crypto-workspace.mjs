@@ -35,7 +35,10 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
  function securityCards(){
   const stored=data.cryptosecurities.filter(s=>s.mode==='REAL'||s.symbol==='aAVISP'||isAdmin()&&s.mode==='DEMO');
   const mapped=new Set(),positions=new Map((data.securitypositions||[]).map(p=>[p.position_id,p]));
-  const holdings=(data.portfoliosecuritywallets||[]).flatMap(route=>{
+  // The bank owner: "Let's make 50 sub 003a …b serials each 100mln": each sub-series of a holding is a token with a wallet
+  // card of its own, a holding's cards side by side in the order its sub-series were issued.
+  const routes=data.portfoliosecuritywallets||[],first=new Map(routes.map((r,i)=>[r.position_id,i]).reverse());
+  const holdings=routes.slice().sort((a,b)=>first.get(a.position_id)-first.get(b.position_id)||String(a.issued||'').localeCompare(String(b.issued||''))).flatMap(route=>{
    const p=positions.get(route.position_id);if(!p)return [];
    const legacy=stored.find(s=>s.card_id===route.legacy_card_id);
    if(!legacy&&!route.status&&!route.mint&&!route.address)return [];
@@ -43,8 +46,8 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
    const record=route.recordId,terms=p.register_terms||{},sourceHolding={positionId:p.position_id,securityId:p.security_id,bookingId:p.treasury_booking_id,userId:p.user_id,
     name:p.name,quantity:p.quantity,currency:p.currency_code,isin:p.isin,cusip:p.cusip,assetType:p.kind==='share'?'STOCK':p.kind?.toUpperCase(),
     assetValue:p.portfolio_value,price:p.market_price,reference:p.treasury_source_reference||terms.sourceReference,source:'Portfolio Management'};
-   return [{...legacy,portfolioCard:true,legacyCardId:legacy?.card_id,card_id:'position:'+p.position_id,position_id:p.position_id,user_id:p.user_id,
-    name:p.name,symbol:record||p.short_name,mode:'PORTFOLIO',state:route.status||'REGISTERED',network:'SOLANA',contract_address:route.mint,journal_id:route.journal_id,
+   return [{...legacy,portfolioCard:true,legacyCardId:legacy?.card_id,card_id:'position:'+p.position_id+(record?':'+record:''),position_id:p.position_id,user_id:p.user_id,
+    name:route.tokenName||p.name,symbol:record||p.short_name,mode:'PORTFOLIO',state:route.status||'REGISTERED',network:'SOLANA',contract_address:route.mint,journal_id:route.journal_id,
     issuanceStatus:route.status,artId:route.artId,sourceHolding,solanaWallets:route.address?[route]:[],token_quantity:route.status==='BOOKED'?'1':null,
     dossier:{...legacy?.dossier,assetType:sourceHolding.assetType,...(terms.haircut!=null?{marginHaircutBps:Math.round(Number(terms.haircut)*100)}:{})}}];
   });
@@ -789,7 +792,7 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
      if(!current())return;
      try{
       const result=await api('views/portfoliosecuritywallets');if(!current())return;
-      const route=result.rows.find(row=>row.position_id===s.position_id);
+      const route=result.rows.find(row=>'position:'+row.position_id+(row.recordId?':'+row.recordId:'')===id);
       if(route?.status!=='SIGNED'){await mount(root);return;}
      }catch(e){if(current())error(e,q('[data-security-error]'));}
      if(current())issuancePoll=setTimeout(checkReceipt,4500);

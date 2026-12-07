@@ -104,40 +104,52 @@ export async function institutionalReceiver(core,actor,provision=false,key){
 
 export async function positionSolanaReceiver(core,actor,positionId){
  if(!actor?.admin||actor.customerUserId)fault('FORBIDDEN',null,403);
+ // A holding issued in sub-series has several issuances: its latest names the wallet.
  const position=(await core.pool.query(`SELECT p.position_id,p.user_id,i.address_id FROM avis_core_v2.portfolio_positions p
   JOIN avis_core_v2.sovereign_users u USING(user_id) LEFT JOIN avis_core_v2.solana_rolling_issuances i
   ON i.position_id=p.position_id AND i.status IN ('SETUP','SIGNED','BOOKED','FAILED')
-  WHERE p.position_id=$1 AND NOT p.register_removed AND u.account_role='INSTITUTION'`,[positionId])).rows[0];
+  WHERE p.position_id=$1 AND NOT p.register_removed AND u.account_role='INSTITUTION' ORDER BY i.created_at DESC NULLS LAST LIMIT 1`,[positionId])).rows[0];
  if(!position)fault('TREASURY_SECURITY_SOURCE','positionId');
  const recipient=await solanaIssuanceWallet(core.pool,position,position.address_id);
  return {address:recipient?.address||null,network:'SOLANA'};
 }
-export async function portfolioWallet(core,position){
+// The bank owner: "Let's make 50 sub 003a …b serials each 100mln" - a holding has a token for each sub-series issued. The
+// holding's wallet names the one on its way to Solana (booked and not yet published counts: the converter's record still
+// waits for it); with a record, that token's own wallet and booking.
+export async function portfolioWallet(core,position,record=null){
  const owner=position.user_id;
- const receipt=(await core.pool.query("SELECT record_id,address_id,mint,wallet_address,status FROM avis_core_v2.solana_rolling_issuances WHERE position_id=$1 AND status IN ('SETUP','SIGNED','BOOKED')",[position.position_id])).rows[0];
+ const receipt=(await core.pool.query(`SELECT record_id,address_id,mint,wallet_address,status FROM avis_core_v2.solana_rolling_issuances
+  WHERE position_id=$1 AND status IN ('SETUP','SIGNED','BOOKED') AND (record_id=$2::text OR $2::text IS NULL AND (status<>'BOOKED' OR published_at IS NULL))
+  ORDER BY status='BOOKED',created_at DESC LIMIT 1`,[position.position_id,record])).rows[0];
  const target=await solanaIssuanceWallet(core.pool,position,receipt?.address_id);
  const wallets=target&&validAddress('SOLANA',target.address)?[{id:target.id,address:target.address,managed:true,qr:await QRCode.toDataURL(target.address,{margin:4,width:160})}]:[];
  // The tokens go to the MetaMask wallet registered for the institution; without one, to the signing wallet as before.
  const metamask=await institutionReceiverAddress(core.pool,owner);
- const [balance]=receipt?.status==='BOOKED'&&(wallets.some(w=>w.address===receipt.wallet_address)||receipt.wallet_address===metamask)
-  ?await portfolioWalletBalances(core,[position.position_id]):[];
+ const [booked]=receipt?.status==='BOOKED'&&(wallets.some(w=>w.address===receipt.wallet_address)||receipt.wallet_address===metamask)
+  ?await portfolioWalletBalances(core,[position.position_id],receipt.record_id):[];
+ const balance=booked?.accountId?{position_id:booked.position_id,accountId:booked.accountId,currency:booked.currency,visible:booked.visible,holder:booked.holder,external:booked.external,spendable:booked.spendable,allowance:booked.allowance}:{};
  return {wallets,receiver:metamask||wallets[0]?.address||null,receiverKind:metamask?'METAMASK':'BANK',userId:String(owner),positionId:position.position_id,bookingId:position.treasury_booking_id||null,recordId:receipt?.record_id||null,issuanceStatus:receipt?.status||null,...balance};
 }
 
-export async function portfolioWalletBalances(core,ids){
+// Every token of the holdings (one of them: with its record), in the order they were issued: the ones on their way to
+// Solana, and the booked ones with their wallet.
+export async function portfolioWalletBalances(core,ids,record=null){
  if(!ids.length)return [];
  // external: booked into a wallet the bank does not sign for (the institution's MetaMask) - its sends are signed there.
  // holder: the wallet the tokens were booked into, whose chain holdings the wallet card shows.
- return (await core.pool.query(`SELECT s.position_id,l.account_id AS "accountId",l.currency_code AS currency,l.wallet_visible AS visible,
+ return (await core.pool.query(`SELECT s.position_id,s.record_id AS record,s.token_name AS name,s.status,s.mint,
+   l.account_id AS "accountId",l.currency_code AS currency,l.wallet_visible AS visible,
    s.wallet_address AS holder,s.wallet_address<>(SELECT public_address FROM avis_core_v2.user_deposit_addresses WHERE address_id=s.address_id) AS external,
    (l.available_balance-l.locked_balance)::text AS spendable,
    COALESCE((SELECT sum(quantity) FROM avis_core_v2.wallet_trading_delegations d WHERE d.account_id=l.account_id AND d.state='ACTIVE'),0)::text AS allowance
    FROM avis_core_v2.solana_rolling_issuances s JOIN avis_core_v2.portfolio_positions p USING(position_id)
-   JOIN avis_core_v2.ledger_accounts l ON l.user_id=p.user_id AND l.currency_code=s.record_id AND l.network='SOLANA'
-   JOIN avis_core_v2.crypto_asset_networks n ON n.asset_id='rolling:'||s.record_id AND n.network=l.network AND n.contract_address=s.mint
-   JOIN avis_core_v2.crypto_asset_wallet_routes r ON r.asset_id=n.asset_id AND r.user_id=l.user_id AND r.network=l.network AND r.address_id=s.address_id
-   WHERE s.position_id=ANY($1::uuid[]) AND s.status='BOOKED' AND l.wallet_scope='CUSTODY' AND l.sub_account_code='CRYPTO'
-   AND l.owner_type='USER' AND l.account_category='LIABILITY'`,[ids])).rows;
+   LEFT JOIN avis_core_v2.ledger_accounts l ON s.status='BOOKED' AND l.user_id=p.user_id AND l.currency_code=s.record_id AND l.network='SOLANA'
+    AND l.wallet_scope='CUSTODY' AND l.sub_account_code='CRYPTO' AND l.owner_type='USER' AND l.account_category='LIABILITY'
+    AND EXISTS(SELECT 1 FROM avis_core_v2.crypto_asset_networks n
+     JOIN avis_core_v2.crypto_asset_wallet_routes r ON r.asset_id=n.asset_id AND r.network=n.network AND r.user_id=l.user_id AND r.address_id=s.address_id
+     WHERE n.asset_id='rolling:'||s.record_id AND n.network=l.network AND n.contract_address=s.mint)
+   WHERE s.position_id=ANY($1::uuid[]) AND s.status IN ('SETUP','SIGNED','BOOKED') AND ($2::text IS NULL OR s.record_id=$2::text)
+   ORDER BY s.created_at,s.record_id`,[ids,record])).rows;
 }
 
 export async function createPortfolioWallet(core,actor,position,key){

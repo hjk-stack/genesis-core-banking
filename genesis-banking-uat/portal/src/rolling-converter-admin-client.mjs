@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {CONVERTER_WEB_ORIGIN,CONVERTER_ADMIN_PREFIX,converterAdminRoute,converterBody,signConverterRequest} from './rolling-converter-service-auth.mjs';
 import {portfolioConverterAssets,portfolioSnapshot,portfolioSources} from './rolling-converter-portfolio-source.mjs';
+import {OPEN_ISSUANCE} from './rolling-converter-solana.mjs';
 export const BANK_CONVERTER_PREFIX='/api/crypto/rolling-converter';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const invalid=(status,message)=>({status,data:{code:'ROLLING_CONVERTER_REQUEST',message}});
@@ -55,6 +56,8 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
    const receiving=data=>data.receiver??data.wallets?.[0]?.address;
    const source=await run('GET','/wallet/'+body.asset);
    if(source.status!==200||receiving(source.data)!==body.address)return invalid(409,'The receiving wallet changed. Review the holding.');
+   // The next sub-series of a holding waits for the one on its way: nothing is prepared for it before.
+   if(['SETUP','SIGNED'].includes(source.data.issuanceStatus))return invalid(409,OPEN_ISSUANCE);
    const prepared=await run('POST','/records',{asset:body.asset,revision:body.revision,haircut});
    if(prepared.status!==201&&prepared.status!==200)return prepared;
    const id=prepared.data.id;
@@ -82,13 +85,14 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
    const selected=sources.find(s=>s.key===positionRoute[1])?.p;
    return selected?{status:200,data:{positionId:selected.position_id,bookingId:selected.treasury_booking_id||null}}:invalid(404,'Select a current Portfolio Management holding.');
   }
-  const wallet=/^\/wallet\/(portfolio:[0-9a-f]{64})$/.exec(path.slice(BANK_CONVERTER_PREFIX.length));
-  if(wallet&&((method==='GET'&&readWallet)||(method==='POST'&&createWallet))){
+  // The holding's wallet; with a record, the wallet of that one of its tokens (each sub-series is a token of its own).
+  const wallet=/^\/wallet\/(portfolio:[0-9a-f]{64})(?:\/(AVRT-\d{8}-[0-9A-F]{6}))?$/.exec(path.slice(BANK_CONVERTER_PREFIX.length));
+  if(wallet&&((method==='GET'&&readWallet)||(method==='POST'&&createWallet&&!wallet[2]))){
    if(method==='POST'&&(body?.action!=='create'||Object.keys(body).length!==1))return invalid(422,'Choose a wallet action.');
    const [positions,treasury]=await Promise.all([readPositions(actor),openingReceipts(actor)]);
    const source=portfolioSources(positions,treasury).find(s=>s.key===wallet[1]);
    if(!source?.p)return invalid(404,'Select a current Portfolio Management holding.');
-   return {status:200,data:method==='POST'?await createWallet(actor,source.p,idempotencyKey):{...await readWallet(source.p),asset:source.key,name:source.p.name}};
+   return {status:200,data:method==='POST'?await createWallet(actor,source.p,idempotencyKey):{...await readWallet(source.p,wallet[2]),asset:source.key,name:source.p.name}};
   }
   const issue=/^\/solana\/(AVRT-\d{8}-[0-9A-F]{6})$/.exec(path.slice(BANK_CONVERTER_PREFIX.length));
   if(issue&&booking&&['GET','POST'].includes(method)){
@@ -136,11 +140,12 @@ export function createRollingConverterAdminClient({env=process.env,fetcher=fetch
       let balances=[];
       try{balances=await readBalances([...sources.values()].map(p=>p.position_id));}
       catch(error){console.error('Portfolio wallet balances:',error.code||error.name);}
-      const byPosition=new Map(balances.map(b=>[b.position_id,b]));
       for(const asset of assets){
        const p=sources.get(asset.key);if(!p)continue;
-       const balance=byPosition.get(p.position_id);
-       asset.wallet=balance?{currency:balance.currency,allowance:balance.allowance,spendable:balance.spendable,...(balance.holder?{holder:balance.holder}:{}),...(balance.external?{external:true}:{}),...(balance.visible===false?{visible:false}:{})}:null;
+       // "Let's make 50 sub 003a …b serials each 100mln": a holding's tokens, one for each sub-series issued and each with a
+       // wallet card of its own, in the order they were issued; the one on its way to Solana has no wallet yet.
+       asset.tokens=balances.filter(b=>b.position_id===p.position_id).map(b=>({record:b.record,name:b.name,status:b.status,mint:b.mint,
+        ...(b.accountId?{currency:b.currency,allowance:b.allowance,spendable:b.spendable}:{}),...(b.holder?{holder:b.holder}:{}),...(b.external?{external:true}:{}),...(b.visible===false?{visible:false}:{})}));
        asset.deliveryTerms=p.register_terms?.deliveryTerms||'';
        asset.sellingTerms=p.register_terms?.sellingTerms||'';
       }
