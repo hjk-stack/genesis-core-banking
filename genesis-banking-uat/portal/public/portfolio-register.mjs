@@ -50,10 +50,10 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
  ${field('isin','ISIN','maxlength="12"')}${field('wkn','WKN','maxlength="6"')}${field('cusip','CUSIP','maxlength="9"')}${field('dateOfIssue','Date of issue','type="date"')}
  ${field('currency','Currency','required maxlength="3"')}${numberField('denomination','Denomination')}${numberField('tokenDenomination','Token denomination')}
  ${select('quoteBasis','Price basis',choices([['UNIT','Price per unit'],['PERCENT','% of denomination']]))}${numberField('quantity','Registered units')}
- ${field('reserved','Reserved units','readonly')}${field('volume','Volume','readonly')}
+ ${field('reserved','Reserved units','readonly')}
  ${numberField('dedicated','Dedicated converter amount')}
  ${numberField('issuingPrice','Issuing price')}${numberField('marketPrice','Market price')}
- ${numberField('portfolioValue','Portfolio value')}${field('dedicatedValue','Dedicated converter value','readonly')}${field('converterUnits','Converter units','readonly')}
+ ${field('volume','Issued Bond Volume','readonly')}${numberField('portfolioValue','Portfolio value')}${field('dedicatedValue','Dedicated converter value','readonly')}${field('converterUnits','Converter units','readonly')}
  ${field('sourceReference','Custody / source reference','maxlength="128"')}
  ${field('deliveryTerms','Delivery terms','maxlength="256"')}${field('sellingTerms','Selling terms','maxlength="256"')}
  ${field('registrarName','Registrar · BaFin ID','maxlength="120"')}${select('registrationType','Registration type',option('','—')+choices(registrations))}
@@ -86,6 +86,7 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
   try{set('dedicatedValue',amount(plain('dedicated')));}catch{set('dedicatedValue','');}
   // "We have a converter value but not a converter unit": converter units = dedicated × denomination / tokenDenomination.
   try{set('converterUnits',display(fixed(plain('dedicated'))*fixed(plain('denomination'))/fixed(plain('tokenDenomination'))));}catch{set('converterUnits','');}
+  try{set('volume',display(fixed(plain('quantity'))*fixed(plain('denomination'))));}catch{set('volume','');}
  }
  function pricing(loaded){
   const percent=percentPriced.includes(e.kind.value),basis=e.quoteBasis.closest('label');
@@ -99,7 +100,7 @@ export async function openPortfolioRegister({api,modal,isCurrent,onSaved,positio
   const s=securities.find(x=>x.security_id===e.securityId.value);
   position=original||positions.find(p=>p.security_id===s?.security_id&&String(p.user_id)===String(source?.owner_user_id||e.userId.value));
   const terms={...identityByBooking.get(source?.booking_id),...position?.register_terms};
-  for(const [k,v] of Object.entries({name:s?.name??source?.asset_name,shortName:s?.short_name,kind:s?.kind||(source?.asset_code==='AVISPAY-PLC-SHARES'?'share':source?.isin?'bond':'share'),isin:s?.isin??source?.isin,cusip:s?.cusip,currency:s?.currency_code,denomination:trim(s?.denomination||'1'),tokenDenomination:trim(s?.token_denomination||'1'),quoteBasis:s?.quote_basis||'UNIT',quantity:trim((position?.quantity!=='0'&&position?.quantity)||source?.quantity||'0'),volume:trim(source?.quantity||'0'),dedicated:trim(position?.converter_quantity||'0'),issuingPrice:trim(position?.issuing_price??s?.reference_price),marketPrice:trim(position?.market_price??s?.reference_price),deliveryTerms:terms.deliveryTerms,sellingTerms:terms.sellingTerms,issuerName:terms.issuerName,issuerId:terms.issuerId,dateOfIssue:terms.dateOfIssue,wkn:terms.wkn,assetClass:terms.assetClass,registrarName:terms.registrarName,registrationType:terms.registrationType,termsUri:terms.termsUri,termsSha256:terms.termsSha256,transferRestriction:terms.transferRestriction||'NONE',sourceReference:terms.sourceReference??source?.source_reference}))set(k,v);
+  for(const [k,v] of Object.entries({name:s?.name??source?.asset_name,shortName:s?.short_name,kind:s?.kind||(source?.asset_code==='AVISPAY-PLC-SHARES'?'share':source?.isin?'bond':'share'),isin:s?.isin??source?.isin,cusip:s?.cusip,currency:s?.currency_code,denomination:trim(s?.denomination||'1'),tokenDenomination:trim(s?.token_denomination||'1'),quoteBasis:s?.quote_basis||'UNIT',quantity:trim((position?.quantity!=='0'&&position?.quantity)||source?.quantity||'0'),dedicated:trim(position?.converter_quantity||'0'),issuingPrice:trim(position?.issuing_price??s?.reference_price),marketPrice:trim(position?.market_price??s?.reference_price),deliveryTerms:terms.deliveryTerms,sellingTerms:terms.sellingTerms,issuerName:terms.issuerName,issuerId:terms.issuerId,dateOfIssue:terms.dateOfIssue,wkn:terms.wkn,assetClass:terms.assetClass,registrarName:terms.registrarName,registrationType:terms.registrationType,termsUri:terms.termsUri,termsSha256:terms.termsSha256,transferRestriction:terms.transferRestriction||'NONE',sourceReference:terms.sourceReference??source?.source_reference}))set(k,v);
   if(!terms.assetClass)set('assetClass',defaultClass[e.kind.value]||'');
   pricing(true);
   // Units held by conversions and open orders stay reserved; the dedicated amount is what the editor changes.
