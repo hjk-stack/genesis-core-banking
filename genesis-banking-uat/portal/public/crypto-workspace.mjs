@@ -38,6 +38,7 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
   const holdings=(data.portfoliosecuritywallets||[]).flatMap(route=>{
    const p=positions.get(route.position_id);if(!p)return [];
    const legacy=stored.find(s=>s.card_id===route.legacy_card_id);
+   if(!legacy&&!route.status&&!route.mint&&!route.address)return [];
    if(legacy)mapped.add(legacy.card_id);
    const record=route.recordId,terms=p.register_terms||{},sourceHolding={positionId:p.position_id,securityId:p.security_id,bookingId:p.treasury_booking_id,userId:p.user_id,
     name:p.name,quantity:p.quantity,currency:p.currency_code,isin:p.isin,cusip:p.cusip,assetType:p.kind==='share'?'STOCK':p.kind?.toUpperCase(),
