@@ -505,34 +505,64 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
   // A reviewed withdrawal left without its code (Back, ×) is closed again; nothing of it was booked.
   const cancelReview=()=>{if(!review||sent)return;const id=review.requestId;review=null;void api('payments/cancel',{requestId:id},crypto.randomUUID()).catch(()=>{});};
   el.addEventListener('close',cancelReview);
+  // The bank owner, on "Sign in to the bank through AVIS to withdraw.": "Normally here comes the google anthenticator ... Needs the
+  // same as i have already registered not an second code". That authenticator is registered at AVIS, which checks its code only
+  // for a browser it signed in for the bank - and the bank's own sign-in brings none. On that refusal the window asks AVIS for the
+  // sign-in by itself, in a window of its own (/access/window, src/workstation-admission.mjs), keeps the withdrawal as it stands
+  // and takes the refused step again once that window has closed. Refused again, or a browser that lets no window open: the
+  // refusal is said as before, and the next click opens the window.
+  let avisWindow=null,afterAvis=false,askAvis=false,codeAsked=false;
+  function signInAtAvis(again){
+   const opened=window.open('/access/window','avisBankSignIn','popup=yes,width=520,height=760');
+   if(!opened)return false;
+   avisWindow=opened;busy=true;next.disabled=true;slot.textContent='';
+   const watch=setInterval(()=>{
+    if(!opened.closed&&el.isConnected)return;
+    clearInterval(watch);avisWindow=null;
+    if(!el.isConnected){if(!opened.closed)opened.close();return;}
+    busy=false;next.disabled=false;afterAvis=true;again();
+   },400);
+   return true;
+  }
+  function avisRefusal(err,again){
+   if(err?.code!=='CRYPTO_WITHDRAW_SIGN_IN')return false;
+   if(!afterAvis&&signInAtAvis(again))return true;
+   afterAvis=false;askAvis=true;return false;
+  }
   async function askCode(){
    busy=true;slot.textContent='';at('[data-withdraw-status]').textContent='';
    try{
     const r=await api('crypto/withdraw/code',{requestId:review.requestId});if(!el.isConnected)return;
+    codeAsked=true;
     at('[data-withdraw-code-label]').textContent=r.method==='authenticator'?'Google Authenticator code':'Email code';
     at('[data-withdraw-status]').textContent=r.method==='email'?'A code was sent to your email.':'';at('[data-withdraw-resend]').hidden=r.method!=='email';
-   }catch(e){if(el.isConnected)error(e,slot);}finally{busy=false;}
+   }catch(e){if(el.isConnected&&!avisRefusal(e,()=>void askCode()))error(e,slot);}finally{if(!avisWindow){busy=false;afterAvis=false;}}
   }
   const chooser=at('[data-withdraw-network]');chooser.value=holding.account_id;chooser.onchange=()=>{chosen=choices.find(r=>r.account_id===chooser.value)||chosen;paint();};
   at('[data-withdraw-back]').onclick=()=>{if(busy)return;slot.textContent='';if(step===3)cancelReview();step=Math.max(0,step-1);paint();};
   at('[data-withdraw-resend]').onclick=()=>{if(!busy&&review)void askCode();};
-  at('[data-withdraw]').onsubmit=async e=>{
+  const withdrawal=at('[data-withdraw]'),resubmit=()=>withdrawal.requestSubmit();
+  withdrawal.onsubmit=async e=>{
    e.preventDefault();if(busy||sent)return;slot.textContent='';
    if(step===0){step=1;paint();return;}
    if(step===1){if(!at('[data-withdraw-address]').value.trim()){slot.textContent='Enter the beneficiary’s wallet address.';return;}step=2;paint();return;}
    if(step===2){
     const amount=figureValue(at('[data-withdraw-amount]'))||'';
     if(!/^\d{1,30}(\.\d{1,18})?$/.test(amount)||!/[1-9]/.test(amount)){slot.textContent='Enter the amount to withdraw.';return;}
+    if(askAvis){askAvis=false;if(signInAtAvis(resubmit))return;}
     busy=true;next.disabled=true;
     try{
      const r=await api('crypto/withdraw/review',{cryptoAccount:chosen.account_id,address:at('[data-withdraw-address]').value.trim(),amount},crypto.randomUUID());
      if(!el.isConnected)return;
-     review=r;confirmKey=crypto.randomUUID();summary(r);at('[data-withdraw-code]').value='';step=3;paint();busy=false;await askCode();
-    }catch(err){if(el.isConnected)error(err,slot);}finally{busy=false;next.disabled=false;}
+     review=r;codeAsked=false;confirmKey=crypto.randomUUID();summary(r);at('[data-withdraw-code]').value='';step=3;paint();busy=false;await askCode();
+    }catch(err){if(el.isConnected&&!avisRefusal(err,resubmit))error(err,slot);}finally{if(!avisWindow){busy=false;next.disabled=false;afterAvis=false;}}
     return;
    }
+   // A reviewed withdrawal whose code AVIS was not asked for, its sign-in still owed: the click opens that sign-in, then asks.
+   if(askAvis&&!codeAsked){askAvis=false;if(!signInAtAvis(()=>void askCode()))void askCode();return;}
    const code=at('[data-withdraw-code]').value.trim();
    if(!/^\d{6}$/.test(code)){slot.textContent='Enter the six-digit code.';return;}
+   if(askAvis){askAvis=false;if(signInAtAvis(resubmit))return;}
    busy=true;next.disabled=true;
    try{
     const r=await api('crypto/withdraw/confirm',{requestId:review.requestId,code},confirmKey);if(!el.isConnected)return;
@@ -540,7 +570,7 @@ export function createCryptoWorkspace({api,identity,registerOffer,sell,notice}){
     at('[data-withdraw-status]').textContent=r.tx_hash?(r.chain_status==='CONFIRMED'?'Withdrawal confirmed · ':r.chain_status==='FAILED'?'Withdrawal failed · ':'Awaiting confirmation · ')+r.tx_hash:(r.mode||r.delivery_mode)==='MANUAL'?'Withdrawal recorded · Administration sends it':'Withdrawal sent';
     paint();
     try{const fresh=await api('views/cryptowallets');data.cryptowallets=fresh.rows||[];renderWallets();}catch{}
-   }catch(err){if(el.isConnected)error(err,slot);}finally{busy=false;next.disabled=false;}
+   }catch(err){if(el.isConnected&&!avisRefusal(err,resubmit))error(err,slot);}finally{if(!avisWindow){busy=false;next.disabled=false;afterAvis=false;}}
   };
   paint();
  }

@@ -163,7 +163,23 @@ export class WorkstationAdmission {
  }
 }
 
-const completionScript="const key='avisFinTerminalAfterAdmission';const next=sessionStorage.getItem(key);sessionStorage.removeItem(key);location.replace(next==='/fin-terminal'?next:'/');";
+// The bank owner, on the Withdraw window's "Sign in to the bank through AVIS to withdraw.": "Normally here comes the google
+// anthenticator ... Needs the same as i have already registered not an second code". That authenticator is registered at AVIS, and
+// AVIS checks its code only for a browser it signed in for the bank - which the bank's own sign-in does not bring. The Withdraw
+// window (public/crypto-workspace.mjs) therefore asks for that sign-in in a window of its own, so the withdrawal stays as it is:
+// /access/window is that window's first page. It lets go of the bank's page (AVIS never holds a hand on it), marks its own window
+// and goes to the sign-in; back at /access/complete the marked window closes itself. It carries no address, no cookie and no right.
+const windowMark='avisBankSignInWindow';
+const windowScript="window.opener=null;sessionStorage.setItem('"+windowMark+"','1');location.replace('/access/start');";
+const windowHash=createHash('sha256').update(windowScript).digest('base64');
+export function sendWorkstationWindow(res){
+ res.setHeader('Cache-Control','private, no-store');res.setHeader('Referrer-Policy','no-referrer');
+ res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'sha256-"+windowHash+"'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+ res.writeHead(200,{'content-type':'text/html; charset=utf-8'});
+ res.end('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in · AVIS.Land</title><script>'+windowScript+'</script><noscript><a href="/access/start">Sign in</a></noscript></html>');
+}
+// A window the Withdraw window opened is done here and closes; one that the browser will not close goes on to the bank as any other.
+const completionScript="const own=sessionStorage.getItem('"+windowMark+"')==='1';sessionStorage.removeItem('"+windowMark+"');const key='avisFinTerminalAfterAdmission';const next=sessionStorage.getItem(key);sessionStorage.removeItem(key);const go=()=>location.replace(next==='/fin-terminal'?next:'/');if(own){window.close();setTimeout(go,1500);}else go();";
 const completionHash=createHash('sha256').update(completionScript).digest('base64');
 export function sendWorkstationCompletion(res){
  res.setHeader('Cache-Control','private, no-store');res.setHeader('Referrer-Policy','no-referrer');

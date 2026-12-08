@@ -49,7 +49,7 @@ import {FinListener} from './src/fin-listener.mjs';
 
 import {isStaffHost, workstationFingerprint, contactIncubator} from './src/staff-workstation.mjs';
 import {isStaffAccessDocument,sendStaffAccessPage} from './src/staff-access-page.mjs';
-import {WorkstationAdmission,sendWorkstationCompletion,clearWorkstationAdmissionCookie} from './src/workstation-admission.mjs';
+import {WorkstationAdmission,sendWorkstationCompletion,sendWorkstationWindow,clearWorkstationAdmissionCookie} from './src/workstation-admission.mjs';
 const digest=v=>createHash('sha256').update(v).digest('hex');
 // A session-bound token stays valid across tabs and is renewed at every login.
 // The random HttpOnly session secret cannot be recovered from this digest.
@@ -265,9 +265,15 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
    if(privateDesk)res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy').replace("frame-src 'self' blob:","frame-src 'self' blob: https://avis.land/exchange/converter/admin-embed"));
    // Only this exact hostname owns the application-access bootstrap. These
    // routes never alter ingress or the authentication of another bank hostname.
-   if(['/access/start','/access/complete','/api/services/workstations/handoff'].includes(path)){
+   if(['/access/start','/access/window','/access/complete','/api/services/workstations/handoff'].includes(path)){
     if(!privateDesk)return send(res,404,{code:'NOT_FOUND'});
     res.setHeader('Referrer-Policy','no-referrer');
+    // The first page of the window the Withdraw window opens for this browser's AVIS sign-in (src/workstation-admission.mjs).
+    if(path==='/access/window'){
+     if(req.method!=='GET')return send(res,405,{code:'METHOD_NOT_ALLOWED'});
+     if(url.search)fault('BANK_WORKSTATION_REQUIRED',null,403);
+     return sendWorkstationWindow(res);
+    }
     if(path==='/access/start'){
      if(req.method!=='GET')return send(res,405,{code:'METHOD_NOT_ALLOWED'});
      if(url.search)fault('BANK_WORKSTATION_REQUIRED',null,403);
