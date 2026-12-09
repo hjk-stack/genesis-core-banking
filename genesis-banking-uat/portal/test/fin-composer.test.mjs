@@ -173,7 +173,7 @@ test('Validate XML: the official schemas\' findings, and a field\'s own finding 
   assert.ok(page.errors().includes('Interbank Settlement Amount: The amount is a number above zero with at most five decimals.'),page.errors().join('\n'));
   assert.ok(page.errors().some(error=>/^AppHdr: Element 'BICFI': \[facet 'pattern'\] The value 'BAD'/.test(error)),page.errors().join('\n'));
   // Any account number is taken (the bank owner: "Accept all account numbers"): an IBAN whose check digits do not match is no finding.
-  assert.ok(!page.errors().some(error=>/Debtor Account|IBAN/.test(error)),page.errors().join('\n'));
+  assert.ok(!page.errors().some(error=>/Sender Account|IBAN/.test(error)),page.errors().join('\n'));
   assert.equal(page.field('amount').getAttribute('aria-invalid'),'true');assert.equal(page.field('debtorIban').hasAttribute('aria-invalid'),false);
   // Only part of a message - the transfer without its header - is no message (reported directly: "XSD: PASSED" for a part).
   page.type('senderBic','EXMPDEFFXXX');page.type('debtorIban',iban);page.type('amount',european(exampleForm().amount));const whole=page.xml.value;
@@ -192,7 +192,7 @@ test('addresses instead of LEIs, any account number, and the Authority Country\'
  const page=await composer();try{
   const label=name=>page.field(name).closest('label').querySelector('span').textContent;
   assert.deepEqual(['debtorIban','creditorIban','intermediaryAddress','debtorStreet','creditorStreet'].map(label),
-   ['Debtor Account','Creditor Account','Intermediary Agent Address','Street N°','Street N°']);
+   ['Sender Account','Beneficiary Account','Intermediary Agent Address','Street N°','Street N°']);
   assert.equal(page.doc.querySelector('[data-fin-field$="Lei"]'),null);
   const country=page.field('regulatoryCountry'),code=page.field('regulatoryCode');
   assert.deepEqual([country.tagName,code.tagName,country.options.length,code.options.length],['SELECT','SELECT',251,27]);

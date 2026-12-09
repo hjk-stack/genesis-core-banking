@@ -144,6 +144,6 @@ test('over HTTP: a signed-in bank administrator with the session\'s CSRF token r
    {code:'FIN_DRAFT_REGISTERED',field:'draftId',message:'This incoming transfer is registered and is not changed any more.'});
   const elsewhere=await post({form:incoming({creditorAgentBic:'SMPLFRPPXXX'}),selection});
   assert.equal(elsewhere.status,409);
-  assert.equal((await elsewhere.json()).message,'The creditor\'s account and BIC and the receiver are not those of the chosen Common or Suspense account.');
+  assert.equal((await elsewhere.json()).message,'The beneficiary\'s account and BIC and the receiver are not those of the chosen Common or Suspense account.');
  }finally{await new Promise(resolve=>server.close(resolve))}
 });
