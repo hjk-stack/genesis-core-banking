@@ -17,6 +17,19 @@ html,body{margin:0;min-height:100%;background:var(--fin-ground);color:var(--fin-
 .fin-stp[data-state=ACTIVE]{border-color:var(--fin-right);background:rgba(52,211,153,.12);color:var(--fin-right)}
 .fin-stp:focus-visible{outline:2px solid var(--fin-orange);outline-offset:2px}
 .fin-uptime{margin:0 0 0 auto;font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fin-muted);white-space:nowrap}
+/* The bank's own window (src/app-manifest.mjs): the page's own × at the end of its first row - "The x must be on the page not
+   in the black header" - and, where that window has no bar of the computer's, the row moves the window and keeps clear of the
+   computer's own buttons at either end. */
+.fin-terminal-bar:has(>.fin-own-close:not([hidden])){position:relative;padding-right:70px}
+.fin-own-close{position:absolute;top:10px;right:18px;width:34px;height:34px;display:inline-grid;place-items:center;padding:0;border:1px solid var(--fin-orange);border-radius:50%;background:transparent;color:var(--fin-orange);font:400 22px/1 Arial,sans-serif;cursor:pointer}
+.fin-own-close:hover{background:rgba(245,159,11,.14)}
+.fin-own-close:focus-visible{outline:2px solid var(--fin-orange);outline-offset:3px}
+@media (display-mode:window-controls-overlay){
+ .fin-terminal-bar{-webkit-app-region:drag;app-region:drag;padding-top:max(12px,calc(env(titlebar-area-y,0px) + 6px));padding-right:max(18px,calc(100vw - env(titlebar-area-x,0px) - env(titlebar-area-width,100vw) + 18px))}
+ .fin-terminal-bar :is(button,a,input,select){-webkit-app-region:no-drag;app-region:no-drag}
+ .fin-terminal-bar:has(>.fin-own-close:not([hidden])){padding-right:calc(100vw - env(titlebar-area-x,0px) - env(titlebar-area-width,100vw) + 70px)}
+ .fin-own-close{top:max(10px,calc(env(titlebar-area-y,0px) + 4px));right:calc(100vw - env(titlebar-area-x,0px) - env(titlebar-area-width,100vw) + 18px)}
+}
 .fin-uptime[data-state=LISTENING]{color:var(--fin-right)}
 /* Screen B: the "Final Settlement Ledgers", each account with its balance. */
 .fin-settle{padding:16px}

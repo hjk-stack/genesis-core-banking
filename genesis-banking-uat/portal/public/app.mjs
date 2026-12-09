@@ -6,7 +6,7 @@ import {createPortfolio,securitiesTable,securityTiles,coinTiles,deletedTiles,tre
 import {nostroRegisterTable,nostroMovementsTable,intermediaryFields,bindIntermediaryFields,combinedNostroInput,createNostroStatements,custodyFields,bindCustodyFields,custodyTicketFields,bindCustodyTicket,custodyTicketInput,custodyTicketsTable,createCustodyTickets} from './nostro-clearing.mjs';
 import {CUSTODIAL} from './custody-connections.mjs';
 import {checkoutIpRegister,checkoutIpAdminControls,createCheckoutIpAdminControls,bindCheckoutIp,checkoutIpHandlerUrl,checkoutIpFingerprint,replaceCheckoutIpRegister,createCheckoutIpProof,expireCheckoutIpControls} from './checkout-ip.mjs';
-import {finTerminalControls,createFinTerminalSwitch,nativeHost,FIN_TERMINAL_CHANNEL,FIN_TERMINAL_PATH,FIN_TERMINAL_RETURN} from './fin-terminal-switch.mjs';
+import {finTerminalControls,createFinTerminalSwitch,nativeHost,installedDesk,blankTitle,FIN_TERMINAL_CHANNEL,FIN_TERMINAL_PATH,FIN_TERMINAL_RETURN} from './fin-terminal-switch.mjs';
 import {accountTypes,accountSummaryTable,backofficeAccountTable,createAccountStatements,accountTiles,accountGroupTitle,createAccountGroups,isInstitutionHolder} from './accounts.mjs';
 import {holderRegisterField,connectAccountHolderRegister,buildAccountOpeningRequest,openAccountCurrencyField} from './open-account-register.mjs';
 import {frontendUsersTile,createFrontendUsers} from './frontend-users.mjs';
@@ -15,6 +15,8 @@ import {openCardMessage} from './card-message.mjs';
 import {createPaymentWizard} from './payment-wizard.mjs';
 import {european,plainNumber,FIGURE_FIELD} from './european-number.mjs';
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// The bank in a window of its own (fin-terminal-switch.mjs installedDesk): no text stands above its page.
+if(installedDesk(window))blankTitle(window);
 import {openCryptoBasket,resumeBasketAuthorization,openCheckoutManagement} from './crypto-basket.mjs';
 let identity={admin:false,finTerminal:false,canSwitchWorkspace:false},sessionEpoch=0,accountTypeFilter='',csrf='',activeForm=null,requestKey='',loading=0;const cache={};
 let exchangeIntent=null;try{exchangeIntent=readExchangeIntent(location.hash);}catch(e){$('#login-form .form-error').textContent=e.message;}

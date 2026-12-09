@@ -1,6 +1,6 @@
 import {panelDesk} from './fin-panel.mjs';
 import {startPdfWindow} from './fin-pdf-window.mjs';
-import {closeOwnWindow, ownedTerminal, pdfId, terminalPresence, FIN_TERMINAL_CHANNEL,FIN_TERMINAL_PATH,FIN_TERMINAL_RETURN} from './fin-terminal-switch.mjs';
+import {blankTitle, closeOwnWindow, installedDesk, ownedTerminal, pdfId, terminalPresence, FIN_TERMINAL_CHANNEL,FIN_TERMINAL_PATH,FIN_TERMINAL_RETURN} from './fin-terminal-switch.mjs';
 import {createFinComposer} from './fin-composer.mjs';
 import {createFinPeer} from './fin-peer.mjs';
 import {createFinSettlement} from './fin-settlement.mjs';
@@ -37,6 +37,17 @@ export async function startFinTerminal({root=document,fetcher=fetch,windowApi=ro
  let disposed=false,sessionChannel;
  const removals=[];
  const listen=(target,type,callback,options)=>{target.addEventListener(type,callback,options);removals.push(()=>target.removeEventListener?.(type,callback,options));};
+ // The bank's own window (fin-terminal-switch.mjs installedDesk): no text stands above the page, and the page's own × closes
+ // it - "The x must be on the page not in the black header". A window the desk did not open goes to the desk instead.
+ if(!host&&!embedded&&installedDesk(windowApi)){
+  blankTitle(windowApi);
+  const cross=root.querySelector('[data-fin-own-close]');
+  if(cross){
+   cross.hidden=false;
+   cross.onclick=()=>{try{windowApi.close();}catch{}windowApi.setTimeout(()=>{if(!windowApi.closed)windowApi.location.replace('/');},300);};
+   removals.push(()=>{cross.onclick=null;});
+  }
+ }
  // Shown, and focused or touched a moment ago: an app's web view that never reports the focus still counts at a touch.
  let touched=0;const front=inFront||(()=>root.visibilityState!=='hidden'&&(root.hasFocus()||Date.now()-touched<10000));
  const show=name=>{

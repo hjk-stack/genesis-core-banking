@@ -43,6 +43,7 @@ import {StripeWebPos} from './src/stripe-pos.mjs';
 import {authenticateMessage,connectorCredentials,dispatchPayment,recoverPaymentDeliveries} from './src/payment-transport.mjs';
 import {buildPacs002,readIso20022} from './src/iso20022.mjs';
 import {FinTerminal} from './src/fin-terminal.mjs';
+import {bankAppManifest} from './src/app-manifest.mjs';
 import {FinAccess} from './src/fin-access.mjs';
 import {FinPeers} from './src/fin-peer.mjs';
 import {FinListener} from './src/fin-listener.mjs';
@@ -447,9 +448,15 @@ export function createBankServer({pool,authenticate,release='local',secureCookie
     const script=await readFile(new URL('./node_modules/three/build'+path,import.meta.url));
     res.writeHead(200,{'content-type':'text/javascript; charset=utf-8','cache-control':'private, max-age=3600'});return res.end(script);
    }
+   // What the bank says of itself to Chrome and Edge: it may open in a window of its own (src/app-manifest.mjs).
+   if(req.method==='GET'&&path==='/manifest.webmanifest'){
+    res.setHeader('cache-control','no-store, max-age=0');res.setHeader('vary','User-Agent');
+    res.setHeader('content-type','application/manifest+json; charset=utf-8');
+    return res.end(JSON.stringify(bankAppManifest(req.headers['user-agent'])));
+   }
    // The standard AVIS favicon, the same files as avis.land's (the bank owner: "The page Bank.AVISpay.online must have the standard
    // Favicon").
-   if(req.method==='GET'&&['/','/card-message','/favicon.ico','/favicon-32.png','/favicon-180.png','/fin-terminal.mjs','/fin-terminal.css','/fin-terminal-switch.mjs','/fin-window-controller.mjs','/fin-panel.mjs','/fin-panel.css','/bank-dialog.mjs','/fin-message.mjs','/fin-composer.mjs','/fin-peer.mjs','/fin-pdf-window.mjs','/fin-settlement.mjs','/fin-converter.mjs','/fin-access.mjs','/fin-wire.mjs','/fin-node.mjs','/fin-node-art.mjs','/app.mjs','/open-account-register.mjs','/frontend-users.mjs','/payment-wizard.mjs','/card-message.mjs','/cards.mjs','/accounts.mjs','/abiq-number.mjs','/abiq-generator.mjs','/account-cleanup.mjs','/portfolio-register.mjs','/portfolio.mjs','/european-number.mjs','/nostro-clearing.mjs','/custody-connections.mjs','/checkout-ip.mjs','/nostro-clearing.mjs','/exchange-intent.mjs','/crypto-workspace.mjs','/rolling-converter-admin.mjs','/security-optic.mjs','/crypto-basket.mjs','/treasury-source.mjs','/wallet-trading-scroller.mjs','/wallet-trading-scroller.css','/trading-panel.mjs','/approved-robot.mjs','/approved-robot.css','/trading-testing.mjs','/trading-live.mjs','/index-advice.mjs','/crypto.css','/styles.css','/crypto-icons/ag.png','/crypto-icons/agi.png','/crypto-icons/avispay.webp','/crypto-icons/robot-approved.jpg'].includes(path)){
+   if(req.method==='GET'&&['/','/card-message','/favicon.ico','/favicon-32.png','/favicon-180.png','/app-icon-192.png','/app-icon-512.png','/fin-terminal.mjs','/fin-terminal.css','/fin-terminal-switch.mjs','/fin-window-controller.mjs','/fin-panel.mjs','/fin-panel.css','/bank-dialog.mjs','/fin-message.mjs','/fin-composer.mjs','/fin-peer.mjs','/fin-pdf-window.mjs','/fin-settlement.mjs','/fin-converter.mjs','/fin-access.mjs','/fin-wire.mjs','/fin-node.mjs','/fin-node-art.mjs','/app.mjs','/open-account-register.mjs','/frontend-users.mjs','/payment-wizard.mjs','/card-message.mjs','/cards.mjs','/accounts.mjs','/abiq-number.mjs','/abiq-generator.mjs','/account-cleanup.mjs','/portfolio-register.mjs','/portfolio.mjs','/european-number.mjs','/nostro-clearing.mjs','/custody-connections.mjs','/checkout-ip.mjs','/nostro-clearing.mjs','/exchange-intent.mjs','/crypto-workspace.mjs','/rolling-converter-admin.mjs','/security-optic.mjs','/crypto-basket.mjs','/treasury-source.mjs','/wallet-trading-scroller.mjs','/wallet-trading-scroller.css','/trading-panel.mjs','/approved-robot.mjs','/approved-robot.css','/trading-testing.mjs','/trading-live.mjs','/index-advice.mjs','/crypto.css','/styles.css','/crypto-icons/ag.png','/crypto-icons/agi.png','/crypto-icons/avispay.webp','/crypto-icons/robot-approved.jpg'].includes(path)){
     const page=['/','/card-message'].includes(path),file=path==='/'?'index.html':page?'public'+path+'.html':'public'+path;
     const body=await readFile(new URL(file,import.meta.url));
     // Always present the deployed UAT revision's current application source after an update.

@@ -361,3 +361,7 @@ input[inputmode=decimal]:user-invalid,input[aria-invalid=true]{border-color:#a80
 .frontend-document-dialog iframe{display:block;width:100%;height:min(75dvh,900px);border:0}
 @media(max-width:650px){.frontend-users-dialog,.frontend-document-dialog{width:calc(100vw - 16px)}.frontend-users-content{padding:12px}
  .fu-facts{grid-template-columns:minmax(0,1fr)}.fu-facts dt{margin-top:4px}.fu-limits:not([hidden]){grid-template-columns:minmax(0,1fr)}}
+
+/* The bank in a window of its own (src/app-manifest.mjs), where that window has no bar of the computer's: the bank's top bar
+   keeps clear of the computer's window buttons at either end and moves the window. */
+@media (display-mode:window-controls-overlay){.topbar{-webkit-app-region:drag;app-region:drag;padding-left:max(32px,calc(env(titlebar-area-x,0px) + 14px));padding-right:max(32px,calc(100vw - env(titlebar-area-x,0px) - env(titlebar-area-width,100vw) + 14px))}.topbar :is(a,button,select,input){-webkit-app-region:no-drag;app-region:no-drag}}

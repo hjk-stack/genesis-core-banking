@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FinTerminal ISO 20022</title><link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/favicon-180.png"><link rel="stylesheet" href="/fin-terminal.css"><script type="module" src="/fin-terminal.mjs"></script><link rel="stylesheet" href="/fin-panel.css"></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FinTerminal ISO 20022</title><link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/favicon-180.png"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#0a1220"><link rel="stylesheet" href="/fin-terminal.css"><script type="module" src="/fin-terminal.mjs"></script><link rel="stylesheet" href="/fin-panel.css"></head>
 <body><main class="fin-terminal" data-fin-terminal hidden>
 <div class="fin-terminal-bar"><h1>FinTerminal ISO 20022</h1>
 <button type="button" class="fin-stp" data-fin-stp data-state="LOCKED" aria-pressed="false">MANUAL INTERVENTION: LOCKED</button>
@@ -7,7 +7,8 @@
 <button type="button" role="tab" id="fin-tab-fin" aria-controls="fin-screen-fin" aria-selected="true" data-fin-screen-tab="fin">1 · FIN – ISO 20022 Composer</button>
 <button type="button" role="tab" id="fin-tab-ip" aria-controls="fin-screen-ip" aria-selected="false" tabindex="-1" data-fin-screen-tab="ip">2 · Interbank Direct IP-to-IP Composer</button>
 </div>
-<p class="fin-uptime" role="status" data-fin-uptime data-state="CLOSED"></p></div>
+<p class="fin-uptime" role="status" data-fin-uptime data-state="CLOSED"></p>
+<button type="button" class="fin-own-close" data-fin-own-close aria-label="Close FinTerminal" title="Close" hidden>×</button></div>
 <section class="fin-access" aria-labelledby="fin-access-title" data-fin-access hidden>
 <h2 id="fin-access-title">Access &amp; 4-Eyes</h2>
 <p class="fin-access-names"><span>Authorised</span><span data-fin-access-names></span></p>
