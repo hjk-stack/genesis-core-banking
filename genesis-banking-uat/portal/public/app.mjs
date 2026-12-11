@@ -19,6 +19,7 @@ const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>
 if(installedDesk(window))blankTitle(window);
 import {openCryptoBasket,resumeBasketAuthorization,openCheckoutManagement} from './crypto-basket.mjs';
 import {createApiGateway} from './api-gateway.mjs';
+import {createPOS} from './pos.mjs';
 let identity={admin:false,finTerminal:false,canSwitchWorkspace:false},sessionEpoch=0,accountTypeFilter='',csrf='',activeForm=null,requestKey='',loading=0;const cache={};
 let exchangeIntent=null;try{exchangeIntent=readExchangeIntent(location.hash);}catch(e){$('#login-form .form-error').textContent=e.message;}
 if(exchangeIntent)$('#login-form h2').textContent=exchangeIntent.side?'Sign in to '+exchangeIntent.side.toLowerCase()+' '+exchangeIntent.symbol:'Sign in to your portfolio';
